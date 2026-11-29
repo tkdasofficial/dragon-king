@@ -1,0 +1,891 @@
+package com.dragonking.android.ui
+
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.dragonking.android.R
+import com.dragonking.android.core.HudSnapshot
+import com.dragonking.android.ui.theme.DragonCrimson
+import com.dragonking.android.ui.theme.DragonGold
+import com.dragonking.android.ui.theme.HudBodyFontFamily
+import com.dragonking.android.ui.theme.McObsidian
+import com.dragonking.android.ui.theme.McXpGreen
+import com.dragonking.android.ui.theme.UiBorderGold
+import com.dragonking.android.ui.theme.UiBorderGoldSoft
+import com.dragonking.android.ui.theme.UiBorderSubtle
+import com.dragonking.android.ui.theme.UiCrimsonLight
+import com.dragonking.android.ui.theme.UiEmeraldLight
+import com.dragonking.android.ui.theme.UiGlassInset
+import com.dragonking.android.ui.theme.UiTextMuted
+import com.dragonking.android.ui.theme.UiTextPrimary
+import com.dragonking.android.ui.theme.UiTextSecondary
+import com.dragonking.android.world.LevelRegistry
+import kotlinx.coroutines.isActive
+
+@Composable
+fun GameScreen(
+    gameViewModel: GameViewModel = remember { GameViewModel() }
+) {
+    val screenMode by gameViewModel.screenMode.collectAsState()
+    val hud by gameViewModel.hudState.collectAsState()
+    val isPaused by gameViewModel.isPaused.collectAsState()
+    val soundEnabled by gameViewModel.soundEnabled.collectAsState()
+    val bestStarsByLevel by gameViewModel.bestStarsByLevel.collectAsState()
+    val profileStats by gameViewModel.profileStats.collectAsState()
+    val nextLevelNotice by gameViewModel.nextLevelNotice.collectAsState()
+    val selectedLevelId by gameViewModel.selectedLevelId.collectAsState()
+    val unlockedLevelIds by gameViewModel.unlockedLevelIds.collectAsState()
+    var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
+    var frameTick by remember { mutableLongStateOf(0L) }
+    val focusRequester = remember { FocusRequester() }
+
+    if (screenMode == GameScreenMode.PLAYING) {
+        BackHandler {
+            when {
+                hud.levelCleared || hud.isDead -> gameViewModel.goHome()
+                isPaused -> gameViewModel.resumeGame()
+                else -> gameViewModel.togglePause()
+            }
+        }
+    }
+
+    LaunchedEffect(screenMode) {
+        withFrameNanos { }
+        runCatching { focusRequester.requestFocus() }
+        if (screenMode == GameScreenMode.MODE_SELECT) return@LaunchedEffect
+        var lastNanos = 0L
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                val dt = if (lastNanos == 0L) {
+                    1f / 60f
+                } else {
+                    ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                }
+                lastNanos = frameNanos
+                when (screenMode) {
+                    GameScreenMode.HOME, GameScreenMode.PROFILE -> gameViewModel.tickLobbyPreview(dt)
+                    GameScreenMode.PLAYING -> gameViewModel.tick(dt)
+                    GameScreenMode.MODE_SELECT -> Unit
+                }
+                frameTick = frameNanos
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(McObsidian)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (screenMode == GameScreenMode.MODE_SELECT || screenMode == GameScreenMode.PROFILE) {
+                    return@onPreviewKeyEvent false
+                }
+                if (screenMode != GameScreenMode.PLAYING) {
+                    if (activeLobbyPlaceholder == null &&
+                        keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
+                        (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
+                            keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_SPACE)
+                    ) {
+                        gameViewModel.startGame()
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
+                val isDown = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN
+                val isUp = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP
+                if (!isDown && !isUp) return@onPreviewKeyEvent false
+                val pressed = isDown
+                when (keyEvent.nativeKeyEvent.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
+                        gameViewModel.keyLeft = pressed
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> {
+                        gameViewModel.keyRight = pressed
+                        true
+                    }
+                    KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_Z -> {
+                        gameViewModel.keyJump = pressed
+                        true
+                    }
+                    KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_ENTER -> {
+                        gameViewModel.keyFire = pressed
+                        true
+                    }
+                    KeyEvent.KEYCODE_P, KeyEvent.KEYCODE_ESCAPE -> {
+                        if (isDown && !hud.isDead && !hud.levelCleared) {
+                            gameViewModel.togglePause()
+                        }
+                        true
+                    }
+                    KeyEvent.KEYCODE_R -> {
+                        if (isDown) gameViewModel.resetLevel()
+                        true
+                    }
+                    else -> false
+                }
+            }
+    ) {
+        if (screenMode != GameScreenMode.MODE_SELECT) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("game_canvas")
+            ) {
+                @Suppress("UNUSED_VARIABLE")
+                val tick = frameTick
+                val w = size.width.toInt().coerceAtLeast(1)
+                val h = size.height.toInt().coerceAtLeast(1)
+                drawIntoCanvas { canvas ->
+                    if (screenMode == GameScreenMode.HOME || screenMode == GameScreenMode.PROFILE) {
+                        gameViewModel.renderer.renderLobby(
+                            engine = gameViewModel.engine,
+                            targetCanvas = canvas.nativeCanvas,
+                            targetWidth = w,
+                            targetHeight = h,
+                            dragonYawRad = gameViewModel.lobbyDragonYaw,
+                            stageCenterXRatio = if (screenMode == GameScreenMode.PROFILE) 0.345f else 0.5f
+                        )
+                    } else {
+                        gameViewModel.renderer.render(
+                            engine = gameViewModel.engine,
+                            targetCanvas = canvas.nativeCanvas,
+                            targetWidth = w,
+                            targetHeight = h
+                        )
+                    }
+                }
+            }
+        }
+
+        if (screenMode == GameScreenMode.HOME) {
+            val allLevels = LevelRegistry.all
+            val levelIndex = allLevels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
+            val selectedLevel = allLevels.getOrNull(levelIndex) ?: LevelRegistry.defaultLevel
+            val bestStars = bestStarsByLevel[selectedLevel.config.id] ?: 0
+            MainLobbyOverlay(
+                selectedLevelNumber = levelIndex + 1,
+                stageName = selectedLevel.config.name,
+                bestStars = bestStars,
+                soundEnabled = soundEnabled,
+                activePlaceholder = activeLobbyPlaceholder,
+                onSelectPlaceholder = { activeLobbyPlaceholder = it },
+                onDismissPlaceholder = { activeLobbyPlaceholder = null },
+                onToggleSound = { gameViewModel.toggleSound() },
+                onOpenProfile = {
+                    activeLobbyPlaceholder = null
+                    gameViewModel.openProfile()
+                },
+                onOpenModeSelection = {
+                    activeLobbyPlaceholder = null
+                    gameViewModel.openModeSelection()
+                },
+                onStartGame = {
+                    activeLobbyPlaceholder = null
+                    gameViewModel.startGame()
+                },
+                onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
+                onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
+                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
+            )
+        } else if (screenMode == GameScreenMode.PROFILE) {
+            PlayerProfilePage(
+                stats = profileStats,
+                levels = LevelRegistry.all,
+                unlockedLevelIds = unlockedLevelIds,
+                selectedLevelId = selectedLevelId,
+                bestStarsByLevel = bestStarsByLevel,
+                onClose = { gameViewModel.closeProfile() },
+                onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
+                onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
+                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
+            )
+        } else if (screenMode == GameScreenMode.MODE_SELECT) {
+            ModeSelectionPage(
+                levels = LevelRegistry.all,
+                unlockedLevelIds = unlockedLevelIds,
+                selectedLevelId = selectedLevelId,
+                bestStarsByLevel = bestStarsByLevel,
+                onSelectLevel = { gameViewModel.selectLevel(it) },
+                onClose = { gameViewModel.closeModeSelection() }
+            )
+        } else {
+            // Top HUD sits snug near the top, left, and right safe-area screen edges
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp)
+            ) {
+                TopHudBar(
+                    hud = hud,
+                    onPauseClick = {
+                        if (!hud.isDead && !hud.levelCleared) {
+                            gameViewModel.togglePause()
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            }
+
+            // Bottom touch controls stay anchored cleanly with comfortable margin
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
+            ) {
+                GameTouchControls(
+                    onLeftChanged = { gameViewModel.touchLeft = it },
+                    onRightChanged = { gameViewModel.touchRight = it },
+                    onJumpChanged = { gameViewModel.touchJump = it },
+                    onFireChanged = { gameViewModel.touchFire = it },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+
+            if (isPaused && !hud.isDead && !hud.levelCleared) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x990A0B10))
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .clickable(enabled = false, onClick = {}),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PauseMenuOverlay(
+                        soundEnabled = soundEnabled,
+                        onResume = { gameViewModel.resumeGame() },
+                        onRestart = { gameViewModel.resetLevel() },
+                        onToggleSound = { gameViewModel.toggleSound() },
+                        onHome = { gameViewModel.goHome() }
+                    )
+                }
+            }
+
+            if (hud.levelCleared) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x880A0B10))
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .clickable(enabled = false, onClick = {}),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VictoryPopupOverlay(
+                        hud = hud,
+                        nextLevelNotice = nextLevelNotice,
+                        onHome = { gameViewModel.goHome() },
+                        onRestart = { gameViewModel.resetLevel() },
+                        onNext = { gameViewModel.playNextLevel() }
+                    )
+                }
+            } else if (hud.isDead) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x880A0B10))
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .clickable(enabled = false, onClick = {}),
+                    contentAlignment = Alignment.Center
+                ) {
+                    DefeatBannerOverlay(
+                        hud = hud,
+                        onRetry = { gameViewModel.resetLevel() },
+                        onHome = { gameViewModel.goHome() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopHudBar(
+    hud: HudSnapshot,
+    onPauseClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        // Top-Left Group: Sleek translucent Pause button + Life Hearts capsule
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val pauseLabel = stringResource(R.string.action_pause)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clickable(onClick = onPauseClick)
+                    .testTag("pause_button")
+                    .semantics { contentDescription = pauseLabel },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .dragonGlassPanel(
+                            cornerRadius = 0.dp,
+                            topColor = Color(0xCC1E2638),
+                            bottomColor = Color(0xCC111622),
+                            borderColor = UiBorderSubtle
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelHudIcon(
+                        kind = PixelHudIconKind.PAUSE,
+                        tint = UiTextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .height(40.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0xBD182030),
+                        bottomColor = Color(0xBD0F1420),
+                        borderColor = UiBorderSubtle
+                    )
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                for (i in 1..hud.maxHp) {
+                    val filled = i <= hud.hp
+                    val heartDesc = if (filled) "Heart full" else "Heart empty"
+                    PixelHudIcon(
+                        kind = if (filled) PixelHudIconKind.HEART_FULL else PixelHudIconKind.HEART_EMPTY,
+                        tint = if (filled) DragonCrimson else Color(0xFF4A5368),
+                        modifier = Modifier
+                            .size(17.dp)
+                            .semantics { contentDescription = heartDesc }
+                    )
+                }
+            }
+        }
+
+        // Top-Right Group: Sleek Coins + Run Timer HUD capsule
+        Column(
+            modifier = Modifier
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = Color(0xBD182030),
+                    bottomColor = Color(0xBD0F1420),
+                    borderColor = UiBorderSubtle
+                )
+                .padding(horizontal = 12.dp, vertical = 7.dp)
+                .testTag("top_right_hud"),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PixelHudIcon(
+                    kind = PixelHudIconKind.COIN,
+                    tint = DragonGold,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .semantics { contentDescription = "Coins" }
+                )
+                Text(
+                    text = "${hud.gems}/${hud.totalGems}",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        letterSpacing = 0.4.sp
+                    ),
+                    color = UiTextPrimary
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PixelHudIcon(
+                    kind = PixelHudIconKind.CLOCK,
+                    tint = UiTextSecondary,
+                    modifier = Modifier
+                        .size(13.dp)
+                        .semantics { contentDescription = "Timer" }
+                )
+                Text(
+                    text = formatRunTimer(hud.elapsedSeconds),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        letterSpacing = 0.6.sp
+                    ),
+                    color = DragonGold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PauseMenuOverlay(
+    soundEnabled: Boolean,
+    onResume: () -> Unit,
+    onRestart: () -> Unit,
+    onToggleSound: () -> Unit,
+    onHome: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .width(284.dp)
+            .verticalScroll(rememberScrollState())
+            .dragonGlassPanel(
+                cornerRadius = 0.dp,
+                topColor = Color(0xF21B2232),
+                bottomColor = Color(0xF5111622),
+                borderColor = UiBorderGold,
+                borderWidth = 1.dp
+            )
+            .padding(horizontal = 20.dp, vertical = 18.dp)
+            .testTag("pause_menu_overlay"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.pause_title),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                letterSpacing = 1.4.sp
+            ),
+            color = DragonGold
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, UiBorderGoldSoft, Color.Transparent)
+                    )
+                )
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+
+        DragonGoldActionButton(
+            label = stringResource(R.string.action_resume),
+            onClick = onResume,
+            fontSize = 14.sp,
+            cornerRadius = 0.dp,
+            tag = "resume_button",
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        DragonTacticalButton(
+            label = stringResource(R.string.action_restart),
+            icon = PixelHudIconKind.RESET,
+            iconTint = UiTextPrimary,
+            fontSize = 13.sp,
+            cornerRadius = 0.dp,
+            tag = "restart_button",
+            onClick = onRestart,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        DragonTacticalButton(
+            label = if (soundEnabled) stringResource(R.string.sound_on) else stringResource(R.string.sound_off),
+            icon = if (soundEnabled) PixelHudIconKind.SOUND_ON else PixelHudIconKind.SOUND_OFF,
+            iconTint = if (soundEnabled) McXpGreen else DragonCrimson,
+            borderColor = if (soundEnabled) UiEmeraldLight.copy(alpha = 0.55f) else UiBorderSubtle,
+            fontSize = 13.sp,
+            cornerRadius = 0.dp,
+            tag = "sound_toggle_button",
+            onClick = onToggleSound,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        DragonTacticalButton(
+            label = stringResource(R.string.action_home),
+            icon = PixelHudIconKind.HOME,
+            iconTint = DragonGold,
+            fontSize = 13.sp,
+            cornerRadius = 0.dp,
+            tag = "pause_home_button",
+            onClick = onHome,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun VictoryPopupOverlay(
+    hud: HudSnapshot,
+    nextLevelNotice: Boolean,
+    onHome: () -> Unit,
+    onRestart: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val stars = hud.victoryStars.coerceIn(1, 3)
+
+    Column(
+        modifier = modifier
+            .widthIn(min = 356.dp, max = 440.dp)
+            .verticalScroll(rememberScrollState())
+            .dragonGlassPanel(
+                cornerRadius = 0.dp,
+                topColor = Color(0xF21C2334),
+                bottomColor = Color(0xF5111622),
+                borderColor = UiBorderGold,
+                borderWidth = 1.dp
+            )
+            .padding(horizontal = 22.dp, vertical = 18.dp)
+            .testTag("victory_popup_overlay"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.banner_victory),
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 24.sp,
+                letterSpacing = 1.8.sp
+            ),
+            color = DragonGold
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .testTag("victory_stars_row")
+                .semantics { contentDescription = "Victory rating $stars of 3 stars" }
+        ) {
+            for (i in 1..3) {
+                val earned = i <= stars
+                val starSize = if (i == 2) 38.dp else 30.dp
+                val yOffset = if (i == 2) (-4).dp else 0.dp
+                PixelHudIcon(
+                    kind = if (earned) PixelHudIconKind.STAR_FULL else PixelHudIconKind.STAR_EMPTY,
+                    tint = if (earned) DragonGold else Color(0xFF475066),
+                    modifier = Modifier
+                        .offset(y = yOffset)
+                        .size(starSize)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = UiGlassInset,
+                    bottomColor = Color(0xD90B0E16),
+                    borderColor = UiBorderSubtle
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VictoryStatItem(
+                icon = PixelHudIconKind.COIN,
+                iconTint = DragonGold,
+                valueText = "${hud.gems}/${hud.totalGems}",
+                desc = "Coins collected",
+                tag = "victory_stat_coins"
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(UiBorderSubtle)
+            )
+            VictoryStatItem(
+                icon = PixelHudIconKind.CLOCK,
+                iconTint = UiTextSecondary,
+                valueText = formatRunTimer(hud.elapsedSeconds),
+                desc = "Completion time",
+                tag = "victory_stat_time"
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(UiBorderSubtle)
+            )
+            VictoryStatItem(
+                icon = PixelHudIconKind.HEART_FULL,
+                iconTint = DragonCrimson,
+                valueText = "${hud.hp}/${hud.maxHp}",
+                desc = "Remaining hearts",
+                tag = "victory_stat_hearts"
+            )
+        }
+
+        if (nextLevelNotice) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RectangleShape)
+                    .background(Color(0x28F6B83B))
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0x33F6B83B),
+                        bottomColor = Color(0x1EE59A17),
+                        borderColor = UiBorderGoldSoft
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("next_level_notice"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.next_level_unavailable),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp
+                    ),
+                    color = DragonGold
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DragonTacticalButton(
+                label = stringResource(R.string.action_home),
+                icon = PixelHudIconKind.HOME,
+                iconTint = UiTextPrimary,
+                fontSize = 12.sp,
+                cornerRadius = 0.dp,
+                tag = "victory_home_button",
+                onClick = onHome,
+                modifier = Modifier.weight(1f)
+            )
+            DragonTacticalButton(
+                label = stringResource(R.string.action_restart),
+                icon = PixelHudIconKind.RESET,
+                iconTint = UiTextPrimary,
+                fontSize = 12.sp,
+                cornerRadius = 0.dp,
+                tag = "victory_restart_button",
+                onClick = onRestart,
+                modifier = Modifier.weight(1f)
+            )
+            DragonGoldActionButton(
+                label = stringResource(R.string.action_next),
+                icon = PixelHudIconKind.NEXT,
+                iconSize = 15.dp,
+                fontSize = 13.sp,
+                cornerRadius = 0.dp,
+                tag = "victory_next_button",
+                onClick = onNext,
+                modifier = Modifier.weight(1.05f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VictoryStatItem(
+    icon: PixelHudIconKind,
+    iconTint: Color,
+    valueText: String,
+    desc: String,
+    tag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.testTag(tag)
+    ) {
+        PixelHudIcon(
+            kind = icon,
+            tint = iconTint,
+            modifier = Modifier
+                .size(16.dp)
+                .semantics { contentDescription = desc }
+        )
+        Text(
+            text = valueText,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp
+            ),
+            color = UiTextPrimary
+        )
+    }
+}
+
+@Composable
+private fun DefeatBannerOverlay(
+    hud: HudSnapshot,
+    onRetry: () -> Unit,
+    onHome: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .widthIn(min = 300.dp, max = 380.dp)
+            .dragonGlassPanel(
+                cornerRadius = 0.dp,
+                topColor = Color(0xF2241A22),
+                bottomColor = Color(0xF512141E),
+                borderColor = UiCrimsonLight.copy(alpha = 0.72f),
+                borderWidth = 1.dp
+            )
+            .padding(horizontal = 22.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = stringResource(R.string.banner_defeat),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                letterSpacing = 1.4.sp
+            ),
+            color = UiCrimsonLight
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = UiGlassInset,
+                    bottomColor = Color(0xCC0B0E16),
+                    borderColor = UiBorderSubtle
+                )
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "COINS ${hud.gems}/${hud.totalGems}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                ),
+                color = DragonGold
+            )
+            Text(
+                text = "•",
+                style = MaterialTheme.typography.labelSmall,
+                color = UiTextMuted
+            )
+            Text(
+                text = "TIME ${formatRunTimer(hud.elapsedSeconds)}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                ),
+                color = UiTextSecondary
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            DragonTacticalButton(
+                label = stringResource(R.string.action_home),
+                icon = PixelHudIconKind.HOME,
+                iconTint = UiTextPrimary,
+                fontSize = 12.sp,
+                cornerRadius = 0.dp,
+                tag = "defeat_home_button",
+                onClick = onHome,
+                modifier = Modifier.weight(1f)
+            )
+            DragonTacticalButton(
+                label = stringResource(R.string.action_retry),
+                icon = PixelHudIconKind.RESET,
+                iconTint = UiTextPrimary,
+                topColor = Color(0xEB6B222E),
+                bottomColor = Color(0xEB46141D),
+                borderColor = UiCrimsonLight,
+                textColor = UiTextPrimary,
+                fontSize = 12.sp,
+                cornerRadius = 0.dp,
+                tag = "retry_button",
+                onClick = onRetry,
+                modifier = Modifier.weight(1.2f)
+            )
+        }
+    }
+}
+
+internal fun formatRunTimer(totalSeconds: Int): String {
+    val clamped = totalSeconds.coerceAtLeast(0)
+    val mins = (clamped / 60).coerceAtMost(99)
+    val secs = clamped % 60
+    return "%02d:%02d".format(mins, secs)
+}

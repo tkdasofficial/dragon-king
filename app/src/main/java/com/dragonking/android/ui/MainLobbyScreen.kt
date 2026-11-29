@@ -1,0 +1,996 @@
+package com.dragonking.android.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.dragonking.android.R
+import com.dragonking.android.ui.theme.DragonAmber
+import com.dragonking.android.ui.theme.DragonCrimson
+import com.dragonking.android.ui.theme.DragonGold
+import com.dragonking.android.ui.theme.HudBodyFontFamily
+import com.dragonking.android.ui.theme.McXpGreen
+import com.dragonking.android.ui.theme.UiBorderGold
+import com.dragonking.android.ui.theme.UiBorderGoldSoft
+import com.dragonking.android.ui.theme.UiBorderSubtle
+import com.dragonking.android.ui.theme.UiEmeraldDeep
+import com.dragonking.android.ui.theme.UiEmeraldLight
+import com.dragonking.android.ui.theme.UiGlassBottom
+import com.dragonking.android.ui.theme.UiGlassInset
+import com.dragonking.android.ui.theme.UiGlassTop
+import com.dragonking.android.ui.theme.UiTextMuted
+import com.dragonking.android.ui.theme.UiTextPrimary
+import com.dragonking.android.ui.theme.UiTextSecondary
+import kotlin.math.PI
+
+enum class LobbyPlaceholderSection(
+    val title: String,
+    val icon: PixelHudIconKind
+) {
+    COINS("COINS", PixelHudIconKind.COIN),
+    GEMS("GEMS", PixelHudIconKind.RED_HEX_GEM),
+    MAIL("MAIL", PixelHudIconKind.MAIL),
+    SETTINGS("SETTINGS", PixelHudIconKind.SETTINGS),
+    STORE("STORE", PixelHudIconKind.SHOP),
+    LUCK_ROYAL("LUCK ROYAL", PixelHudIconKind.REWARDS),
+    DRAGON_PASS("DRAGON PASS", PixelHudIconKind.DRAGON_PASS),
+    CHARACTERS("CHARACTERS", PixelHudIconKind.CHARACTERS),
+    INVENTORY("INVENTORY", PixelHudIconKind.INVENTORY)
+}
+
+@Composable
+fun MainLobbyOverlay(
+    selectedLevelNumber: Int,
+    stageName: String,
+    bestStars: Int,
+    soundEnabled: Boolean,
+    activePlaceholder: LobbyPlaceholderSection?,
+    onSelectPlaceholder: (LobbyPlaceholderSection) -> Unit,
+    onDismissPlaceholder: () -> Unit,
+    onToggleSound: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenModeSelection: () -> Unit,
+    onStartGame: () -> Unit,
+    onDragonDragStart: () -> Unit = {},
+    onDragonDrag: (Float) -> Unit = {},
+    onDragonDragEnd: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    BackHandler(enabled = activePlaceholder != null) {
+        onDismissPlaceholder()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("home_lobby_screen")
+    ) {
+        // Subtle top & bottom gradient scrims for crisp HUD contrast without obscuring the 3D dragon
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0x78070910), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(68.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color(0x78070910))
+                    )
+                )
+        )
+
+        // Full-stage 3D turntable drag layer behind HUD controls so left/right swipes rotate the Dragon 360°
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(activePlaceholder == null) {
+                    if (activePlaceholder != null) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { onDragonDragStart() },
+                        onDragEnd = { onDragonDragEnd() },
+                        onDragCancel = { onDragonDragEnd() },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val w = size.width.coerceAtLeast(1).toFloat()
+                            val deltaYaw = (dragAmount / w) * (PI.toFloat() * 2.25f)
+                            onDragonDrag(deltaYaw)
+                        }
+                    )
+                }
+                .testTag("lobby_dragon_rotate_area")
+        )
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            val vpW = maxWidth
+            val vpH = maxHeight
+            val logicalW = minOf(vpW, vpH * 1.95f)
+
+            val topBarHeight = 48.dp
+
+            val leftNavWidth = (logicalW * 0.205f).coerceIn(136.dp, 168.dp)
+            val leftAvailableH = (vpH - topBarHeight - 20.dp).coerceAtLeast(190.dp)
+            val leftVisualHeight = ((leftAvailableH - 28.dp) / 5f).coerceIn(34.dp, 40.dp)
+            val leftTouchHeight = (leftAvailableH / 5f).coerceIn(48.dp, 50.dp)
+
+            val actionWidth = (logicalW * 0.235f).coerceIn(170.dp, 224.dp)
+            val levelBtnHeight = (vpH * 0.125f).coerceIn(48.dp, 52.dp)
+            val startBtnHeight = (vpH * 0.145f).coerceIn(50.dp, 58.dp)
+
+            // 1. TOP BAR: Profile + Coins + Red Hex Gems (Left) | Mail + Settings (Right)
+            LobbyTopBar(
+                barHeight = topBarHeight,
+                activePlaceholder = activePlaceholder,
+                onProfileClick = onOpenProfile,
+                onCoinsClick = { onSelectPlaceholder(LobbyPlaceholderSection.COINS) },
+                onGemsClick = { onSelectPlaceholder(LobbyPlaceholderSection.GEMS) },
+                onMailClick = { onSelectPlaceholder(LobbyPlaceholderSection.MAIL) },
+                onSettingsClick = { onSelectPlaceholder(LobbyPlaceholderSection.SETTINGS) },
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+
+            // 2. LEFT VERTICAL MENU: STORE, LUCK ROYAL, DRAGON PASS, CHARACTERS, INVENTORY
+            LobbyLeftMenuColumn(
+                btnWidth = leftNavWidth,
+                visualHeight = leftVisualHeight,
+                touchHeight = leftTouchHeight,
+                activePlaceholder = activePlaceholder,
+                onNavClick = onSelectPlaceholder,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = topBarHeight + 10.dp)
+            )
+
+            // 3. BOTTOM-RIGHT ACTION STACK: LEVEL SELECTION CARD + GOLD START BUTTON
+            LobbyActionStack(
+                selectedLevelNumber = selectedLevelNumber,
+                stageName = stageName,
+                bestStars = bestStars,
+                levelBtnWidth = actionWidth,
+                levelBtnHeight = levelBtnHeight,
+                startBtnWidth = actionWidth,
+                startBtnHeight = startBtnHeight,
+                onLevelSelectionClick = onOpenModeSelection,
+                onStartClick = onStartGame,
+                modifier = Modifier.align(Alignment.BottomEnd)
+            )
+        }
+
+        // 4. MODAL DIALOG OVERLAY (Currencies, Mail, Settings, Left Menu)
+        AnimatedVisibility(
+            visible = activePlaceholder != null,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120))
+        ) {
+            activePlaceholder?.let { section ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x9906080E))
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismissPlaceholder
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = scaleIn(initialScale = 0.94f, animationSpec = tween(160)) + fadeIn(tween(160)),
+                        exit = scaleOut(targetScale = 0.94f, animationSpec = tween(120)) + fadeOut(tween(120))
+                    ) {
+                        LobbyPlaceholderDialog(
+                            section = section,
+                            soundEnabled = soundEnabled,
+                            onToggleSound = onToggleSound,
+                            onDismiss = onDismissPlaceholder
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LobbyTopBar(
+    barHeight: Dp,
+    activePlaceholder: LobbyPlaceholderSection?,
+    onProfileClick: () -> Unit,
+    onCoinsClick: () -> Unit,
+    onGemsClick: () -> Unit,
+    onMailClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(barHeight),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        // Top-Left Cluster: Sleek Profile Card + Low-Profile Coins & Red Hex Gems Pills
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LobbyProfilePanel(
+                onClick = onProfileClick
+            )
+
+            LobbyCurrencyPill(
+                icon = PixelHudIconKind.COIN,
+                iconTint = DragonGold,
+                amountText = stringResource(R.string.lobby_coins_placeholder),
+                contentDesc = "Coins",
+                tag = "lobby_currency_pill",
+                selected = activePlaceholder == LobbyPlaceholderSection.COINS,
+                onClick = onCoinsClick
+            )
+
+            LobbyCurrencyPill(
+                icon = PixelHudIconKind.RED_HEX_GEM,
+                iconTint = DragonCrimson,
+                amountText = stringResource(R.string.lobby_gems_placeholder),
+                contentDesc = "Gems",
+                tag = "lobby_gems_pill",
+                selected = activePlaceholder == LobbyPlaceholderSection.GEMS,
+                onClick = onGemsClick
+            )
+        }
+
+        // Top-Right Cluster: Crisp Utility Icon Buttons (Mail + Settings)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            LobbyIconUtilityButton(
+                icon = PixelHudIconKind.MAIL,
+                iconTint = UiTextPrimary,
+                selected = activePlaceholder == LobbyPlaceholderSection.MAIL,
+                contentDesc = stringResource(R.string.lobby_mail),
+                tag = "lobby_mail_button",
+                onClick = onMailClick
+            )
+
+            LobbyIconUtilityButton(
+                icon = PixelHudIconKind.SETTINGS,
+                iconTint = UiTextPrimary,
+                selected = activePlaceholder == LobbyPlaceholderSection.SETTINGS,
+                contentDesc = stringResource(R.string.lobby_settings),
+                tag = "lobby_settings_button",
+                onClick = onSettingsClick
+            )
+        }
+    }
+}
+
+@Composable
+private fun LobbyProfilePanel(
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.975f else 1f,
+        animationSpec = tween(80),
+        label = "profile_card_scale"
+    )
+
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
+            .testTag("lobby_profile_card"),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(
+            modifier = Modifier
+                .height(44.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = if (pressed) Color(0xEB222A3D) else Color(0xD4141A27),
+                    bottomColor = Color(0xDE0B0F18),
+                    borderColor = if (pressed) DragonGold else UiBorderGoldSoft,
+                    borderWidth = 0.9.dp
+                )
+                .padding(start = 5.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(UiGlassInset, RectangleShape)
+                    .border(width = 1.dp, color = UiBorderGold, shape = RectangleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                PixelHudIcon(
+                    kind = PixelHudIconKind.DRAGON_CREST,
+                    tint = DragonCrimson,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalAlignment = Alignment.Start
+            ) {
+                Text(
+                    text = stringResource(R.string.lobby_player_name),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        letterSpacing = 0.4.sp
+                    ),
+                    color = UiTextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .background(McXpGreen, RectangleShape)
+                    )
+                    Text(
+                        text = stringResource(R.string.lobby_player_level),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
+                            letterSpacing = 0.3.sp,
+                            shadow = null
+                        ),
+                        color = DragonGold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LobbyCurrencyPill(
+    icon: PixelHudIconKind,
+    iconTint: Color,
+    amountText: String,
+    contentDesc: String,
+    tag: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val highlighted = selected || pressed
+
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .height(31.dp)
+                .widthIn(min = 74.dp)
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = if (highlighted) Color(0xEB242D42) else Color(0xBF121723),
+                    bottomColor = Color(0xCF0A0D15),
+                    borderColor = if (highlighted) UiBorderGold else UiBorderSubtle,
+                    borderWidth = 0.9.dp
+                )
+                .padding(start = 8.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            PixelHudIcon(
+                kind = icon,
+                tint = iconTint,
+                modifier = Modifier
+                    .size(16.dp)
+                    .semantics { contentDescription = contentDesc }
+            )
+            Text(
+                text = amountText,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    letterSpacing = 0.3.sp
+                ),
+                color = UiTextPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
+            Box(
+                modifier = Modifier
+                    .size(17.dp)
+                    .background(Color(0x28FFFFFF), RectangleShape)
+                    .border(0.6.dp, Color(0x38FFFFFF), RectangleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "+",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        lineHeight = 11.sp,
+                        shadow = null
+                    ),
+                    color = if (highlighted) DragonGold else UiTextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MinecraftXpBar(
+    progress: Float,
+    modifier: Modifier = Modifier
+) {
+    DragonSegmentedProgressBar(
+        progress = progress,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun LobbyIconUtilityButton(
+    icon: PixelHudIconKind,
+    iconTint: Color,
+    selected: Boolean,
+    contentDesc: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val highlighted = selected || pressed
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = tween(80),
+        label = "utility_btn_scale"
+    )
+
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .testTag(tag)
+            .semantics { contentDescription = contentDesc },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = if (highlighted) Color(0xEB263046) else Color(0xAD151B28),
+                    bottomColor = Color(0xC40D111A),
+                    borderColor = if (highlighted) UiBorderGold else UiBorderSubtle,
+                    borderWidth = 0.9.dp
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            PixelHudIcon(
+                kind = icon,
+                tint = if (highlighted) DragonGold else iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LobbyLeftMenuColumn(
+    btnWidth: Dp,
+    visualHeight: Dp,
+    touchHeight: Dp,
+    activePlaceholder: LobbyPlaceholderSection?,
+    onNavClick: (LobbyPlaceholderSection) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val items = remember {
+        listOf(
+            Triple(LobbyPlaceholderSection.STORE, R.string.lobby_nav_store, "lobby_nav_store"),
+            Triple(LobbyPlaceholderSection.LUCK_ROYAL, R.string.lobby_nav_luck_royal, "lobby_nav_luck_royal"),
+            Triple(LobbyPlaceholderSection.DRAGON_PASS, R.string.lobby_nav_dragon_pass, "lobby_nav_dragon_pass"),
+            Triple(LobbyPlaceholderSection.CHARACTERS, R.string.lobby_nav_characters, "lobby_nav_characters"),
+            Triple(LobbyPlaceholderSection.INVENTORY, R.string.lobby_nav_inventory, "lobby_nav_inventory")
+        )
+    }
+
+    val iconSize = (visualHeight * 0.45f).coerceIn(15.dp, 18.dp)
+    val labelFontSize = (btnWidth.value * 0.072f).coerceIn(10.5f, 12.2f).sp
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+        horizontalAlignment = Alignment.Start
+    ) {
+        items.forEach { (section, labelRes, tag) ->
+            LobbyLeftMenuButton(
+                label = stringResource(labelRes),
+                icon = section.icon,
+                selected = activePlaceholder == section,
+                btnWidth = btnWidth,
+                visualHeight = visualHeight,
+                touchHeight = touchHeight,
+                iconSize = iconSize,
+                labelFontSize = labelFontSize,
+                tag = tag,
+                onClick = { onNavClick(section) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LobbyLeftMenuButton(
+    label: String,
+    icon: PixelHudIconKind,
+    selected: Boolean,
+    btnWidth: Dp,
+    visualHeight: Dp,
+    touchHeight: Dp,
+    iconSize: Dp,
+    labelFontSize: TextUnit,
+    tag: String,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val highlighted = selected || pressed
+
+    Box(
+        modifier = Modifier
+            .width(btnWidth)
+            .height(touchHeight)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .testTag(tag),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(
+            modifier = Modifier
+                .width(btnWidth)
+                .height(visualHeight)
+                .clip(RectangleShape)
+                .background(
+                    brush = Brush.horizontalGradient(
+                        0.0f to if (highlighted) Color(0xE8232C42) else Color(0xBF101521),
+                        0.68f to if (highlighted) Color(0xC81D2538) else Color(0x8C131926),
+                        1.0f to if (highlighted) Color(0x66192032) else Color(0x28131926)
+                    )
+                )
+                .drawBehind {
+                    val w = size.width
+                    val h = size.height
+                    // Subtle fading top/bottom hairline rim inspired by sleek modern lobby strips
+                    val rimBrush = Brush.horizontalGradient(
+                        0.0f to if (highlighted) UiBorderGold else Color(0x3DFFFFFF),
+                        0.75f to if (highlighted) UiBorderGoldSoft else Color(0x18FFFFFF),
+                        1.0f to Color.Transparent
+                    )
+                    drawLine(
+                        brush = rimBrush,
+                        start = Offset(0f, 0.5.dp.toPx()),
+                        end = Offset(w, 0.5.dp.toPx()),
+                        strokeWidth = 0.8.dp.toPx()
+                    )
+                    drawLine(
+                        brush = rimBrush,
+                        start = Offset(0f, h - 0.5.dp.toPx()),
+                        end = Offset(w, h - 0.5.dp.toPx()),
+                        strokeWidth = 0.8.dp.toPx()
+                    )
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Start
+        ) {
+            // Crisp left tactical indicator bar
+            Box(
+                modifier = Modifier
+                    .width(if (highlighted) 3.5.dp else 2.5.dp)
+                    .fillMaxHeight()
+                    .background(if (highlighted) DragonGold else Color(0x88B89B50))
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            PixelHudIcon(
+                kind = icon,
+                tint = if (highlighted) DragonGold else UiTextPrimary,
+                modifier = Modifier.size(iconSize)
+            )
+            Spacer(modifier = Modifier.width(9.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = labelFontSize,
+                    lineHeight = labelFontSize * 1.1f,
+                    letterSpacing = 0.65.sp
+                ),
+                color = if (highlighted) DragonGold else UiTextPrimary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun LobbyActionStack(
+    selectedLevelNumber: Int,
+    stageName: String,
+    bestStars: Int,
+    levelBtnWidth: Dp,
+    levelBtnHeight: Dp,
+    startBtnWidth: Dp,
+    startBtnHeight: Dp,
+    onLevelSelectionClick: () -> Unit,
+    onStartClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val levelInteraction = remember { MutableInteractionSource() }
+    val levelPressed by levelInteraction.collectIsPressedAsState()
+    val levelScale by animateFloatAsState(
+        targetValue = if (levelPressed) 0.98f else 1f,
+        animationSpec = tween(80),
+        label = "level_card_scale"
+    )
+
+    val badgeSize = (levelBtnHeight - 16.dp).coerceIn(30.dp, 36.dp)
+    val levelIconSize = (badgeSize * 0.58f).coerceIn(16.dp, 20.dp)
+    val startFontSize = (startBtnHeight.value * 0.295f).coerceIn(14.5f, 18.sp.value).sp
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Sleek Mode / Level Selection Card above START
+        Row(
+            modifier = Modifier
+                .width(levelBtnWidth)
+                .height(levelBtnHeight)
+                .graphicsLayer {
+                    scaleX = levelScale
+                    scaleY = levelScale
+                }
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = if (levelPressed) Color(0xEB263459) else Color(0xE01A284A),
+                    bottomColor = Color(0xE60E162B),
+                    borderColor = if (levelPressed) DragonGold else Color(0x888EA6D6),
+                    borderWidth = 1.dp
+                )
+                .clickable(
+                    interactionSource = levelInteraction,
+                    indication = null,
+                    onClick = onLevelSelectionClick
+                )
+                .padding(horizontal = 9.dp)
+                .testTag("lobby_level_select_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(badgeSize)
+                    .background(Color(0x24FFD54F), RectangleShape)
+                    .border(width = 0.8.dp, color = UiBorderGoldSoft, shape = RectangleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                PixelHudIcon(
+                    kind = PixelHudIconKind.MAP,
+                    tint = DragonGold,
+                    modifier = Modifier.size(levelIconSize)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = "LEVEL $selectedLevelNumber",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        lineHeight = 13.sp,
+                        letterSpacing = 0.5.sp
+                    ),
+                    color = UiTextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("lobby_selected_level_text")
+                )
+                Text(
+                    text = stageName.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 9.8.sp,
+                        lineHeight = 11.5.sp,
+                        letterSpacing = 0.35.sp,
+                        shadow = null
+                    ),
+                    color = DragonGold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (bestStars > 0) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.semantics { contentDescription = "Best rating $bestStars of 3 stars" }
+                ) {
+                    for (i in 1..3) {
+                        val earned = i <= bestStars
+                        PixelHudIcon(
+                            kind = if (earned) PixelHudIconKind.STAR_FULL else PixelHudIconKind.STAR_EMPTY,
+                            tint = if (earned) DragonGold else UiTextMuted,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Primary Luminous Gold START Button (sharp corners matching reference)
+        DragonGoldActionButton(
+            label = stringResource(R.string.lobby_start),
+            icon = PixelHudIconKind.PLAY,
+            iconSize = (startBtnHeight * 0.36f).coerceIn(16.dp, 21.dp),
+            fontSize = startFontSize,
+            letterSpacing = 1.2.sp,
+            cornerRadius = 0.dp,
+            onClick = onStartClick,
+            tag = "lobby_start_button",
+            modifier = Modifier
+                .width(startBtnWidth)
+                .height(startBtnHeight)
+        )
+    }
+}
+
+@Composable
+private fun LobbyPlaceholderDialog(
+    section: LobbyPlaceholderSection,
+    soundEnabled: Boolean,
+    onToggleSound: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .widthIn(min = 290.dp, max = 384.dp)
+            .dragonGlassPanel(
+                cornerRadius = 0.dp,
+                topColor = UiGlassTop,
+                bottomColor = UiGlassBottom,
+                borderColor = UiBorderGold,
+                borderWidth = 1.dp
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 18.dp)
+            .testTag("lobby_placeholder_dialog"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                PixelHudIcon(
+                    kind = section.icon,
+                    tint = if (section == LobbyPlaceholderSection.GEMS) DragonCrimson else DragonGold,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = section.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 14.sp,
+                        letterSpacing = 0.8.sp
+                    ),
+                    color = DragonGold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(24.dp)
+                    .height(2.dp)
+                    .background(UiBorderGoldSoft)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = UiGlassInset,
+                    bottomColor = Color(0xD6080B12),
+                    borderColor = UiBorderSubtle,
+                    borderWidth = 0.8.dp
+                )
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.lobby_coming_soon_title),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 11.sp,
+                        letterSpacing = 0.8.sp
+                    ),
+                    color = DragonAmber
+                )
+                Text(
+                    text = stringResource(
+                        R.string.lobby_coming_soon_body,
+                        section.title.lowercase().replaceFirstChar { it.uppercase() }
+                    ),
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp
+                    ),
+                    color = UiTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        if (section == LobbyPlaceholderSection.SETTINGS) {
+            DragonTacticalButton(
+                label = if (soundEnabled) stringResource(R.string.sound_on) else stringResource(R.string.sound_off),
+                icon = if (soundEnabled) PixelHudIconKind.SOUND_ON else PixelHudIconKind.SOUND_OFF,
+                iconTint = if (soundEnabled) McXpGreen else DragonCrimson,
+                topColor = if (soundEnabled) Color(0xEB1A2D24) else Color(0xEB222838),
+                bottomColor = if (soundEnabled) Color(0xEB111E18) else Color(0xEB141824),
+                borderColor = if (soundEnabled) UiEmeraldLight.copy(alpha = 0.7f) else UiBorderSubtle,
+                textColor = UiTextPrimary,
+                tag = "lobby_settings_sound_button",
+                onClick = onToggleSound,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            )
+        }
+
+        DragonGoldActionButton(
+            label = stringResource(R.string.action_close),
+            fontSize = 12.5.sp,
+            letterSpacing = 0.9.sp,
+            onClick = onDismiss,
+            tag = "lobby_placeholder_close_button",
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+        )
+    }
+}
