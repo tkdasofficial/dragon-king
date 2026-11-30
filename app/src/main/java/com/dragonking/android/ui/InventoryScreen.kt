@@ -52,6 +52,7 @@ import com.dragonking.android.progression.InventoryItemType
 import com.dragonking.android.progression.InventoryItemView
 import com.dragonking.android.progression.PlayerCatalog
 import com.dragonking.android.progression.PlayerProgressionState
+import com.dragonking.android.settings.GraphicsSettingsState
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
@@ -118,6 +119,7 @@ fun InventoryPage(
     onDragonDragStart: () -> Unit = {},
     onDragonDrag: (Float) -> Unit = {},
     onDragonDragEnd: () -> Unit = {},
+    graphicsSettings: GraphicsSettingsState = GraphicsSettingsState(),
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf(InventoryCategory.ALL) }
@@ -293,6 +295,7 @@ fun InventoryPage(
                                             InventoryItemCard(
                                                 entry = entry,
                                                 selected = entry.definition.id == selectedItem?.definition?.id,
+                                                graphicsSettings = graphicsSettings,
                                                 onClick = { selectedItemId = entry.definition.id },
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -338,6 +341,7 @@ fun InventoryPage(
                                 onDragonDragStart = onDragonDragStart,
                                 onDragonDrag = onDragonDrag,
                                 onDragonDragEnd = onDragonDragEnd,
+                                graphicsSettings = graphicsSettings,
                                 modifier = Modifier.fillMaxSize()
                             )
 
@@ -568,6 +572,7 @@ private fun InventoryCategoryButton(
 private fun InventoryItemCard(
     entry: InventoryItemView,
     selected: Boolean,
+    graphicsSettings: GraphicsSettingsState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -641,7 +646,10 @@ private fun InventoryItemCard(
         ) {
             when (def.id) {
                 PlayerCatalog.CHAR_RED_DRAGON_ITEM_ID -> {
-                    RedDragonVoxelPortrait(modifier = Modifier.fillMaxSize(0.88f))
+                    RedDragonVoxelPortrait(
+                        graphicsSettings = graphicsSettings,
+                        modifier = Modifier.fillMaxSize(0.88f)
+                    )
                 }
                 PlayerCatalog.COSMETIC_EMBER_AURA -> {
                     PixelHudIcon(

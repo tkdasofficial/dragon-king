@@ -1,17 +1,25 @@
 package com.dragonking.android.app
 
+import android.content.pm.ActivityInfo
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.dragonking.android.settings.TargetFps
 import com.dragonking.android.ui.GameScreen
 import com.dragonking.android.ui.GameViewModel
 import com.dragonking.android.ui.theme.DragonKingTheme
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     private val gameViewModel by lazy { GameViewModel(applicationContext) }
@@ -28,6 +36,19 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             DragonKingTheme {
+                val settings by gameViewModel.settings.collectAsState()
+                val deviceCaps by gameViewModel.deviceCapabilities.collectAsState()
+                LaunchedEffect(
+                    settings.graphics.targetFps,
+                    settings.graphics.effectiveUseHdrPipeline,
+                    deviceCaps.supports90HzPlus,
+                    deviceCaps.isPhysicalHdrDisplay
+                ) {
+                    applyDisplayPerformanceHints(
+                        targetFps = settings.graphics.targetFps,
+                        useHdrPipeline = settings.graphics.effectiveUseHdrPipeline
+                    )
+                }
                 GameScreen(gameViewModel = gameViewModel)
             }
         }
@@ -54,6 +75,77 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun applyDisplayPerformanceHints(
+        targetFps: TargetFps,
+        useHdrPipeline: Boolean
+    ) {
+        runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display ?: (getSystemService(DISPLAY_SERVICE) as? DisplayManager)?.getDisplay(Display.DEFAULT_DISPLAY)
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            }
+            if (activeDisplay != null) {
+                val modes = activeDisplay.supportedModes
+                val currentMode = activeDisplay.mode
+                val sameSizeModes = modes.filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }.ifEmpty { modes.toList() }
+
+                val desiredHz = when (targetFps) {
+                    TargetFps.FPS_30 -> 60f
+                    TargetFps.FPS_60 -> 60f
+                    TargetFps.FPS_90 -> 90f
+                }
+
+                val bestMode = if (targetFps == TargetFps.FPS_90) {
+                    sameSizeModes
+                        .filter { it.refreshRate >= 85f }
+                        .minByOrNull { abs(it.refreshRate - 90f) }
+                        ?: sameSizeModes.minByOrNull { abs(it.refreshRate - 60f) }
+                } else {
+                    sameSizeModes.minByOrNull { abs(it.refreshRate - desiredHz) }
+                }
+
+                val attrs = window.attributes
+                var changed = false
+                if (bestMode != null && attrs.preferredDisplayModeId != bestMode.modeId) {
+                    attrs.preferredDisplayModeId = bestMode.modeId
+                    changed = true
+                }
+                val hintRate = if (targetFps == TargetFps.FPS_90 && sameSizeModes.any { it.refreshRate >= 85f }) {
+                    bestMode?.refreshRate ?: 90f
+                } else if (targetFps == TargetFps.FPS_30) {
+                    // Keep display compositor at 60Hz while app paces 30 FPS to avoid 30Hz panel judder
+                    bestMode?.refreshRate ?: 60f
+                } else {
+                    bestMode?.refreshRate ?: 60f
+                }
+                if (attrs.preferredRefreshRate != hintRate) {
+                    attrs.preferredRefreshRate = hintRate
+                    changed = true
+                }
+                if (changed) {
+                    window.attributes = attrs
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val panelSupportsHdr = resources.configuration.isScreenHdr
+                val desiredColorMode = if (useHdrPipeline && panelSupportsHdr) {
+                    ActivityInfo.COLOR_MODE_HDR
+                } else {
+                    ActivityInfo.COLOR_MODE_DEFAULT
+                }
+                if (window.colorMode != desiredColorMode) {
+                    window.colorMode = desiredColorMode
+                }
+            }
+        }
+    }
+
     private fun hideSystemBars() {
         runCatching {
             WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -64,3 +156,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+

@@ -141,8 +141,11 @@ object RedDragonRigData {
             val y = panels[i][1]
             val h = panels[i][2]
             val col = if (i % 2 == 1) RedDragonColors.GOLD_LO else RedDragonColors.GOLD
-            add(VoxelBox(sx * x, y - h / 2f + 0.6f, -0.5f, 1.3f, h, 0.3f, col))
-            add(VoxelBox(sx * x, y - h + 0.4f, -0.5f, 0.5f, 0.5f, 0.35f, RedDragonColors.RED_DK))
+            // Sub-voxel Z offset on odd panels eliminates coplanar z-fighting where panels overlap in X
+            val panelZ = if (i % 2 == 1) -0.506f else -0.5f
+            val panelThickness = if (i % 2 == 1) 0.288f else 0.3f
+            add(VoxelBox(sx * x, y - h / 2f + 0.6f, panelZ, 1.3f, h, panelThickness, col))
+            add(VoxelBox(sx * x, y - h + 0.4f, -0.5f, 0.5f, 0.5f, 0.36f, RedDragonColors.RED_DK))
         }
     }
 

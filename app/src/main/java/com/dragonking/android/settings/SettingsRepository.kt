@@ -92,6 +92,27 @@ class SettingsRepository(context: Context? = null) {
         private val GFX_QUALITY = stringPreferencesKey("gfx_quality")
         private val GFX_FPS = stringPreferencesKey("gfx_fps")
         private val GFX_SHADOWS = booleanPreferencesKey("gfx_shadows")
+        private val GFX_DYN_RES = booleanPreferencesKey("gfx_dyn_res")
+        private val GFX_AUTO_FPS_FALLBACK = booleanPreferencesKey("gfx_auto_fps_fallback")
+        private val GFX_SHOW_PERF_HUD = booleanPreferencesKey("gfx_show_perf_hud")
+
+        private val GFX_ADV_TEX = stringPreferencesKey("gfx_adv_tex")
+        private val GFX_ADV_SHADOW = stringPreferencesKey("gfx_adv_shadow")
+        private val GFX_ADV_AA = stringPreferencesKey("gfx_adv_aa")
+        private val GFX_ADV_ANISO = stringPreferencesKey("gfx_adv_aniso")
+        private val GFX_ADV_AO = stringPreferencesKey("gfx_adv_ao")
+        private val GFX_ADV_LIGHT = stringPreferencesKey("gfx_adv_light")
+        private val GFX_ADV_PARTICLES = stringPreferencesKey("gfx_adv_particles")
+        private val GFX_ADV_VIEW_DIST = stringPreferencesKey("gfx_adv_view_dist")
+        private val GFX_ADV_REFLECTION = stringPreferencesKey("gfx_adv_reflection")
+        private val GFX_ADV_BLOOM = stringPreferencesKey("gfx_adv_bloom")
+        private val GFX_ADV_MOTION_BLUR = booleanPreferencesKey("gfx_adv_motion_blur")
+        private val GFX_ADV_DOF = booleanPreferencesKey("gfx_adv_dof")
+        private val GFX_ADV_COLOR_GRADING = stringPreferencesKey("gfx_adv_color_grading")
+        private val GFX_ADV_FOG = stringPreferencesKey("gfx_adv_fog")
+        private val GFX_ADV_ATMOSPHERIC = stringPreferencesKey("gfx_adv_atmospheric")
+        private val GFX_ADV_WEATHER = stringPreferencesKey("gfx_adv_weather")
+        private val GFX_ADV_ENV_PARTICLES = stringPreferencesKey("gfx_adv_env_particles")
 
         private val SND_MASTER_ON = booleanPreferencesKey("snd_master_on")
         private val SND_MASTER_VOL = intPreferencesKey("snd_master_vol")
@@ -156,11 +177,57 @@ class SettingsRepository(context: Context? = null) {
                 ).clamped()
             )
 
-            val gfxQuality = prefs[GFX_QUALITY]?.let { runCatching { GraphicsQuality.valueOf(it) }.getOrNull() }
-                ?: defaults.graphics.quality
-            val gfxFps = prefs[GFX_FPS]?.let { runCatching { TargetFps.valueOf(it) }.getOrNull() }
-                ?: defaults.graphics.targetFps
-            val gfxShadows = prefs[GFX_SHADOWS] ?: defaults.graphics.shadowsEnabled
+            val gfxQuality = GraphicsQuality.fromStored(prefs[GFX_QUALITY]) ?: defaults.graphics.quality
+            val gfxFps = TargetFps.fromStored(prefs[GFX_FPS]) ?: defaults.graphics.targetFps
+            val presetAdv = gfxQuality.profile.defaultAdvanced
+            val advShadowRaw = prefs[GFX_ADV_SHADOW]?.let { runCatching { ShadowTier.valueOf(it) }.getOrNull() }
+            val legacyShadowBool = prefs[GFX_SHADOWS]
+            val resolvedShadowTier = advShadowRaw ?: when (legacyShadowBool) {
+                false -> ShadowTier.NONE
+                true -> presetAdv.shadowQuality.takeIf { it != ShadowTier.NONE } ?: ShadowTier.LOW
+                null -> presetAdv.shadowQuality
+            }
+            val gfxAdvanced = AdvancedGraphicsSettings(
+                textureQuality = prefs[GFX_ADV_TEX]?.let { runCatching { TextureQualityTier.valueOf(it) }.getOrNull() }
+                    ?: presetAdv.textureQuality,
+                shadowQuality = resolvedShadowTier,
+                antiAliasing = prefs[GFX_ADV_AA]?.let { runCatching { AntiAliasingMode.valueOf(it) }.getOrNull() }
+                    ?: presetAdv.antiAliasing,
+                anisotropicFiltering = prefs[GFX_ADV_ANISO]?.let { runCatching { AnisotropicFilteringLevel.valueOf(it) }.getOrNull() }
+                    ?: presetAdv.anisotropicFiltering,
+                ambientOcclusion = prefs[GFX_ADV_AO]?.let { runCatching { AmbientOcclusionLevel.valueOf(it) }.getOrNull() }
+                    ?: presetAdv.ambientOcclusion,
+                lightingQuality = prefs[GFX_ADV_LIGHT]?.let { runCatching { LightingTier.valueOf(it) }.getOrNull() }
+                    ?: presetAdv.lightingQuality,
+                particleQuality = prefs[GFX_ADV_PARTICLES]?.let { runCatching { ParticleTier.valueOf(it) }.getOrNull() }
+                    ?: presetAdv.particleQuality,
+                viewDistance = prefs[GFX_ADV_VIEW_DIST]?.let { runCatching { RenderViewDistance.valueOf(it) }.getOrNull() }
+                    ?: presetAdv.viewDistance,
+                reflectionQuality = prefs[GFX_ADV_REFLECTION]?.let { runCatching { ReflectionQuality.valueOf(it) }.getOrNull() }
+                    ?: presetAdv.reflectionQuality,
+                postProcessing = PostProcessingSettings(
+                    bloom = prefs[GFX_ADV_BLOOM]?.let { runCatching { BloomLevel.valueOf(it) }.getOrNull() }
+                        ?: presetAdv.postProcessing.bloom,
+                    motionBlur = prefs[GFX_ADV_MOTION_BLUR] ?: presetAdv.postProcessing.motionBlur,
+                    depthOfField = prefs[GFX_ADV_DOF] ?: presetAdv.postProcessing.depthOfField,
+                    colorGrading = prefs[GFX_ADV_COLOR_GRADING]?.let { runCatching { ColorGradingLevel.valueOf(it) }.getOrNull() }
+                        ?: presetAdv.postProcessing.colorGrading
+                ),
+                environmentalEffects = EnvironmentalEffectsSettings(
+                    fogQuality = prefs[GFX_ADV_FOG]?.let { runCatching { EffectQualityTier.valueOf(it) }.getOrNull() }
+                        ?: presetAdv.environmentalEffects.fogQuality,
+                    atmosphericEffects = prefs[GFX_ADV_ATMOSPHERIC]?.let { runCatching { EffectQualityTier.valueOf(it) }.getOrNull() }
+                        ?: presetAdv.environmentalEffects.atmosphericEffects,
+                    weatherEffects = prefs[GFX_ADV_WEATHER]?.let { runCatching { EffectQualityTier.valueOf(it) }.getOrNull() }
+                        ?: presetAdv.environmentalEffects.weatherEffects,
+                    environmentalParticles = prefs[GFX_ADV_ENV_PARTICLES]?.let { runCatching { EffectQualityTier.valueOf(it) }.getOrNull() }
+                        ?: presetAdv.environmentalEffects.environmentalParticles
+                )
+            )
+            val gfxShadows = resolvedShadowTier != ShadowTier.NONE
+            val gfxDynRes = prefs[GFX_DYN_RES] ?: defaults.graphics.dynamicResolutionEnabled
+            val gfxAutoFallback = prefs[GFX_AUTO_FPS_FALLBACK] ?: defaults.graphics.autoFpsFallbackEnabled
+            val gfxShowPerf = prefs[GFX_SHOW_PERF_HUD] ?: defaults.graphics.showPerformanceOverlay
 
             var sound = SoundSettingsState(
                 masterEnabled = prefs[SND_MASTER_ON] ?: defaults.sound.masterEnabled,
@@ -211,7 +278,11 @@ class SettingsRepository(context: Context? = null) {
                 graphics = GraphicsSettingsState(
                     quality = gfxQuality,
                     targetFps = gfxFps,
-                    shadowsEnabled = gfxShadows
+                    shadowsEnabled = gfxShadows,
+                    advanced = gfxAdvanced,
+                    dynamicResolutionEnabled = gfxDynRes,
+                    autoFpsFallbackEnabled = gfxAutoFallback,
+                    showPerformanceOverlay = gfxShowPerf
                 ),
                 sound = sound,
                 vibration = vibration,
@@ -249,6 +320,28 @@ class SettingsRepository(context: Context? = null) {
             prefs[GFX_QUALITY] = settings.graphics.quality.name
             prefs[GFX_FPS] = settings.graphics.targetFps.name
             prefs[GFX_SHADOWS] = settings.graphics.shadowsEnabled
+            prefs[GFX_DYN_RES] = settings.graphics.dynamicResolutionEnabled
+            prefs[GFX_AUTO_FPS_FALLBACK] = settings.graphics.autoFpsFallbackEnabled
+            prefs[GFX_SHOW_PERF_HUD] = settings.graphics.showPerformanceOverlay
+
+            val adv = settings.graphics.advanced
+            prefs[GFX_ADV_TEX] = adv.textureQuality.name
+            prefs[GFX_ADV_SHADOW] = adv.shadowQuality.name
+            prefs[GFX_ADV_AA] = adv.antiAliasing.name
+            prefs[GFX_ADV_ANISO] = adv.anisotropicFiltering.name
+            prefs[GFX_ADV_AO] = adv.ambientOcclusion.name
+            prefs[GFX_ADV_LIGHT] = adv.lightingQuality.name
+            prefs[GFX_ADV_PARTICLES] = adv.particleQuality.name
+            prefs[GFX_ADV_VIEW_DIST] = adv.viewDistance.name
+            prefs[GFX_ADV_REFLECTION] = adv.reflectionQuality.name
+            prefs[GFX_ADV_BLOOM] = adv.postProcessing.bloom.name
+            prefs[GFX_ADV_MOTION_BLUR] = adv.postProcessing.motionBlur
+            prefs[GFX_ADV_DOF] = adv.postProcessing.depthOfField
+            prefs[GFX_ADV_COLOR_GRADING] = adv.postProcessing.colorGrading.name
+            prefs[GFX_ADV_FOG] = adv.environmentalEffects.fogQuality.name
+            prefs[GFX_ADV_ATMOSPHERIC] = adv.environmentalEffects.atmosphericEffects.name
+            prefs[GFX_ADV_WEATHER] = adv.environmentalEffects.weatherEffects.name
+            prefs[GFX_ADV_ENV_PARTICLES] = adv.environmentalEffects.environmentalParticles.name
 
             prefs[SND_MASTER_ON] = settings.sound.masterEnabled
             prefs[SND_MASTER_VOL] = settings.sound.masterVolume

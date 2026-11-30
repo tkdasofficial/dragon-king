@@ -129,6 +129,8 @@ class GameEngine(
     val movingPlatforms = mutableListOf<MovingPlatform>()
 
     private var accumulator = 0f
+    private var pendingJumpPress = false
+    private var pendingJumpRelease = false
     private val rng = Random(42)
 
     init {
@@ -204,6 +206,8 @@ class GameEngine(
         smoothedCamLead = 24f
         screenShakeTimer = 0f
         accumulator = 0f
+        pendingJumpPress = false
+        pendingJumpRelease = false
         dragonModel.reset()
     }
 
@@ -233,6 +237,8 @@ class GameEngine(
         fireTimer = 0f
         ambientMouthOpen = false
         invulnTimer = GameConstants.INVULN_TIME
+        pendingJumpPress = false
+        pendingJumpRelease = false
         facingRight = true
         for (p in particles) p.active = false
         // Keep alive enemies from camping directly on top of the safe respawn tile
@@ -269,17 +275,16 @@ class GameEngine(
     ) {
         val clampedDt = min(rawDeltaSeconds, GameConstants.MAX_FRAME_DELTA)
         accumulator += clampedDt
-
-        var consumedPress = false
-        var consumedRelease = false
+        if (input.jumpJustPressed) pendingJumpPress = true
+        if (input.jumpJustReleased) pendingJumpRelease = true
 
         while (accumulator >= GameConstants.FIXED_DT) {
             val stepInput = input.copy(
-                jumpJustPressed = input.jumpJustPressed && !consumedPress,
-                jumpJustReleased = input.jumpJustReleased && !consumedRelease
+                jumpJustPressed = pendingJumpPress,
+                jumpJustReleased = pendingJumpRelease
             )
-            consumedPress = true
-            consumedRelease = true
+            pendingJumpPress = false
+            pendingJumpRelease = false
             fixedUpdate(GameConstants.FIXED_DT, stepInput, virtualWidth, virtualHeight, holdToJump)
             accumulator -= GameConstants.FIXED_DT
         }

@@ -15,6 +15,13 @@ import com.dragonking.android.core.StartupAndLoadingCoordinator
 import com.dragonking.android.core.StartupBannerUiState
 import com.dragonking.android.core.StartupTimingConfig
 import com.dragonking.android.entities.dragons.reddragon.VoxelDragonRasterizer
+import com.dragonking.android.graphics.CompatibilityEvaluation
+import com.dragonking.android.graphics.DeviceCapabilityDetector
+import com.dragonking.android.graphics.DeviceCapabilityProfile
+import com.dragonking.android.graphics.FramePerformanceMonitor
+import com.dragonking.android.graphics.GraphicsBenchmarkRunner
+import com.dragonking.android.graphics.GraphicsCompatibilityMatrix
+import com.dragonking.android.graphics.PerformanceTelemetrySnapshot
 import com.dragonking.android.graphics.PixelRenderer
 import com.dragonking.android.progression.AuthProvider
 import com.dragonking.android.progression.DailyLoginState
@@ -35,6 +42,7 @@ import com.dragonking.android.settings.ControlsSettingsState
 import com.dragonking.android.settings.CustomHudLayout
 import com.dragonking.android.settings.GameSettings
 import com.dragonking.android.settings.GraphicsQuality
+import com.dragonking.android.settings.GraphicsSettingsState
 import com.dragonking.android.settings.JoystickMode
 import com.dragonking.android.settings.JumpInputMode
 import com.dragonking.android.settings.NotificationTypeId
@@ -119,8 +127,10 @@ class GameViewModel(
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val loadingHooks: LoadingExecutionHooks = DefaultLoadingExecutionHooks
 ) {
+    private val appContextOrNull: Context? = appContext?.applicationContext
     val engine = GameEngine()
     val renderer = PixelRenderer()
+    val framePerformanceMonitor = FramePerformanceMonitor()
     private val soundPlayer = RetroSoundPlayer()
     private val haptics = HapticFeedbackManager(appContext)
     private val resolvedMainDispatcher: CoroutineDispatcher =
@@ -134,6 +144,7 @@ class GameViewModel(
     )
     private var startupJob: Job? = null
     private var levelLoadJob: Job? = null
+    private var benchmarkJob: Job? = null
 
     private val _screenMode = MutableStateFlow(
         if (startWithStartupFlow) GameScreenMode.STARTUP_BLACK else GameScreenMode.HOME
@@ -206,6 +217,26 @@ class GameViewModel(
     private val _nextLevelNotice = MutableStateFlow(false)
     val nextLevelNotice: StateFlow<Boolean> = _nextLevelNotice.asStateFlow()
 
+    private val _deviceCapabilities = MutableStateFlow(DeviceCapabilityDetector.detect(null))
+    val deviceCapabilities: StateFlow<DeviceCapabilityProfile> = _deviceCapabilities.asStateFlow()
+
+    private val _compatibilityEvaluation = MutableStateFlow(
+        GraphicsCompatibilityMatrix.evaluate(_settings.value.graphics, _deviceCapabilities.value)
+    )
+    val compatibilityEvaluation: StateFlow<CompatibilityEvaluation> = _compatibilityEvaluation.asStateFlow()
+
+    private val _performanceTelemetry = MutableStateFlow(framePerformanceMonitor.latestTelemetry)
+    val performanceTelemetry: StateFlow<PerformanceTelemetrySnapshot> = _performanceTelemetry.asStateFlow()
+
+    private val _benchmarkRunning = MutableStateFlow(false)
+    val benchmarkRunning: StateFlow<Boolean> = _benchmarkRunning.asStateFlow()
+
+    private val _benchmarkProgress = MutableStateFlow(0f)
+    val benchmarkProgress: StateFlow<Float> = _benchmarkProgress.asStateFlow()
+
+    private val _graphicsRollbackNotice = MutableStateFlow<String?>(null)
+    val graphicsRollbackNotice: StateFlow<String?> = _graphicsRollbackNotice.asStateFlow()
+
     @Volatile private var userModifiedSettings = false
     @Volatile private var hasLoadedInitialSettings = false
     @Volatile private var userModifiedProgression = false
@@ -218,6 +249,16 @@ class GameViewModel(
 
     init {
         applyRuntimeSettings(_settings.value, persist = false)
+        if (appContextOrNull != null) {
+            vmScope.launch(workerDispatcher) {
+                val detected = runCatching { DeviceCapabilityDetector.detect(appContextOrNull) }.getOrNull()
+                if (detected != null) {
+                    renderer.supportsHdrSurface = detected.supportsRgbaF16
+                    _deviceCapabilities.value = detected
+                    refreshCompatibilityEvaluation()
+                }
+            }
+        }
         settingsRepository.observe { loaded ->
             if (!hasLoadedInitialSettings && !userModifiedSettings) {
                 hasLoadedInitialSettings = true
@@ -639,21 +680,115 @@ class GameViewModel(
     // --- Graphics Settings ---
 
     fun setGraphicsQuality(quality: GraphicsQuality) {
-        if (_settings.value.graphics.quality == quality) return
-        updateSettings { it.copy(graphics = it.graphics.copy(quality = quality)) }
-        triggerUiFeedback()
+        val current = _settings.value.graphics
+        val next = current.withPreset(quality)
+        if (current == next) return
+        applyGraphicsSettings(next)
     }
 
     fun setTargetFps(fps: TargetFps) {
         if (_settings.value.graphics.targetFps == fps) return
-        updateSettings { it.copy(graphics = it.graphics.copy(targetFps = fps)) }
-        triggerUiFeedback()
+        applyGraphicsSettings(_settings.value.graphics.copy(targetFps = fps))
     }
 
     fun setShadowsEnabled(enabled: Boolean) {
-        if (_settings.value.graphics.shadowsEnabled == enabled) return
-        updateSettings { it.copy(graphics = it.graphics.copy(shadowsEnabled = enabled)) }
-        triggerUiFeedback()
+        val next = _settings.value.graphics.withShadowsToggle(enabled)
+        if (_settings.value.graphics == next) return
+        applyGraphicsSettings(next)
+    }
+
+    fun evaluateCompatibility(candidate: GraphicsSettingsState): CompatibilityEvaluation =
+        GraphicsCompatibilityMatrix.evaluate(candidate, _deviceCapabilities.value)
+
+    fun applyGraphicsSettings(candidate: GraphicsSettingsState): Boolean {
+        val previous = _settings.value.graphics
+        return try {
+            updateSettings { it.copy(graphics = candidate) }
+            framePerformanceMonitor.reset(
+                initialWidth = candidate.quality.referenceWidth,
+                initialHeight = candidate.quality.referenceHeight
+            )
+            renderer.dynamicResolutionScale = framePerformanceMonitor.dynamicScaleFactor
+            _performanceTelemetry.value = framePerformanceMonitor.latestTelemetry
+            _graphicsRollbackNotice.value = null
+            triggerUiFeedback()
+            true
+        } catch (t: Throwable) {
+            updateSettings { it.copy(graphics = previous) }
+            _graphicsRollbackNotice.value =
+                "Graphics configuration failed (${t.javaClass.simpleName}) and was safely restored to ${previous.quality.label}."
+            false
+        }
+    }
+
+    fun resetGraphicsToDefault() {
+        applyGraphicsSettings(GraphicsSettingsState())
+    }
+
+    fun applyRecommendedGraphics() {
+        val cap = _deviceCapabilities.value
+        val recommended = GraphicsSettingsState()
+            .withPreset(cap.recommendedPreset)
+            .copy(targetFps = cap.recommendedFps)
+        applyGraphicsSettings(recommended)
+    }
+
+    fun clearGraphicsRollbackNotice() {
+        _graphicsRollbackNotice.value = null
+    }
+
+    fun dismissPerformanceFallbackNotice() {
+        framePerformanceMonitor.clearFallbackNotice()
+        _performanceTelemetry.value = framePerformanceMonitor.latestTelemetry
+    }
+
+    fun runGraphicsBenchmark() {
+        if (_benchmarkRunning.value) return
+        benchmarkJob?.cancel()
+        _benchmarkRunning.value = true
+        _benchmarkProgress.value = 0f
+        benchmarkJob = vmScope.launch(workerDispatcher) {
+            val baseProfile = _deviceCapabilities.value
+            val result = runCatching {
+                GraphicsBenchmarkRunner.runControlledBenchmark(baseProfile) { progress ->
+                    _benchmarkProgress.value = progress
+                }
+            }.getOrNull()
+            if (result != null) {
+                val updated = DeviceCapabilityDetector.detect(
+                    context = appContextOrNull,
+                    existingBenchmark = result
+                )
+                renderer.supportsHdrSurface = updated.supportsRgbaF16
+                _deviceCapabilities.value = updated
+                refreshCompatibilityEvaluation()
+            }
+            _benchmarkProgress.value = 1f
+            _benchmarkRunning.value = false
+        }
+    }
+
+    fun recordFramePerformance(frameDurationNs: Long) {
+        val g = _settings.value.graphics
+        val fallbackFps = framePerformanceMonitor.recordFrame(
+            frameDurationNs = frameDurationNs,
+            targetFps = g.targetFps,
+            dynamicResolutionEnabled = g.dynamicResolutionEnabled,
+            autoFpsFallbackEnabled = g.autoFpsFallbackEnabled,
+            renderSpec = renderer.activeRenderSpec
+        )
+        renderer.dynamicResolutionScale = framePerformanceMonitor.dynamicScaleFactor
+        if (fallbackFps != null && fallbackFps != g.targetFps) {
+            updateSettings { it.copy(graphics = it.graphics.copy(targetFps = fallbackFps)) }
+        }
+        _performanceTelemetry.value = framePerformanceMonitor.latestTelemetry
+    }
+
+    private fun refreshCompatibilityEvaluation() {
+        _compatibilityEvaluation.value = GraphicsCompatibilityMatrix.evaluate(
+            _settings.value.graphics,
+            _deviceCapabilities.value
+        )
     }
 
     // --- Sound Settings ---
@@ -739,8 +874,8 @@ class GameViewModel(
     private fun applyRuntimeSettings(s: GameSettings, persist: Boolean) {
         _soundEnabled.value = s.sound.masterEnabled
         renderer.viewDistance = s.controls.viewDistance
-        renderer.graphicsQuality = s.graphics.quality
-        renderer.shadowsEnabled = s.graphics.shadowsEnabled
+        renderer.graphicsSettings = s.graphics
+        refreshCompatibilityEvaluation()
         soundPlayer.applySettings(s.sound, allowMusicPlayback = appInForeground)
         if (persist) {
             settingsRepository.save(s)

@@ -29,15 +29,410 @@ enum class ViewDistance(val label: String, val virtualHeight: Int) {
     FAR("Far", 232)
 }
 
-enum class GraphicsQuality(val label: String) {
+enum class TextureQualityTier(val label: String) {
     LOW("Low"),
     MEDIUM("Medium"),
+    HIGH("High"),
+    ULTRA("Ultra")
+}
+
+enum class LightingTier(val label: String) {
+    LOW("Low"),
+    MEDIUM("Medium"),
+    HIGH("High"),
+    ULTRA("Ultra")
+}
+
+enum class ShadowTier(val label: String) {
+    NONE("Off"),
+    LOW("Low"),
+    MEDIUM("Medium"),
+    HIGH("High"),
+    ULTRA("Ultra")
+}
+
+enum class AntiAliasingMode(val label: String) {
+    OFF("Off"),
+    FXAA("FXAA"),
+    MSAA("MSAA"),
+    TAA("TAA")
+}
+
+enum class AnisotropicFilteringLevel(val label: String, val factor: Int) {
+    OFF("Off", 1),
+    X2("2x", 2),
+    X4("4x", 4),
+    X8("8x", 8),
+    X16("16x", 16)
+}
+
+enum class AmbientOcclusionLevel(val label: String) {
+    OFF("Off"),
+    LOW("Low"),
     HIGH("High")
+}
+
+enum class ParticleTier(val label: String) {
+    LOW("Low"),
+    MEDIUM("Medium"),
+    HIGH("High"),
+    ULTRA("Ultra")
+}
+
+enum class RenderViewDistance(val label: String, val virtualHeight: Int, val lodMarginTiles: Int) {
+    NEAR("Near", 156, 1),
+    MEDIUM("Medium", 192, 2),
+    FAR("Far", 232, 3),
+    ULTRA("Ultra", 256, 4)
+}
+
+enum class ReflectionQuality(val label: String) {
+    OFF("Off"),
+    LOW("Low"),
+    HIGH("High")
+}
+
+enum class BloomLevel(val label: String) {
+    OFF("Off"),
+    LOW("Low"),
+    HIGH("High")
+}
+
+enum class ColorGradingLevel(val label: String) {
+    LOW("Low"),
+    HIGH("High")
+}
+
+enum class EffectQualityTier(val label: String) {
+    OFF("Off"),
+    LOW("Low"),
+    HIGH("High")
+}
+
+data class PostProcessingSettings(
+    val bloom: BloomLevel = BloomLevel.LOW,
+    val motionBlur: Boolean = false,
+    val depthOfField: Boolean = false,
+    val colorGrading: ColorGradingLevel = ColorGradingLevel.LOW
+)
+
+data class EnvironmentalEffectsSettings(
+    val fogQuality: EffectQualityTier = EffectQualityTier.LOW,
+    val atmosphericEffects: EffectQualityTier = EffectQualityTier.LOW,
+    val weatherEffects: EffectQualityTier = EffectQualityTier.LOW,
+    val environmentalParticles: EffectQualityTier = EffectQualityTier.LOW
+)
+
+data class AdvancedGraphicsSettings(
+    val textureQuality: TextureQualityTier = TextureQualityTier.MEDIUM,
+    val shadowQuality: ShadowTier = ShadowTier.LOW,
+    val antiAliasing: AntiAliasingMode = AntiAliasingMode.FXAA,
+    val anisotropicFiltering: AnisotropicFilteringLevel = AnisotropicFilteringLevel.X2,
+    val ambientOcclusion: AmbientOcclusionLevel = AmbientOcclusionLevel.OFF,
+    val lightingQuality: LightingTier = LightingTier.MEDIUM,
+    val particleQuality: ParticleTier = ParticleTier.MEDIUM,
+    val viewDistance: RenderViewDistance = RenderViewDistance.MEDIUM,
+    val reflectionQuality: ReflectionQuality = ReflectionQuality.OFF,
+    val postProcessing: PostProcessingSettings = PostProcessingSettings(),
+    val environmentalEffects: EnvironmentalEffectsSettings = EnvironmentalEffectsSettings()
+)
+
+data class GraphicsQualityProfile(
+    val quality: GraphicsQuality,
+    val referenceWidth: Int,
+    val referenceHeight: Int,
+    val useHdrPipeline: Boolean,
+    val defaultAdvanced: AdvancedGraphicsSettings
+) {
+    val textureQuality: TextureQualityTier get() = defaultAdvanced.textureQuality
+    val lightingQuality: LightingTier get() = defaultAdvanced.lightingQuality
+    val shadowQuality: ShadowTier get() = defaultAdvanced.shadowQuality
+    val particleQuality: ParticleTier get() = defaultAdvanced.particleQuality
+    val shadowsDefaultEnabled: Boolean get() = defaultAdvanced.shadowQuality != ShadowTier.NONE
+    val filterTextures: Boolean
+        get() = defaultAdvanced.antiAliasing != AntiAliasingMode.OFF ||
+            defaultAdvanced.anisotropicFiltering != AnisotropicFilteringLevel.OFF
+    val useLowResTerrainTextures: Boolean get() = defaultAdvanced.textureQuality == TextureQualityTier.LOW
+    val useHighResGameplayEntities: Boolean get() = defaultAdvanced.textureQuality >= TextureQualityTier.MEDIUM
+    val useUltraResLobbyDragon: Boolean get() = defaultAdvanced.textureQuality >= TextureQualityTier.HIGH
+
+    val summaryText: String
+        get() = buildString {
+            append("${referenceWidth}×${referenceHeight}")
+            if (useHdrPipeline) append(" HDR")
+            append(" • ${textureQuality.label} Tex • ${lightingQuality.label} Light • ${shadowQuality.label} Shadow • ${defaultAdvanced.antiAliasing.label}")
+        }
+}
+
+enum class GraphicsQuality(
+    val label: String,
+    val referenceWidth: Int,
+    val referenceHeight: Int
+) {
+    SMOOTH("Smooth", 960, 540),
+    STANDARD("Standard", 1280, 720),
+    HD("HD", 1600, 900),
+    FULL_HD("Full HD", 1920, 1080),
+    HDR("HDR", 1920, 1080),
+    ULTRA_HDR("Ultra HDR", 2560, 1440),
+    EXTREME("Extreme", 3840, 2160);
+
+    val profile: GraphicsQualityProfile
+        get() = when (this) {
+            SMOOTH -> GraphicsQualityProfile(
+                quality = SMOOTH,
+                referenceWidth = 960,
+                referenceHeight = 540,
+                useHdrPipeline = false,
+                defaultAdvanced = AdvancedGraphicsSettings(
+                    textureQuality = TextureQualityTier.LOW,
+                    shadowQuality = ShadowTier.NONE,
+                    antiAliasing = AntiAliasingMode.OFF,
+                    anisotropicFiltering = AnisotropicFilteringLevel.OFF,
+                    ambientOcclusion = AmbientOcclusionLevel.OFF,
+                    lightingQuality = LightingTier.LOW,
+                    particleQuality = ParticleTier.LOW,
+                    viewDistance = RenderViewDistance.NEAR,
+                    reflectionQuality = ReflectionQuality.OFF,
+                    postProcessing = PostProcessingSettings(
+                        bloom = BloomLevel.OFF,
+                        motionBlur = false,
+                        depthOfField = false,
+                        colorGrading = ColorGradingLevel.LOW
+                    ),
+                    environmentalEffects = EnvironmentalEffectsSettings(
+                        fogQuality = EffectQualityTier.OFF,
+                        atmosphericEffects = EffectQualityTier.OFF,
+                        weatherEffects = EffectQualityTier.OFF,
+                        environmentalParticles = EffectQualityTier.OFF
+                    )
+                )
+            )
+            STANDARD -> GraphicsQualityProfile(
+                quality = STANDARD,
+                referenceWidth = 1280,
+                referenceHeight = 720,
+                useHdrPipeline = false,
+                defaultAdvanced = AdvancedGraphicsSettings(
+                    textureQuality = TextureQualityTier.MEDIUM,
+                    shadowQuality = ShadowTier.LOW,
+                    antiAliasing = AntiAliasingMode.FXAA,
+                    anisotropicFiltering = AnisotropicFilteringLevel.X2,
+                    ambientOcclusion = AmbientOcclusionLevel.OFF,
+                    lightingQuality = LightingTier.MEDIUM,
+                    particleQuality = ParticleTier.MEDIUM,
+                    viewDistance = RenderViewDistance.MEDIUM,
+                    reflectionQuality = ReflectionQuality.OFF,
+                    postProcessing = PostProcessingSettings(
+                        bloom = BloomLevel.LOW,
+                        motionBlur = false,
+                        depthOfField = false,
+                        colorGrading = ColorGradingLevel.LOW
+                    ),
+                    environmentalEffects = EnvironmentalEffectsSettings(
+                        fogQuality = EffectQualityTier.LOW,
+                        atmosphericEffects = EffectQualityTier.LOW,
+                        weatherEffects = EffectQualityTier.LOW,
+                        environmentalParticles = EffectQualityTier.LOW
+                    )
+                )
+            )
+            HD -> GraphicsQualityProfile(
+                quality = HD,
+                referenceWidth = 1600,
+                referenceHeight = 900,
+                useHdrPipeline = false,
+                defaultAdvanced = AdvancedGraphicsSettings(
+                    textureQuality = TextureQualityTier.HIGH,
+                    shadowQuality = ShadowTier.MEDIUM,
+                    antiAliasing = AntiAliasingMode.FXAA,
+                    anisotropicFiltering = AnisotropicFilteringLevel.X4,
+                    ambientOcclusion = AmbientOcclusionLevel.LOW,
+                    lightingQuality = LightingTier.HIGH,
+                    particleQuality = ParticleTier.HIGH,
+                    viewDistance = RenderViewDistance.MEDIUM,
+                    reflectionQuality = ReflectionQuality.LOW,
+                    postProcessing = PostProcessingSettings(
+                        bloom = BloomLevel.LOW,
+                        motionBlur = false,
+                        depthOfField = false,
+                        colorGrading = ColorGradingLevel.HIGH
+                    ),
+                    environmentalEffects = EnvironmentalEffectsSettings(
+                        fogQuality = EffectQualityTier.LOW,
+                        atmosphericEffects = EffectQualityTier.HIGH,
+                        weatherEffects = EffectQualityTier.LOW,
+                        environmentalParticles = EffectQualityTier.HIGH
+                    )
+                )
+            )
+            FULL_HD -> GraphicsQualityProfile(
+                quality = FULL_HD,
+                referenceWidth = 1920,
+                referenceHeight = 1080,
+                useHdrPipeline = false,
+                defaultAdvanced = AdvancedGraphicsSettings(
+                    textureQuality = TextureQualityTier.HIGH,
+                    shadowQuality = ShadowTier.HIGH,
+                    antiAliasing = AntiAliasingMode.MSAA,
+                    anisotropicFiltering = AnisotropicFilteringLevel.X8,
+                    ambientOcclusion = AmbientOcclusionLevel.LOW,
+                    lightingQuality = LightingTier.HIGH,
+                    particleQuality = ParticleTier.HIGH,
+                    viewDistance = RenderViewDistance.FAR,
+                    reflectionQuality = ReflectionQuality.LOW,
+                    postProcessing = PostProcessingSettings(
+                        bloom = BloomLevel.HIGH,
+                        motionBlur = false,
+                        depthOfField = false,
+                        colorGrading = ColorGradingLevel.HIGH
+                    ),
+                    environmentalEffects = EnvironmentalEffectsSettings(
+                        fogQuality = EffectQualityTier.HIGH,
+                        atmosphericEffects = EffectQualityTier.HIGH,
+                        weatherEffects = EffectQualityTier.HIGH,
+                        environmentalParticles = EffectQualityTier.HIGH
+                    )
+                )
+            )
+            HDR -> GraphicsQualityProfile(
+                quality = HDR,
+                referenceWidth = 1920,
+                referenceHeight = 1080,
+                useHdrPipeline = true,
+                defaultAdvanced = AdvancedGraphicsSettings(
+                    textureQuality = TextureQualityTier.ULTRA,
+                    shadowQuality = ShadowTier.HIGH,
+                    antiAliasing = AntiAliasingMode.MSAA,
+                    anisotropicFiltering = AnisotropicFilteringLevel.X8,
+                    ambientOcclusion = AmbientOcclusionLevel.HIGH,
+                    lightingQuality = LightingTier.ULTRA,
+                    particleQuality = ParticleTier.ULTRA,
+                    viewDistance = RenderViewDistance.FAR,
+                    reflectionQuality = ReflectionQuality.HIGH,
+                    postProcessing = PostProcessingSettings(
+                        bloom = BloomLevel.HIGH,
+                        motionBlur = false,
+                        depthOfField = true,
+                        colorGrading = ColorGradingLevel.HIGH
+                    ),
+                    environmentalEffects = EnvironmentalEffectsSettings(
+                        fogQuality = EffectQualityTier.HIGH,
+                        atmosphericEffects = EffectQualityTier.HIGH,
+                        weatherEffects = EffectQualityTier.HIGH,
+                        environmentalParticles = EffectQualityTier.HIGH
+                    )
+                )
+            )
+            ULTRA_HDR -> GraphicsQualityProfile(
+                quality = ULTRA_HDR,
+                referenceWidth = 2560,
+                referenceHeight = 1440,
+                useHdrPipeline = true,
+                defaultAdvanced = AdvancedGraphicsSettings(
+                    textureQuality = TextureQualityTier.ULTRA,
+                    shadowQuality = ShadowTier.ULTRA,
+                    antiAliasing = AntiAliasingMode.TAA,
+                    anisotropicFiltering = AnisotropicFilteringLevel.X16,
+                    ambientOcclusion = AmbientOcclusionLevel.HIGH,
+                    lightingQuality = LightingTier.ULTRA,
+                    particleQuality = ParticleTier.ULTRA,
+                    viewDistance = RenderViewDistance.ULTRA,
+                    reflectionQuality = ReflectionQuality.HIGH,
+                    postProcessing = PostProcessingSettings(
+                        bloom = BloomLevel.HIGH,
+                        motionBlur = true,
+                        depthOfField = true,
+                        colorGrading = ColorGradingLevel.HIGH
+                    ),
+                    environmentalEffects = EnvironmentalEffectsSettings(
+                        fogQuality = EffectQualityTier.HIGH,
+                        atmosphericEffects = EffectQualityTier.HIGH,
+                        weatherEffects = EffectQualityTier.HIGH,
+                        environmentalParticles = EffectQualityTier.HIGH
+                    )
+                )
+            )
+            EXTREME -> GraphicsQualityProfile(
+                quality = EXTREME,
+                referenceWidth = 3840,
+                referenceHeight = 2160,
+                useHdrPipeline = true,
+                defaultAdvanced = AdvancedGraphicsSettings(
+                    textureQuality = TextureQualityTier.ULTRA,
+                    shadowQuality = ShadowTier.ULTRA,
+                    antiAliasing = AntiAliasingMode.TAA,
+                    anisotropicFiltering = AnisotropicFilteringLevel.X16,
+                    ambientOcclusion = AmbientOcclusionLevel.HIGH,
+                    lightingQuality = LightingTier.ULTRA,
+                    particleQuality = ParticleTier.ULTRA,
+                    viewDistance = RenderViewDistance.ULTRA,
+                    reflectionQuality = ReflectionQuality.HIGH,
+                    postProcessing = PostProcessingSettings(
+                        bloom = BloomLevel.HIGH,
+                        motionBlur = true,
+                        depthOfField = true,
+                        colorGrading = ColorGradingLevel.HIGH
+                    ),
+                    environmentalEffects = EnvironmentalEffectsSettings(
+                        fogQuality = EffectQualityTier.HIGH,
+                        atmosphericEffects = EffectQualityTier.HIGH,
+                        weatherEffects = EffectQualityTier.HIGH,
+                        environmentalParticles = EffectQualityTier.HIGH
+                    )
+                )
+            )
+        }
+
+    fun fallbackLower(): GraphicsQuality? = when (this) {
+        EXTREME -> ULTRA_HDR
+        ULTRA_HDR -> HDR
+        HDR -> FULL_HD
+        FULL_HD -> HD
+        HD -> STANDARD
+        STANDARD -> SMOOTH
+        SMOOTH -> null
+    }
+
+    companion object {
+        fun fromStored(raw: String?): GraphicsQuality? {
+            if (raw.isNullOrBlank()) return null
+            return when (raw.trim().uppercase()) {
+                "SMOOTH", "LOW" -> SMOOTH
+                "STANDARD", "MEDIUM" -> STANDARD
+                "HD" -> HD
+                "FULL_HD", "FULL HD", "HIGH" -> FULL_HD
+                "HDR" -> HDR
+                "ULTRA_HDR", "ULTRA HDR" -> ULTRA_HDR
+                "EXTREME" -> EXTREME
+                else -> null
+            }
+        }
+    }
 }
 
 enum class TargetFps(val label: String, val fps: Int) {
     FPS_30("30 FPS", 30),
-    FPS_60("60 FPS", 60)
+    FPS_60("60 FPS", 60),
+    FPS_90("90 FPS", 90);
+
+    fun fallbackLower(): TargetFps? = when (this) {
+        FPS_90 -> FPS_60
+        FPS_60 -> FPS_30
+        FPS_30 -> null
+    }
+
+    companion object {
+        fun fromStored(raw: String?): TargetFps? {
+            if (raw.isNullOrBlank()) return null
+            return when (raw.trim().uppercase()) {
+                "FPS_30", "30", "30 FPS" -> FPS_30
+                "FPS_60", "60", "60 FPS" -> FPS_60
+                "FPS_90", "90", "90 FPS" -> FPS_90
+                else -> null
+            }
+        }
+    }
 }
 
 enum class HudElementId(val displayName: String) {
@@ -126,10 +521,49 @@ data class ControlsSettingsState(
 )
 
 data class GraphicsSettingsState(
-    val quality: GraphicsQuality = GraphicsQuality.HIGH,
+    val quality: GraphicsQuality = GraphicsQuality.STANDARD,
     val targetFps: TargetFps = TargetFps.FPS_60,
-    val shadowsEnabled: Boolean = true
-)
+    val shadowsEnabled: Boolean = true,
+    val advanced: AdvancedGraphicsSettings = GraphicsQuality.STANDARD.profile.defaultAdvanced,
+    val dynamicResolutionEnabled: Boolean = true,
+    val autoFpsFallbackEnabled: Boolean = true,
+    val showPerformanceOverlay: Boolean = false
+) {
+    fun withPreset(preset: GraphicsQuality): GraphicsSettingsState {
+        val adv = preset.profile.defaultAdvanced
+        return copy(
+            quality = preset,
+            shadowsEnabled = adv.shadowQuality != ShadowTier.NONE,
+            advanced = adv
+        )
+    }
+
+    fun withShadowsToggle(enabled: Boolean): GraphicsSettingsState {
+        val nextShadow = if (enabled) {
+            if (advanced.shadowQuality == ShadowTier.NONE) {
+                quality.profile.defaultAdvanced.shadowQuality.takeIf { it != ShadowTier.NONE } ?: ShadowTier.LOW
+            } else {
+                advanced.shadowQuality
+            }
+        } else {
+            ShadowTier.NONE
+        }
+        return copy(
+            shadowsEnabled = enabled,
+            advanced = advanced.copy(shadowQuality = nextShadow)
+        )
+    }
+
+    fun withAdvanced(updated: AdvancedGraphicsSettings): GraphicsSettingsState = copy(
+        advanced = updated,
+        shadowsEnabled = updated.shadowQuality != ShadowTier.NONE
+    )
+
+    val effectiveUseHdrPipeline: Boolean
+        get() = quality.profile.useHdrPipeline ||
+            (advanced.lightingQuality == LightingTier.ULTRA &&
+                advanced.postProcessing.colorGrading == ColorGradingLevel.HIGH)
+}
 
 data class SoundChannelState(
     val enabled: Boolean = true,

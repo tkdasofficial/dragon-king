@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,8 +57,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
 import com.dragonking.android.core.HudSnapshot
+import com.dragonking.android.graphics.PerformanceTelemetrySnapshot
 import com.dragonking.android.settings.HudElementTransform
 import com.dragonking.android.settings.TargetFps
+import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
@@ -74,6 +77,8 @@ import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
 import com.dragonking.android.world.LevelRegistry
 import kotlinx.coroutines.isActive
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun GameScreen(
@@ -99,12 +104,23 @@ fun GameScreen(
     val levelLoadingState by gameViewModel.levelLoadingState.collectAsState()
     val guestAccount by gameViewModel.guestAccount.collectAsState()
     val guestFormState by gameViewModel.guestFormState.collectAsState()
+    val deviceCapabilities by gameViewModel.deviceCapabilities.collectAsState()
+    val performanceTelemetry by gameViewModel.performanceTelemetry.collectAsState()
+    val benchmarkRunning by gameViewModel.benchmarkRunning.collectAsState()
+    val benchmarkProgress by gameViewModel.benchmarkProgress.collectAsState()
+    val graphicsRollbackNotice by gameViewModel.graphicsRollbackNotice.collectAsState()
     var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
     var frameTick by remember { mutableLongStateOf(0L) }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(screenMode) {
         gameViewModel.syncDailyDateIfNeeded()
+    }
+
+    DisposableEffect(gameViewModel.renderer) {
+        onDispose {
+            gameViewModel.renderer.releaseOffscreenResources()
+        }
     }
 
     if (screenMode == GameScreenMode.PLAYING && !settingsOpen && !hudEditorOpen) {
@@ -138,10 +154,10 @@ fun GameScreen(
             GameScreenMode.PLAYING -> Unit
         }
         var lastNanos = 0L
-        val minStepNs = if (screenMode == GameScreenMode.PLAYING && settings.graphics.targetFps == TargetFps.FPS_30) {
-            31_000_000L
-        } else {
-            0L
+        val minStepNs = when (settings.graphics.targetFps) {
+            TargetFps.FPS_30 -> 31_000_000L
+            TargetFps.FPS_60 -> 15_000_000L
+            TargetFps.FPS_90 -> 9_500_000L
         }
         while (isActive) {
             withFrameNanos { frameNanos ->
@@ -174,8 +190,18 @@ fun GameScreen(
                             GameScreenMode.HOME,
                             GameScreenMode.PROFILE,
                             GameScreenMode.CHARACTERS,
-                            GameScreenMode.INVENTORY -> gameViewModel.tickLobbyPreview(dt)
-                            GameScreenMode.PLAYING -> gameViewModel.tick(dt)
+                            GameScreenMode.INVENTORY -> {
+                                gameViewModel.tickLobbyPreview(dt)
+                                if (screenMode == GameScreenMode.HOME && elapsedNs < 120_000_000L) {
+                                    gameViewModel.recordFramePerformance(elapsedNs)
+                                }
+                            }
+                            GameScreenMode.PLAYING -> {
+                                gameViewModel.tick(dt)
+                                if (!isPaused && !settingsOpen && !hudEditorOpen && elapsedNs < 120_000_000L) {
+                                    gameViewModel.recordFramePerformance(elapsedNs)
+                                }
+                            }
                             GameScreenMode.STARTUP_BLACK,
                             GameScreenMode.STARTUP_HEAVEN,
                             GameScreenMode.STARTUP_BANNER,
@@ -411,7 +437,8 @@ fun GameScreen(
                 onClose = { gameViewModel.closeCharacters() },
                 onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
                 onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
-                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
+                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+                graphicsSettings = settings.graphics
             )
             GameScreenMode.INVENTORY -> {
                 @Suppress("UNUSED_VARIABLE")
@@ -426,7 +453,8 @@ fun GameScreen(
                     onClose = { gameViewModel.closeInventory() },
                     onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
                     onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
-                    onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
+                    onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+                    graphicsSettings = settings.graphics
                 )
             }
             GameScreenMode.EVENTS -> EventsPage(
@@ -583,6 +611,37 @@ fun GameScreen(
             }
         }
 
+        if (settings.graphics.showPerformanceOverlay &&
+            (screenMode == GameScreenMode.HOME || screenMode == GameScreenMode.PLAYING)
+        ) {
+            PerformanceOverlayPill(
+                telemetry = performanceTelemetry,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 8.dp)
+            )
+        }
+
+        val activeNotice = graphicsRollbackNotice ?: performanceTelemetry.fallbackNotification
+        if (activeNotice != null && (screenMode == GameScreenMode.HOME || screenMode == GameScreenMode.PLAYING)) {
+            GraphicsNoticeBanner(
+                message = activeNotice,
+                isError = graphicsRollbackNotice != null,
+                onDismiss = {
+                    if (graphicsRollbackNotice != null) {
+                        gameViewModel.clearGraphicsRollbackNotice()
+                    } else {
+                        gameViewModel.dismissPerformanceFallbackNotice()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = if (settings.graphics.showPerformanceOverlay) 40.dp else 10.dp)
+            )
+        }
+
         if (settingsOpen) {
             SettingsWindowOverlay(
                 settings = settings,
@@ -606,7 +665,16 @@ fun GameScreen(
                 onVibrationIntensityChange = { gameViewModel.setVibrationIntensity(it) },
                 onVibrationEventToggle = { ev, en -> gameViewModel.setVibrationEventEnabled(ev, en) },
                 onMasterNotificationsChange = { gameViewModel.setMasterNotificationsEnabled(it) },
-                onNotificationTypeToggle = { t, en -> gameViewModel.setNotificationTypeEnabled(t, en) }
+                onNotificationTypeToggle = { t, en -> gameViewModel.setNotificationTypeEnabled(t, en) },
+                deviceCapabilities = deviceCapabilities,
+                performanceTelemetry = performanceTelemetry,
+                benchmarkRunning = benchmarkRunning,
+                benchmarkProgress = benchmarkProgress,
+                onEvaluateCompatibility = { gameViewModel.evaluateCompatibility(it) },
+                onApplyGraphicsSettings = { gameViewModel.applyGraphicsSettings(it) },
+                onResetGraphicsToDefault = { gameViewModel.resetGraphicsToDefault() },
+                onApplyRecommendedGraphics = { gameViewModel.applyRecommendedGraphics() },
+                onRunGraphicsBenchmark = { gameViewModel.runGraphicsBenchmark() }
             )
         }
 
@@ -619,6 +687,110 @@ fun GameScreen(
                     gameViewModel.closeHudEditor()
                 },
                 onCancel = { gameViewModel.closeHudEditor() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PerformanceOverlayPill(
+    telemetry: PerformanceTelemetrySnapshot,
+    modifier: Modifier = Modifier
+) {
+    val summary = buildString {
+        append("${telemetry.averageFps} FPS")
+        append(" • ${String.format(Locale.US, "%.1f", telemetry.avgFrameTimeMs)}ms")
+        append(" • ${telemetry.activeInternalWidth}×${telemetry.activeInternalHeight}")
+        if (telemetry.isDynamicScalingActive) {
+            append(" • DYN ${(telemetry.dynamicScaleFactor * 100f).roundToInt()}%")
+        }
+        if (telemetry.isHdrBufferActive) {
+            append(" • HDR")
+        }
+    }
+    Row(
+        modifier = modifier
+            .dragonGlassPanel(
+                cornerRadius = 0.dp,
+                topColor = Color(0xCC0D131E),
+                bottomColor = Color(0xCC080B12),
+                borderColor = if (telemetry.memoryPressureWarning) DragonAmber else UiBorderGoldSoft,
+                borderWidth = 0.8.dp
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("performance_overlay_pill"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .background(if (telemetry.averageFps >= 50) McXpGreen else DragonAmber)
+        )
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 0.4.sp
+            ),
+            color = UiTextPrimary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun GraphicsNoticeBanner(
+    message: String,
+    isError: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val border = if (isError) UiCrimsonLight else DragonGold
+    Row(
+        modifier = modifier
+            .widthIn(max = 460.dp)
+            .dragonGlassPanel(
+                cornerRadius = 0.dp,
+                topColor = Color(0xEB1B202E),
+                bottomColor = Color(0xEB10141E),
+                borderColor = border,
+                borderWidth = 1.dp
+            )
+            .padding(start = 12.dp, top = 2.dp, end = 4.dp, bottom = 2.dp)
+            .testTag("graphics_notice_banner"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.5.sp
+            ),
+            color = UiTextPrimary,
+            modifier = Modifier.weight(1f),
+            maxLines = 2
+        )
+        Box(
+            modifier = Modifier
+                .height(48.dp)
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 10.dp)
+                .testTag("graphics_notice_dismiss"),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "OK",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.5.sp
+                ),
+                color = border
             )
         }
     }

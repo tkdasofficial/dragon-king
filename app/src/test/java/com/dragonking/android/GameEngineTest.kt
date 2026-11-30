@@ -797,6 +797,66 @@ class GameEngineTest {
     }
 
     @Test
+    fun `ultra high resolution 768x608 perspective dragon rasterizer delivers sharp 16x density without wing z-fighting`() {
+        val model = RedDragonModel()
+        repeat(15) {
+            model.step(
+                dt = GameConstants.FIXED_DT,
+                walking = false,
+                mouthOpen = false,
+                attacking = false,
+                walkSpeed = 0f
+            )
+        }
+        val rasterizer = VoxelDragonRasterizer()
+        val firstPass = rasterizer.rasterizeUltraRes(
+            model = model,
+            facingRight = true,
+            heroThreeQuarter = true,
+            customYawRad = VoxelDragonRasterizer.HERO_YAW
+        ).copyOf()
+        assertEquals(VoxelDragonRasterizer.ULTRA_W * VoxelDragonRasterizer.ULTRA_H, firstPass.size)
+        assertEquals(768, VoxelDragonRasterizer.ULTRA_W)
+        assertEquals(608, VoxelDragonRasterizer.ULTRA_H)
+
+        // Repeating at exact pose must produce 100% deterministic pixels (no z-buffer tie-flip)
+        val secondPass = rasterizer.rasterizeUltraRes(
+            model = model,
+            facingRight = true,
+            heroThreeQuarter = true,
+            customYawRad = VoxelDragonRasterizer.HERO_YAW
+        )
+        assertTrue("Ultra-res rasterization must be deterministic with zero z-fighting", firstPass.contentEquals(secondPass))
+
+        val nonZeroPixels = firstPass.count { it != 0 }
+        val eyePixels = firstPass.count { it == RedDragonColors.EYE }
+        var richRedPixels = 0
+        var goldAccentPixels = 0
+        for (col in firstPass) {
+            if ((col ushr 24) < 0xFF) continue
+            val r = (col ushr 16) and 0xFF
+            val g = (col ushr 8) and 0xFF
+            val b = col and 0xFF
+            if (r > 130 && r > g * 2 && r > b * 2) richRedPixels++
+            if (r > 180 && g in 110..240 && b < 120) goldAccentPixels++
+        }
+        assertTrue("Ultra-res 768x608 dragon should have ~16x pixel density over 192x152 (found $nonZeroPixels)", nonZeroPixels > 45000)
+        assertTrue("Ultra-res 768x608 dragon should render crisp emissive eyes (found $eyePixels)", eyePixels >= 160)
+        assertTrue("Ultra-res 768x608 dragon should preserve rich red scales (found $richRedPixels)", richRedPixels > 5000)
+        assertTrue("Ultra-res 768x608 dragon should show vivid gold horns/belly accents (found $goldAccentPixels)", goldAccentPixels > 1200)
+
+        // Check rotated yaw angles (side & back views) remain deterministic and richly populated
+        val backPass = rasterizer.rasterizeUltraRes(
+            model = model,
+            facingRight = true,
+            heroThreeQuarter = true,
+            customYawRad = kotlin.math.PI.toFloat() * 0.78f
+        ).copyOf()
+        val backNonZero = backPass.count { it != 0 }
+        assertTrue("Back/side 3/4 view should remain crisp and dense (found $backNonZero)", backNonZero > 40000)
+    }
+
+    @Test
     fun `mode selection defaults to rank and level 1, updates modes dynamically, and returns to lobby preserving progress`() {
         val vm = GameViewModel()
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)

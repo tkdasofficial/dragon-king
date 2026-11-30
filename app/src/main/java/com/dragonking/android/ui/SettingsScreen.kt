@@ -21,10 +21,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -37,38 +38,70 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
+import com.dragonking.android.graphics.CompatibilityEvaluation
+import com.dragonking.android.graphics.CompatibilityStatus
+import com.dragonking.android.graphics.DeviceCapabilityDetector
+import com.dragonking.android.graphics.DeviceCapabilityProfile
+import com.dragonking.android.graphics.DeviceTier
+import com.dragonking.android.graphics.GraphicsCompatibilityMatrix
+import com.dragonking.android.graphics.PerformanceTelemetrySnapshot
+import com.dragonking.android.settings.AmbientOcclusionLevel
+import com.dragonking.android.settings.AnisotropicFilteringLevel
+import com.dragonking.android.settings.AntiAliasingMode
+import com.dragonking.android.settings.BloomLevel
+import com.dragonking.android.settings.ColorGradingLevel
 import com.dragonking.android.settings.ControlMode
 import com.dragonking.android.settings.ControlsSettingsState
+import com.dragonking.android.settings.EffectQualityTier
 import com.dragonking.android.settings.GameSettings
 import com.dragonking.android.settings.GraphicsQuality
 import com.dragonking.android.settings.GraphicsSettingsState
 import com.dragonking.android.settings.JoystickMode
 import com.dragonking.android.settings.JumpInputMode
+import com.dragonking.android.settings.LightingTier
 import com.dragonking.android.settings.NotificationSettingsState
 import com.dragonking.android.settings.NotificationTypeId
+import com.dragonking.android.settings.ParticleTier
+import com.dragonking.android.settings.ReflectionQuality
+import com.dragonking.android.settings.RenderViewDistance
 import com.dragonking.android.settings.SettingsCategory
+import com.dragonking.android.settings.ShadowTier
 import com.dragonking.android.settings.SoundChannelId
 import com.dragonking.android.settings.SoundSettingsState
 import com.dragonking.android.settings.TargetFps
+import com.dragonking.android.settings.TextureQualityTier
 import com.dragonking.android.settings.VibrationEventId
 import com.dragonking.android.settings.VibrationSettingsState
 import com.dragonking.android.settings.ViewDistance
+import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
 import com.dragonking.android.ui.theme.UiBorderGold
-import com.dragonking.android.ui.theme.UiBorderSubtle
+import com.dragonking.android.ui.theme.UiBorderMuted
 import com.dragonking.android.ui.theme.UiCrimsonLight
+import com.dragonking.android.ui.theme.UiEmeraldLight
+import com.dragonking.android.ui.theme.UiGlassBottom
+import com.dragonking.android.ui.theme.UiGlassTop
 import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
+import java.util.Locale
+import kotlin.math.roundToInt
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun SettingsWindowOverlay(
     settings: GameSettings,
@@ -93,15 +126,27 @@ fun SettingsWindowOverlay(
     onVibrationEventToggle: (VibrationEventId, Boolean) -> Unit,
     onMasterNotificationsChange: (Boolean) -> Unit,
     onNotificationTypeToggle: (NotificationTypeId, Boolean) -> Unit,
+    deviceCapabilities: DeviceCapabilityProfile = DeviceCapabilityDetector.detect(null),
+    performanceTelemetry: PerformanceTelemetrySnapshot = PerformanceTelemetrySnapshot(),
+    benchmarkRunning: Boolean = false,
+    benchmarkProgress: Float = 0f,
+    onEvaluateCompatibility: (GraphicsSettingsState) -> CompatibilityEvaluation = {
+        GraphicsCompatibilityMatrix.evaluate(it, deviceCapabilities)
+    },
+    onApplyGraphicsSettings: (GraphicsSettingsState) -> Boolean = { true },
+    onResetGraphicsToDefault: () -> Unit = {},
+    onApplyRecommendedGraphics: () -> Unit = {},
+    onRunGraphicsBenchmark: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
+    var pendingWarningGraphics by remember { mutableStateOf<Pair<GraphicsSettingsState, CompatibilityEvaluation>?>(null) }
 
     BackHandler {
-        if (showResetConfirm) {
-            showResetConfirm = false
-        } else {
-            onClose()
+        when {
+            pendingWarningGraphics != null -> pendingWarningGraphics = null
+            showResetConfirm -> showResetConfirm = false
+            else -> onClose()
         }
     }
 
@@ -122,20 +167,20 @@ fun SettingsWindowOverlay(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            val leftRailWidth = (maxWidth * 0.22f).coerceIn(136.dp, 194.dp)
+            val leftRailWidth = (maxWidth * 0.19f).coerceIn(118.dp, 150.dp)
 
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(width = 0.8.dp, color = SettingsRowBorder, shape = RectangleShape)
+                    .background(SettingsPaneBg)
             ) {
-                // Left Vertical Category Navigation Rail
+                // Left Vertical Category Rail
                 Column(
                     modifier = Modifier
                         .width(leftRailWidth)
                         .fillMaxHeight()
                         .background(SettingsRailBg)
-                        .padding(top = 12.dp, bottom = 12.dp),
+                        .padding(top = 44.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     SettingsCategory.entries.forEach { category ->
@@ -145,26 +190,9 @@ fun SettingsWindowOverlay(
                             onClick = { onSelectCategory(category) }
                         )
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                    ) {
-                        Text(
-                            text = "DRAGON KING",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.5.sp,
-                                letterSpacing = 1.1.sp
-                            ),
-                            color = UiTextSecondary.copy(alpha = 0.55f)
-                        )
-                    }
                 }
 
-                // Vertical separator line
+                // Vertical Hairline Divider
                 Box(
                     modifier = Modifier
                         .width(1.dp)
@@ -172,19 +200,19 @@ fun SettingsWindowOverlay(
                         .background(SettingsDividerHairline)
                 )
 
-                // Right Content Area
+                // Right Content Pane
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .background(SettingsPaneBg)
                 ) {
-                    // Top header bar with upper-right "SETTINGS" title + Close (X) button
+                    // Compact Top Header Bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
-                            .padding(start = 16.dp, end = 6.dp),
+                            .height(44.dp)
+                            .padding(start = 14.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -195,7 +223,7 @@ fun SettingsWindowOverlay(
                             Box(
                                 modifier = Modifier
                                     .width(4.dp)
-                                    .height(16.dp)
+                                    .height(14.dp)
                                     .background(DragonGold)
                             )
                             Text(
@@ -203,8 +231,8 @@ fun SettingsWindowOverlay(
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontFamily = HudBodyFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    letterSpacing = 1.0.sp
+                                    fontSize = 13.5.sp,
+                                    letterSpacing = 0.9.sp
                                 ),
                                 color = DragonGold,
                                 modifier = Modifier.testTag("settings_active_category_title")
@@ -220,15 +248,15 @@ fun SettingsWindowOverlay(
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontFamily = HudBodyFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.5.sp,
-                                    letterSpacing = 1.2.sp
+                                    fontSize = 12.sp,
+                                    letterSpacing = 1.1.sp
                                 ),
                                 color = UiTextPrimary
                             )
                             DragonCloseIconButton(
                                 onClick = onClose,
-                                visualSize = 30.dp,
-                                iconSize = 12.dp,
+                                visualSize = 28.dp,
+                                iconSize = 11.dp,
                                 contentDesc = stringResource(R.string.settings_close),
                                 tag = "settings_close_button"
                             )
@@ -264,9 +292,23 @@ fun SettingsWindowOverlay(
                             )
                             SettingsCategory.GRAPHICS -> GraphicsSettingsPage(
                                 state = settings.graphics,
-                                onQualityChange = onGraphicsQualityChange,
-                                onTargetFpsChange = onTargetFpsChange,
-                                onShadowsChange = onShadowsEnabledChange
+                                deviceCapabilities = deviceCapabilities,
+                                benchmarkRunning = benchmarkRunning,
+                                benchmarkProgress = benchmarkProgress,
+                                onEvaluateCompatibility = onEvaluateCompatibility,
+                                onApplyGraphics = { candidate, eval ->
+                                    if (eval.requiresConfirmationWarning) {
+                                        pendingWarningGraphics = candidate to eval
+                                    } else {
+                                        onApplyGraphicsSettings(candidate)
+                                    }
+                                },
+                                onResetToDefault = onResetGraphicsToDefault,
+                                onApplyRecommended = onApplyRecommendedGraphics,
+                                onRunBenchmark = onRunGraphicsBenchmark,
+                                onQuickQualityPreview = onGraphicsQualityChange,
+                                onQuickFpsPreview = onTargetFpsChange,
+                                onQuickShadowsPreview = onShadowsEnabledChange
                             )
                             SettingsCategory.SOUND -> SoundSettingsPage(
                                 state = settings.sound,
@@ -306,6 +348,22 @@ fun SettingsWindowOverlay(
                 modifier = Modifier.fillMaxSize()
             )
         }
+
+        pendingWarningGraphics?.let { (candidate, eval) ->
+            GraphicsCompatibilityWarningDialog(
+                evaluation = eval,
+                onApplyAnyway = {
+                    pendingWarningGraphics = null
+                    onApplyGraphicsSettings(candidate)
+                },
+                onUseRecommended = {
+                    pendingWarningGraphics = null
+                    onApplyRecommendedGraphics()
+                },
+                onDismiss = { pendingWarningGraphics = null },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
@@ -323,15 +381,14 @@ private fun ControlsSettingsPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("settings_page_controls"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         SettingsSectionHeader(stringResource(R.string.settings_controls_section_mode))
 
         SettingsRowContainer(
             label = stringResource(R.string.settings_controls_mode_label),
-            description = stringResource(R.string.settings_controls_mode_desc),
             featured = true
         ) {
             SettingsSegmentedControl(
@@ -347,7 +404,6 @@ private fun ControlsSettingsPage(
 
         SettingsRowContainer(
             label = stringResource(R.string.settings_controls_joystick_label),
-            description = stringResource(R.string.settings_controls_joystick_desc),
             enabled = state.controlMode == ControlMode.JOYSTICK
         ) {
             SettingsSegmentedControl(
@@ -361,8 +417,7 @@ private fun ControlsSettingsPage(
         }
 
         SettingsRowContainer(
-            label = stringResource(R.string.settings_controls_jump_label),
-            description = stringResource(R.string.settings_controls_jump_desc)
+            label = stringResource(R.string.settings_controls_jump_label)
         ) {
             SettingsSegmentedControl(
                 options = JumpInputMode.entries,
@@ -376,8 +431,7 @@ private fun ControlsSettingsPage(
         SettingsSectionHeader(stringResource(R.string.settings_controls_section_hud))
 
         SettingsRowContainer(
-            label = stringResource(R.string.settings_controls_view_distance_label),
-            description = stringResource(R.string.settings_controls_view_distance_desc)
+            label = stringResource(R.string.settings_controls_view_distance_label)
         ) {
             SettingsSegmentedControl(
                 options = ViewDistance.entries,
@@ -389,30 +443,25 @@ private fun ControlsSettingsPage(
         }
 
         SettingsRowContainer(
-            label = stringResource(R.string.settings_controls_custom_hud_label),
-            description = stringResource(R.string.settings_controls_custom_hud_desc)
+            label = stringResource(R.string.settings_controls_custom_hud_label)
         ) {
-            DragonGoldActionButton(
+            SettingsCompactActionButton(
                 label = stringResource(R.string.settings_controls_custom_hud_btn),
-                icon = PixelHudIconKind.HUD_EDIT,
-                iconSize = 15.dp,
-                fontSize = 11.5.sp,
-                letterSpacing = 0.6.sp,
+                primaryGold = true,
+                minWidth = 104.dp,
                 tag = "settings_custom_hud_button",
                 onClick = onOpenHudEditor
             )
         }
 
         SettingsRowContainer(
-            label = stringResource(R.string.settings_controls_reset_label),
-            description = stringResource(R.string.settings_controls_reset_desc)
+            label = stringResource(R.string.settings_controls_reset_label)
         ) {
-            DragonTacticalButton(
+            SettingsCompactActionButton(
                 label = stringResource(R.string.settings_controls_reset_btn),
-                icon = PixelHudIconKind.RESET,
-                iconTint = UiCrimsonLight,
+                accentColor = UiCrimsonLight,
                 borderColor = UiCrimsonLight.copy(alpha = 0.65f),
-                fontSize = 11.5.sp,
+                minWidth = 104.dp,
                 tag = "settings_reset_controls_button",
                 onClick = onRequestReset
             )
@@ -423,58 +472,798 @@ private fun ControlsSettingsPage(
 @Composable
 private fun GraphicsSettingsPage(
     state: GraphicsSettingsState,
-    onQualityChange: (GraphicsQuality) -> Unit,
-    onTargetFpsChange: (TargetFps) -> Unit,
-    onShadowsChange: (Boolean) -> Unit
+    deviceCapabilities: DeviceCapabilityProfile,
+    benchmarkRunning: Boolean,
+    benchmarkProgress: Float,
+    onEvaluateCompatibility: (GraphicsSettingsState) -> CompatibilityEvaluation,
+    onApplyGraphics: (GraphicsSettingsState, CompatibilityEvaluation) -> Unit,
+    onResetToDefault: () -> Unit,
+    onApplyRecommended: () -> Unit,
+    onRunBenchmark: () -> Unit,
+    onQuickQualityPreview: (GraphicsQuality) -> Unit,
+    onQuickFpsPreview: (TargetFps) -> Unit,
+    onQuickShadowsPreview: (Boolean) -> Unit
 ) {
+    var draft by remember(state) { mutableStateOf(state) }
+    var advancedExpanded by remember { mutableStateOf(false) }
+
+    val draftCompat = remember(draft, deviceCapabilities) {
+        onEvaluateCompatibility(draft)
+    }
+    val activeProfile = draft.quality.profile
+    val hasPendingChanges = draft != state
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .testTag("settings_page_graphics"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .testTag("settings_page_graphics")
     ) {
-        SettingsSectionHeader(stringResource(R.string.settings_graphics_section_preset))
-
-        SettingsRowContainer(
-            label = stringResource(R.string.settings_graphics_quality_label),
-            description = stringResource(R.string.settings_graphics_quality_desc),
-            featured = true
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            SettingsSegmentedControl(
-                options = GraphicsQuality.entries,
-                selected = state.quality,
-                labelOf = { it.label },
-                tagOf = { "gfx_quality_${it.name.lowercase()}" },
-                onSelect = onQualityChange
+            // 1. Compact Single-Row Device Profile & Actions
+            DevicePerformanceInfoRow(
+                device = deviceCapabilities,
+                benchmarkRunning = benchmarkRunning,
+                benchmarkProgress = benchmarkProgress,
+                onApplyRecommended = onApplyRecommended,
+                onRunBenchmark = onRunBenchmark
+            )
+
+            // 2. Graphics Quality — All 7 Presets on ONE Single Line
+            SettingsSectionHeader(stringResource(R.string.settings_graphics_section_preset))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SettingsRowFeaturedBg, RectangleShape)
+                    .border(width = 1.dp, color = UiBorderGold, shape = RectangleShape)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_graphics_quality_label),
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        ),
+                        color = UiTextPrimary
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (draft.effectiveUseHdrPipeline) {
+                            Box(
+                                modifier = Modifier
+                                    .background(Color(0x2EFF8F00), RectangleShape)
+                                    .border(0.8.dp, DragonAmber, RectangleShape)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = if (deviceCapabilities.isPhysicalHdrDisplay) "HDR10" else "HDR",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = HudBodyFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
+                                    ),
+                                    color = DragonGold
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .background(SettingsSegmentTrackBg, RectangleShape)
+                                .border(0.8.dp, UiBorderGold, RectangleShape)
+                                .padding(horizontal = 7.dp, vertical = 1.dp)
+                                .testTag("gfx_active_resolution_badge")
+                        ) {
+                            Text(
+                                text = "${activeProfile.referenceWidth}×${activeProfile.referenceHeight}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = HudBodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp
+                                ),
+                                color = DragonGold
+                            )
+                        }
+                    }
+                }
+
+                GraphicsPresetOneLineBar(
+                    options = GraphicsQuality.entries,
+                    selected = draft.quality,
+                    onSelect = { preset ->
+                        draft = draft.withPreset(preset)
+                        if (!onEvaluateCompatibility(draft).requiresConfirmationWarning) {
+                            onQuickQualityPreview(preset)
+                        }
+                    }
+                )
+            }
+
+            // 3. Compact Warning Strip (only rendered when compatibility warning/caution applies)
+            if (draftCompat.status != CompatibilityStatus.SUPPORTED) {
+                CompatibilityStatusStrip(evaluation = draftCompat)
+            }
+
+            // 4. Display & Performance Toggles
+            SettingsSectionHeader(stringResource(R.string.settings_graphics_section_performance))
+
+            SettingsRowContainer(
+                label = stringResource(R.string.settings_graphics_fps_label)
+            ) {
+                SettingsSegmentedControl(
+                    options = TargetFps.entries,
+                    selected = draft.targetFps,
+                    labelOf = { it.label },
+                    tagOf = { "gfx_fps_${it.fps}" },
+                    onSelect = { fps ->
+                        draft = draft.copy(targetFps = fps)
+                        if (!onEvaluateCompatibility(draft).requiresConfirmationWarning) {
+                            onQuickFpsPreview(fps)
+                        }
+                    }
+                )
+            }
+
+            SettingsRowContainer(
+                label = stringResource(R.string.settings_graphics_shadows_label)
+            ) {
+                SettingsOnOffSwitch(
+                    checked = draft.shadowsEnabled,
+                    onCheckedChange = { enabled ->
+                        draft = draft.withShadowsToggle(enabled)
+                        onQuickShadowsPreview(enabled)
+                    },
+                    tagPrefix = "gfx_shadows"
+                )
+            }
+
+            SettingsRowContainer(
+                label = stringResource(R.string.settings_graphics_dynres_label)
+            ) {
+                SettingsOnOffSwitch(
+                    checked = draft.dynamicResolutionEnabled,
+                    onCheckedChange = { enabled ->
+                        draft = draft.copy(dynamicResolutionEnabled = enabled)
+                    },
+                    tagPrefix = "gfx_dynres"
+                )
+            }
+
+            SettingsRowContainer(
+                label = stringResource(R.string.settings_graphics_autofps_label)
+            ) {
+                SettingsOnOffSwitch(
+                    checked = draft.autoFpsFallbackEnabled,
+                    onCheckedChange = { enabled ->
+                        draft = draft.copy(autoFpsFallbackEnabled = enabled)
+                    },
+                    tagPrefix = "gfx_autofps"
+                )
+            }
+
+            SettingsRowContainer(
+                label = stringResource(R.string.settings_graphics_overlay_label)
+            ) {
+                SettingsOnOffSwitch(
+                    checked = draft.showPerformanceOverlay,
+                    onCheckedChange = { enabled ->
+                        draft = draft.copy(showPerformanceOverlay = enabled)
+                    },
+                    tagPrefix = "gfx_overlay"
+                )
+            }
+
+            // 5. Collapsible Advanced Section
+            SettingsRowContainer(
+                label = stringResource(R.string.settings_graphics_section_advanced)
+            ) {
+                SettingsCompactActionButton(
+                    label = stringResource(
+                        if (advancedExpanded) R.string.settings_graphics_advanced_hide
+                        else R.string.settings_graphics_advanced_show
+                    ),
+                    accentColor = DragonGold,
+                    borderColor = UiBorderGold,
+                    minWidth = 97.dp,
+                    tag = "gfx_advanced_toggle",
+                    onClick = { advancedExpanded = !advancedExpanded }
+                )
+            }
+
+            if (advancedExpanded) {
+                AdvancedGraphicsControlsBlock(
+                    draft = draft,
+                    onUpdate = { draft = it }
+                )
+            }
+        }
+
+        // Compact Sticky Action Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .background(SettingsRailBg)
+                .border(width = 0.8.dp, color = SettingsDividerHairline, shape = RectangleShape)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (hasPendingChanges) {
+                Text(
+                    text = "Unsaved changes",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp
+                    ),
+                    color = DragonGold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
+
+            SettingsCompactActionButton(
+                label = stringResource(R.string.settings_graphics_reset_default),
+                accentColor = UiCrimsonLight,
+                borderColor = UiCrimsonLight.copy(alpha = 0.65f),
+                minWidth = 92.dp,
+                tag = "gfx_reset_button",
+                onClick = onResetToDefault
+            )
+
+            SettingsCompactActionButton(
+                label = stringResource(R.string.settings_graphics_apply),
+                primaryGold = true,
+                minWidth = 92.dp,
+                tag = "gfx_apply_button",
+                onClick = { onApplyGraphics(draft, draftCompat) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun GraphicsPresetOneLineBar(
+    options: List<GraphicsQuality>,
+    selected: GraphicsQuality,
+    onSelect: (GraphicsQuality) -> Unit
+) {
+    val visualHeight = 30.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .drawBehind {
+                val vh = visualHeight.toPx()
+                val top = (size.height - vh) * 0.5f
+                drawRect(
+                    color = SettingsSegmentTrackBg,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, vh)
+                )
+                drawRect(
+                    color = SettingsSegmentBorder,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, vh),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEachIndexed { index, option ->
+            if (index > 0) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(visualHeight)
+                        .background(SettingsSegmentBorder)
+                )
+            }
+            val isSelected = option == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clickable { onSelect(option) }
+                    .testTag("gfx_quality_${option.name.lowercase()}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(visualHeight)
+                        .background(
+                            color = if (isSelected) SettingsActiveIvory else Color.Transparent,
+                            shape = RectangleShape
+                        )
+                        .padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = option.label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            fontSize = 9.5.sp,
+                            letterSpacing = 0.sp,
+                            shadow = null
+                        ),
+                        color = if (isSelected) SettingsActiveInk else UiTextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevicePerformanceInfoRow(
+    device: DeviceCapabilityProfile,
+    benchmarkRunning: Boolean,
+    benchmarkProgress: Float,
+    onApplyRecommended: () -> Unit,
+    onRunBenchmark: () -> Unit
+) {
+    val tierColor = when (device.deviceTier) {
+        DeviceTier.FLAGSHIP -> DragonGold
+        DeviceTier.HIGH_END -> UiEmeraldLight
+        DeviceTier.MID_RANGE -> Color(0xFF7FD4FF)
+        DeviceTier.LOW_END -> DragonAmber
+    }
+    val bench = device.benchmarkResult
+    val statusText = when {
+        benchmarkRunning -> "Testing ${(benchmarkProgress * 100f).roundToInt()}%"
+        bench != null -> "Score ${bench.score} • Rec: ${device.recommendedPreset.label}"
+        else -> "Rec: ${device.recommendedPreset.label} • ${device.recommendedFps.label}"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .background(SettingsRowBg, RectangleShape)
+            .border(0.8.dp, SettingsRowBorder, RectangleShape)
+            .padding(horizontal = 12.dp)
+            .testTag("gfx_performance_info_card"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .background(tierColor.copy(alpha = 0.16f), RectangleShape)
+                    .border(0.8.dp, tierColor, RectangleShape)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = device.deviceTier.label.uppercase(Locale.US),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.4.sp
+                    ),
+                    color = tierColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                ),
+                color = UiTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        SettingsSectionHeader(stringResource(R.string.settings_graphics_section_performance))
-
-        SettingsRowContainer(
-            label = stringResource(R.string.settings_graphics_fps_label),
-            description = stringResource(R.string.settings_graphics_fps_desc)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            SettingsSegmentedControl(
-                options = TargetFps.entries,
-                selected = state.targetFps,
-                labelOf = { it.label },
-                tagOf = { "gfx_fps_${it.fps}" },
-                onSelect = onTargetFpsChange
+            SettingsCompactActionButton(
+                label = stringResource(R.string.settings_graphics_apply_recommended),
+                accentColor = DragonGold,
+                borderColor = UiBorderGold,
+                minWidth = 92.dp,
+                fontSize = 10.sp,
+                tag = "gfx_recommended_button",
+                onClick = onApplyRecommended
+            )
+            SettingsCompactActionButton(
+                label = stringResource(
+                    if (benchmarkRunning) R.string.settings_graphics_running_benchmark
+                    else R.string.settings_graphics_run_benchmark
+                ),
+                accentColor = if (benchmarkRunning) DragonAmber else UiEmeraldLight,
+                borderColor = if (benchmarkRunning) DragonAmber else UiBorderMuted,
+                minWidth = 88.dp,
+                fontSize = 10.sp,
+                tag = "gfx_benchmark_button",
+                onClick = onRunBenchmark
             )
         }
+    }
+}
 
-        SettingsRowContainer(
-            label = stringResource(R.string.settings_graphics_shadows_label),
-            description = stringResource(R.string.settings_graphics_shadows_desc)
-        ) {
+@Composable
+private fun CompatibilityStatusStrip(evaluation: CompatibilityEvaluation) {
+    val accentColor = when (evaluation.status) {
+        CompatibilityStatus.SUPPORTED -> UiEmeraldLight
+        CompatibilityStatus.CAUTION_HIGH_END -> DragonAmber
+        CompatibilityStatus.FLAGSHIP_BENCHMARK_REQUIRED,
+        CompatibilityStatus.WARNING_REFRESH_RATE_LIMITED,
+        CompatibilityStatus.WARNING_THERMAL_OR_MEMORY,
+        CompatibilityStatus.WARNING_UNSTABLE -> UiCrimsonLight
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(accentColor.copy(alpha = 0.12f), RectangleShape)
+            .border(0.8.dp, accentColor.copy(alpha = 0.72f), RectangleShape)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .testTag("gfx_compatibility_banner"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(14.dp)
+                .background(accentColor)
+        )
+        Text(
+            text = "${evaluation.headline} — ${evaluation.detail}",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.sp
+            ),
+            color = accentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun AdvancedGraphicsControlsBlock(
+    draft: GraphicsSettingsState,
+    onUpdate: (GraphicsSettingsState) -> Unit
+) {
+    val adv = draft.advanced
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("gfx_advanced_section"),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_texture),
+            options = TextureQualityTier.entries,
+            selected = adv.textureQuality,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_tex",
+            onSelect = { onUpdate(draft.withAdvanced(adv.copy(textureQuality = it))) }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_shadow),
+            options = ShadowTier.entries,
+            selected = adv.shadowQuality,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_shadow",
+            onSelect = { onUpdate(draft.withAdvanced(adv.copy(shadowQuality = it))) }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_aa),
+            options = AntiAliasingMode.entries,
+            selected = adv.antiAliasing,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_aa",
+            onSelect = { onUpdate(draft.withAdvanced(adv.copy(antiAliasing = it))) }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_aniso),
+            options = AnisotropicFilteringLevel.entries,
+            selected = adv.anisotropicFiltering,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_aniso",
+            onSelect = { onUpdate(draft.withAdvanced(adv.copy(anisotropicFiltering = it))) }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_ao),
+            options = AmbientOcclusionLevel.entries,
+            selected = adv.ambientOcclusion,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_ao",
+            onSelect = { onUpdate(draft.withAdvanced(adv.copy(ambientOcclusion = it))) }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_lighting),
+            options = LightingTier.entries,
+            selected = adv.lightingQuality,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_light",
+            onSelect = { onUpdate(draft.withAdvanced(adv.copy(lightingQuality = it))) }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_particles),
+            options = ParticleTier.entries,
+            selected = adv.particleQuality,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_particle",
+            onSelect = { onUpdate(draft.withAdvanced(adv.copy(particleQuality = it))) }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_view_dist),
+            options = RenderViewDistance.entries,
+            selected = adv.viewDistance,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_view",
+            onSelect = { onUpdate(draft.withAdvanced(adv.copy(viewDistance = it))) }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_reflection),
+            options = ReflectionQuality.entries,
+            selected = adv.reflectionQuality,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_refl",
+            onSelect = { onUpdate(draft.withAdvanced(adv.copy(reflectionQuality = it))) }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_bloom),
+            options = BloomLevel.entries,
+            selected = adv.postProcessing.bloom,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_bloom",
+            onSelect = {
+                onUpdate(draft.withAdvanced(adv.copy(postProcessing = adv.postProcessing.copy(bloom = it))))
+            }
+        )
+        SettingsRowContainer(label = stringResource(R.string.settings_gfx_adv_motion_blur)) {
             SettingsOnOffSwitch(
-                checked = state.shadowsEnabled,
-                onCheckedChange = onShadowsChange,
-                tagPrefix = "gfx_shadows"
+                checked = adv.postProcessing.motionBlur,
+                onCheckedChange = {
+                    onUpdate(draft.withAdvanced(adv.copy(postProcessing = adv.postProcessing.copy(motionBlur = it))))
+                },
+                tagPrefix = "gfx_adv_mblur"
             )
+        }
+        SettingsRowContainer(label = stringResource(R.string.settings_gfx_adv_dof)) {
+            SettingsOnOffSwitch(
+                checked = adv.postProcessing.depthOfField,
+                onCheckedChange = {
+                    onUpdate(draft.withAdvanced(adv.copy(postProcessing = adv.postProcessing.copy(depthOfField = it))))
+                },
+                tagPrefix = "gfx_adv_dof"
+            )
+        }
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_color_grading),
+            options = ColorGradingLevel.entries,
+            selected = adv.postProcessing.colorGrading,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_grade",
+            onSelect = {
+                onUpdate(draft.withAdvanced(adv.copy(postProcessing = adv.postProcessing.copy(colorGrading = it))))
+            }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_fog),
+            options = EffectQualityTier.entries,
+            selected = adv.environmentalEffects.fogQuality,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_fog",
+            onSelect = {
+                onUpdate(draft.withAdvanced(adv.copy(environmentalEffects = adv.environmentalEffects.copy(fogQuality = it))))
+            }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_atmospheric),
+            options = EffectQualityTier.entries,
+            selected = adv.environmentalEffects.atmosphericEffects,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_atmo",
+            onSelect = {
+                onUpdate(draft.withAdvanced(adv.copy(environmentalEffects = adv.environmentalEffects.copy(atmosphericEffects = it))))
+            }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_weather),
+            options = EffectQualityTier.entries,
+            selected = adv.environmentalEffects.weatherEffects,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_weather",
+            onSelect = {
+                onUpdate(draft.withAdvanced(adv.copy(environmentalEffects = adv.environmentalEffects.copy(weatherEffects = it))))
+            }
+        )
+        AdvancedSegmentedRow(
+            label = stringResource(R.string.settings_gfx_adv_env_particles),
+            options = EffectQualityTier.entries,
+            selected = adv.environmentalEffects.environmentalParticles,
+            labelOf = { it.label },
+            tagPrefix = "gfx_adv_envpart",
+            onSelect = {
+                onUpdate(draft.withAdvanced(adv.copy(environmentalEffects = adv.environmentalEffects.copy(environmentalParticles = it))))
+            }
+        )
+    }
+}
+
+@Composable
+private fun <T> AdvancedSegmentedRow(
+    label: String,
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    tagPrefix: String,
+    onSelect: (T) -> Unit
+) {
+    SettingsRowContainer(label = label) {
+        SettingsSegmentedControl(
+            options = options,
+            selected = selected,
+            labelOf = labelOf,
+            tagOf = { "${tagPrefix}_${labelOf(it).lowercase(Locale.US)}" },
+            onSelect = onSelect,
+            minSegmentWidth = 48.dp
+        )
+    }
+}
+
+@Composable
+private fun GraphicsCompatibilityWarningDialog(
+    evaluation: CompatibilityEvaluation,
+    onApplyAnyway: () -> Unit,
+    onUseRecommended: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .background(Color(0xAD06080E))
+            .padding(horizontal = 16.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 300.dp, max = 440.dp)
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = UiGlassTop,
+                    bottomColor = UiGlassBottom,
+                    borderColor = UiCrimsonLight,
+                    borderWidth = 1.dp
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .testTag("gfx_compat_confirm_dialog"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = stringResource(R.string.settings_graphics_compat_dialog_title),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    letterSpacing = 0.8.sp
+                ),
+                color = UiCrimsonLight
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(SettingsDividerHairline)
+            )
+            Text(
+                text = evaluation.headline,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp
+                ),
+                color = DragonGold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = evaluation.detail,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.5.sp
+                ),
+                color = UiTextSecondary,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Recommended: ${evaluation.recommendedQuality.label} @ ${evaluation.recommendedFps.label}",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.5.sp
+                ),
+                color = UiEmeraldLight
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SettingsCompactActionButton(
+                    label = stringResource(R.string.settings_cancel),
+                    borderColor = UiBorderMuted,
+                    minWidth = 72.dp,
+                    fontSize = 10.sp,
+                    tag = "gfx_compat_cancel",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(0.9f)
+                )
+                SettingsCompactActionButton(
+                    label = stringResource(R.string.settings_graphics_compat_use_recommended),
+                    primaryGold = true,
+                    minWidth = 96.dp,
+                    fontSize = 10.sp,
+                    tag = "gfx_compat_use_recommended",
+                    onClick = onUseRecommended,
+                    modifier = Modifier.weight(1.1f)
+                )
+                SettingsCompactActionButton(
+                    label = stringResource(R.string.settings_graphics_compat_apply_anyway),
+                    fillColor = Color(0xEB5B1B26),
+                    borderColor = UiCrimsonLight,
+                    accentColor = UiTextPrimary,
+                    minWidth = 96.dp,
+                    fontSize = 10.sp,
+                    tag = "gfx_compat_apply_anyway",
+                    onClick = onApplyAnyway,
+                    modifier = Modifier.weight(1.1f)
+                )
+            }
         }
     }
 }
@@ -491,15 +1280,14 @@ private fun SoundSettingsPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("settings_page_sound"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         SettingsSectionHeader(stringResource(R.string.settings_sound_section_master))
 
         SettingsRowContainer(
             label = stringResource(R.string.settings_sound_master_toggle_label),
-            description = stringResource(R.string.settings_sound_master_toggle_desc),
             featured = true
         ) {
             SettingsOnOffSwitch(
@@ -528,51 +1316,29 @@ private fun SoundSettingsPage(
             val channelTag = "snd_${chId.name.lowercase()}"
             val rowActive = state.masterEnabled && chState.enabled
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(SettingsRowBg, RectangleShape)
-                    .border(0.8.dp, SettingsRowBorder, RectangleShape)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            SettingsRowContainer(
+                label = chId.label,
+                enabled = state.masterEnabled
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = chId.label,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.5.sp
-                        ),
-                        color = if (state.masterEnabled) UiTextPrimary else UiTextSecondary
+                    SettingsSliderControl(
+                        value = chState.volume,
+                        onValueChange = { onChannelVolumeChange(chId, it) },
+                        tagPrefix = "${channelTag}_vol",
+                        enabled = rowActive,
+                        compactTrack = true
                     )
-                    Text(
-                        text = chId.description,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontSize = 9.8.sp
-                        ),
-                        color = UiTextSecondary.copy(alpha = 0.7f)
+
+                    SettingsOnOffSwitch(
+                        checked = chState.enabled,
+                        onCheckedChange = { onChannelToggle(chId, it) },
+                        tagPrefix = channelTag,
+                        enabled = state.masterEnabled
                     )
                 }
-
-                SettingsSliderControl(
-                    value = chState.volume,
-                    onValueChange = { onChannelVolumeChange(chId, it) },
-                    tagPrefix = "${channelTag}_vol",
-                    enabled = rowActive
-                )
-
-                SettingsOnOffSwitch(
-                    checked = chState.enabled,
-                    onCheckedChange = { onChannelToggle(chId, it) },
-                    tagPrefix = channelTag,
-                    enabled = state.masterEnabled
-                )
             }
         }
     }
@@ -589,15 +1355,14 @@ private fun VibrationSettingsPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("settings_page_vibration"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         SettingsSectionHeader(stringResource(R.string.settings_vibration_section_master))
 
         SettingsRowContainer(
             label = stringResource(R.string.settings_vibration_master_label),
-            description = stringResource(R.string.settings_vibration_master_desc),
             featured = true
         ) {
             SettingsOnOffSwitch(
@@ -624,7 +1389,6 @@ private fun VibrationSettingsPage(
         VibrationEventId.entries.forEach { eventId ->
             SettingsRowContainer(
                 label = eventId.label,
-                description = eventId.description,
                 enabled = state.masterEnabled
             ) {
                 SettingsOnOffSwitch(
@@ -648,15 +1412,14 @@ private fun NotificationsSettingsPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("settings_page_notifications"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         SettingsSectionHeader(stringResource(R.string.settings_notifications_section_master))
 
         SettingsRowContainer(
             label = stringResource(R.string.settings_notifications_master_label),
-            description = stringResource(R.string.settings_notifications_master_desc),
             featured = true
         ) {
             SettingsOnOffSwitch(
@@ -671,7 +1434,6 @@ private fun NotificationsSettingsPage(
         NotificationTypeId.entries.forEach { typeId ->
             SettingsRowContainer(
                 label = typeId.label,
-                description = typeId.description,
                 enabled = state.masterEnabled
             ) {
                 SettingsOnOffSwitch(

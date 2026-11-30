@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -23,9 +24,15 @@ import androidx.compose.ui.unit.dp
 import com.dragonking.android.entities.dragons.reddragon.RedDragonModel
 import com.dragonking.android.entities.dragons.reddragon.VoxelDragonRasterizer
 import com.dragonking.android.progression.PlayerCatalog
+import com.dragonking.android.settings.AntiAliasingMode
+import com.dragonking.android.settings.BloomLevel
+import com.dragonking.android.settings.GraphicsSettingsState
+import com.dragonking.android.settings.LightingTier
+import com.dragonking.android.settings.ParticleTier
+import com.dragonking.android.settings.ReflectionQuality
+import com.dragonking.android.settings.TextureQualityTier
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * Crisp static/remembered 3D voxel portrait of Red Dragon using the real [VoxelDragonRasterizer].
@@ -35,33 +42,51 @@ import kotlin.math.sin
 fun RedDragonVoxelPortrait(
     modifier: Modifier = Modifier,
     yawRad: Float = VoxelDragonRasterizer.HERO_YAW,
-    contentScale: ContentScale = ContentScale.Fit
+    contentScale: ContentScale = ContentScale.Fit,
+    graphicsSettings: GraphicsSettingsState = GraphicsSettingsState()
 ) {
-    val imageBitmap = remember(yawRad) {
+    val texTier = graphicsSettings.advanced.textureQuality
+    val aaMode = graphicsSettings.advanced.antiAliasing
+    val filterQuality = when {
+        aaMode >= AntiAliasingMode.MSAA -> FilterQuality.High
+        aaMode == AntiAliasingMode.FXAA -> FilterQuality.Medium
+        else -> FilterQuality.Low
+    }
+
+    val imageBitmap = remember(yawRad, texTier) {
         val model = RedDragonModel().apply {
             step(dt = 0.016f, walking = false, mouthOpen = false, attacking = false)
         }
         val rasterizer = VoxelDragonRasterizer()
-        val pixels = rasterizer.rasterizeHighRes(
-            model = model,
-            facingRight = true,
-            heroThreeQuarter = true,
-            customYawRad = yawRad
-        )
-        val bmp = Bitmap.createBitmap(
-            VoxelDragonRasterizer.HI_W,
-            VoxelDragonRasterizer.HI_H,
-            Bitmap.Config.ARGB_8888
-        )
-        bmp.setPixels(
-            pixels,
-            0,
-            VoxelDragonRasterizer.HI_W,
-            0,
-            0,
-            VoxelDragonRasterizer.HI_W,
-            VoxelDragonRasterizer.HI_H
-        )
+        val (w, h, pixels) = when (texTier) {
+            TextureQualityTier.LOW -> Triple(
+                VoxelDragonRasterizer.SCRATCH_W,
+                VoxelDragonRasterizer.SCRATCH_H,
+                rasterizer.rasterizeToScratch(model, facingRight = true)
+            )
+            TextureQualityTier.MEDIUM -> Triple(
+                VoxelDragonRasterizer.HI_W,
+                VoxelDragonRasterizer.HI_H,
+                rasterizer.rasterizeHighRes(
+                    model = model,
+                    facingRight = true,
+                    heroThreeQuarter = true,
+                    customYawRad = yawRad
+                )
+            )
+            TextureQualityTier.HIGH, TextureQualityTier.ULTRA -> Triple(
+                VoxelDragonRasterizer.ULTRA_W,
+                VoxelDragonRasterizer.ULTRA_H,
+                rasterizer.rasterizeUltraRes(
+                    model = model,
+                    facingRight = true,
+                    heroThreeQuarter = true,
+                    customYawRad = yawRad
+                )
+            )
+        }
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
         bmp.asImageBitmap()
     }
 
@@ -69,13 +94,15 @@ fun RedDragonVoxelPortrait(
         bitmap = imageBitmap,
         contentDescription = "Red Dragon 3D voxel portrait",
         contentScale = contentScale,
+        filterQuality = filterQuality,
         modifier = modifier
     )
 }
 
 /**
  * Interactive live 3D/2.5D Red Dragon preview stage for embedded panels (e.g. Inventory right pane).
- * Preserves the exact [RedDragonModel] animation, 360-degree drag rotation, and reflects equipped cosmetics.
+ * Preserves the exact [RedDragonModel] animation, 360-degree drag rotation, and reflects equipped cosmetics
+ * plus active GraphicsSettingsState quality tiers.
  */
 @Composable
 fun LiveEmbeddedDragonStage(
@@ -86,18 +113,40 @@ fun LiveEmbeddedDragonStage(
     onDragonDragStart: () -> Unit,
     onDragonDrag: (Float) -> Unit,
     onDragonDragEnd: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    graphicsSettings: GraphicsSettingsState = GraphicsSettingsState()
 ) {
+    val adv = graphicsSettings.advanced
+    val texTier = adv.textureQuality
     val rasterizer = remember { VoxelDragonRasterizer() }
-    val backingBitmap = remember {
+    val backingScratch = remember {
+        Bitmap.createBitmap(
+            VoxelDragonRasterizer.SCRATCH_W,
+            VoxelDragonRasterizer.SCRATCH_H,
+            Bitmap.Config.ARGB_8888
+        )
+    }
+    val backingHi = remember {
         Bitmap.createBitmap(
             VoxelDragonRasterizer.HI_W,
             VoxelDragonRasterizer.HI_H,
             Bitmap.Config.ARGB_8888
         )
     }
+    val backingUltra = remember {
+        Bitmap.createBitmap(
+            VoxelDragonRasterizer.ULTRA_W,
+            VoxelDragonRasterizer.ULTRA_H,
+            Bitmap.Config.ARGB_8888
+        )
+    }
 
     val hasEmberAura = cosmeticAppearanceId == PlayerCatalog.COSMETIC_EMBER_AURA
+    val filterQuality = when {
+        adv.antiAliasing >= AntiAliasingMode.MSAA -> FilterQuality.High
+        adv.antiAliasing == AntiAliasingMode.FXAA -> FilterQuality.Medium
+        else -> FilterQuality.Low
+    }
 
     Box(
         modifier = modifier
@@ -131,20 +180,23 @@ fun LiveEmbeddedDragonStage(
             val cx = w * 0.5f
             val stageY = h * 0.80f
 
-            // Back radial aura (boosted warmly when Ember Flare Aura is equipped)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = if (hasEmberAura) {
-                        listOf(Color(0x88FF9E2C), Color(0x44FF5722), Color.Transparent)
-                    } else {
-                        listOf(Color(0x55A77BFF), Color(0x22623D9E), Color.Transparent)
-                    },
-                    center = Offset(cx, h * 0.48f),
-                    radius = minOf(w, h) * 0.48f
-                ),
-                radius = minOf(w, h) * 0.48f,
-                center = Offset(cx, h * 0.48f)
-            )
+            // Back radial aura scaled by Lighting & Bloom settings
+            if (adv.lightingQuality >= LightingTier.MEDIUM && adv.postProcessing.bloom != BloomLevel.OFF) {
+                val auraScale = if (adv.lightingQuality >= LightingTier.HIGH) 0.54f else 0.46f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = if (hasEmberAura) {
+                            listOf(Color(0x88FF9E2C), Color(0x44FF5722), Color.Transparent)
+                        } else {
+                            listOf(Color(0x55A77BFF), Color(0x22623D9E), Color.Transparent)
+                        },
+                        center = Offset(cx, h * 0.48f),
+                        radius = minOf(w, h) * auraScale
+                    ),
+                    radius = minOf(w, h) * auraScale,
+                    center = Offset(cx, h * 0.48f)
+                )
+            }
 
             // Elliptical stage dais ring
             val rx = w * 0.30f
@@ -154,6 +206,13 @@ fun LiveEmbeddedDragonStage(
                 topLeft = Offset(cx - rx, stageY - ry),
                 size = Size(rx * 2f, ry * 2f)
             )
+            if (adv.reflectionQuality != ReflectionQuality.OFF) {
+                drawOval(
+                    color = Color(if (adv.reflectionQuality == ReflectionQuality.HIGH) 0x38CFA8FF else 0x20CFA8FF),
+                    topLeft = Offset(cx - rx * 0.78f, stageY - ry * 0.7f),
+                    size = Size(rx * 1.56f, ry * 1.4f)
+                )
+            }
             drawOval(
                 color = if (hasEmberAura) Color(0xCCFFB300) else Color(0xAA9E7BE0),
                 topLeft = Offset(cx - rx, stageY - ry),
@@ -169,8 +228,14 @@ fun LiveEmbeddedDragonStage(
 
             // Rising embers when Ember Flare Aura cosmetic is equipped
             if (hasEmberAura) {
-                for (i in 0 until 7) {
-                    val phase = (animTime * 0.6f + i * 0.14f) % 1f
+                val emberCount = when (adv.particleQuality) {
+                    ParticleTier.LOW -> 3
+                    ParticleTier.MEDIUM -> 5
+                    ParticleTier.HIGH -> 8
+                    ParticleTier.ULTRA -> 12
+                }
+                for (i in 0 until emberCount) {
+                    val phase = (animTime * 0.6f + i * (1f / emberCount)) % 1f
                     val angle = i * 0.9f + animTime * 1.5f
                     val ex = cx + cos(angle) * (w * 0.18f)
                     val ey = stageY - phase * (h * 0.62f)
@@ -185,29 +250,50 @@ fun LiveEmbeddedDragonStage(
             }
         }
 
-        // Rasterize live RedDragonModel at 192x152 preserving exact voxel shading & yaw
         @Suppress("UNUSED_VARIABLE")
         val tickRead = animTime
-        val pixels = rasterizer.rasterizeHighRes(
-            model = dragonModel,
-            facingRight = true,
-            heroThreeQuarter = true,
-            customYawRad = dragonYawRad
-        )
-        backingBitmap.setPixels(
-            pixels,
-            0,
-            VoxelDragonRasterizer.HI_W,
-            0,
-            0,
-            VoxelDragonRasterizer.HI_W,
-            VoxelDragonRasterizer.HI_H
-        )
+        val activeBitmap = when (texTier) {
+            TextureQualityTier.LOW -> {
+                val pixels = rasterizer.rasterizeToScratch(dragonModel, facingRight = true)
+                backingScratch.setPixels(
+                    pixels, 0, VoxelDragonRasterizer.SCRATCH_W, 0, 0,
+                    VoxelDragonRasterizer.SCRATCH_W, VoxelDragonRasterizer.SCRATCH_H
+                )
+                backingScratch
+            }
+            TextureQualityTier.MEDIUM -> {
+                val pixels = rasterizer.rasterizeHighRes(
+                    model = dragonModel,
+                    facingRight = true,
+                    heroThreeQuarter = true,
+                    customYawRad = dragonYawRad
+                )
+                backingHi.setPixels(
+                    pixels, 0, VoxelDragonRasterizer.HI_W, 0, 0,
+                    VoxelDragonRasterizer.HI_W, VoxelDragonRasterizer.HI_H
+                )
+                backingHi
+            }
+            TextureQualityTier.HIGH, TextureQualityTier.ULTRA -> {
+                val pixels = rasterizer.rasterizeUltraRes(
+                    model = dragonModel,
+                    facingRight = true,
+                    heroThreeQuarter = true,
+                    customYawRad = dragonYawRad
+                )
+                backingUltra.setPixels(
+                    pixels, 0, VoxelDragonRasterizer.ULTRA_W, 0, 0,
+                    VoxelDragonRasterizer.ULTRA_W, VoxelDragonRasterizer.ULTRA_H
+                )
+                backingUltra
+            }
+        }
 
         Image(
-            bitmap = backingBitmap.asImageBitmap(),
+            bitmap = activeBitmap.asImageBitmap(),
             contentDescription = "Red Dragon live 3D preview",
             contentScale = ContentScale.Fit,
+            filterQuality = filterQuality,
             modifier = Modifier
                 .fillMaxSize(0.92f)
         )

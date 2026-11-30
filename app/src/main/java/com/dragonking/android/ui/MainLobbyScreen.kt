@@ -88,7 +88,8 @@ enum class LobbyPlaceholderSection(
     LUCK_ROYAL("LUCK ROYAL", PixelHudIconKind.REWARDS),
     DRAGON_PASS("DRAGON PASS", PixelHudIconKind.DRAGON_PASS),
     CHARACTERS("CHARACTERS", PixelHudIconKind.CHARACTERS),
-    INVENTORY("INVENTORY", PixelHudIconKind.INVENTORY)
+    INVENTORY("INVENTORY", PixelHudIconKind.INVENTORY),
+    EVENTS("EVENTS", PixelHudIconKind.EVENTS)
 }
 
 @Composable
@@ -179,7 +180,7 @@ fun MainLobbyOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             val vpW = maxWidth
             val vpH = maxHeight
@@ -188,15 +189,23 @@ fun MainLobbyOverlay(
             val topBarHeight = 48.dp
 
             val leftNavWidth = (logicalW * 0.205f).coerceIn(136.dp, 168.dp)
-            val leftAvailableH = (vpH - topBarHeight - 20.dp).coerceAtLeast(190.dp)
-            val leftVisualHeight = ((leftAvailableH - 28.dp) / 5f).coerceIn(34.dp, 40.dp)
-            val leftTouchHeight = (leftAvailableH / 5f).coerceIn(48.dp, 50.dp)
+            val leftNavCount = 6
+            val leftTopOffset = topBarHeight + 4.dp
+            val leftAvailableH = (vpH - leftTopOffset).coerceAtLeast(220.dp)
+            val leftVisualHeight = ((leftAvailableH - 22.dp) / leftNavCount.toFloat()).coerceIn(30.dp, 38.dp)
+            val leftTouchHeight = 48.dp
+            val leftItemSpacing = if (leftAvailableH < leftTouchHeight * leftNavCount) {
+                -((leftTouchHeight.value * leftNavCount - leftAvailableH.value) / (leftNavCount - 1).toFloat())
+                    .coerceIn(0f, 10f).dp
+            } else {
+                0.dp
+            }
 
             val actionWidth = (logicalW * 0.235f).coerceIn(170.dp, 224.dp)
             val levelBtnHeight = (vpH * 0.125f).coerceIn(48.dp, 52.dp)
             val startBtnHeight = (vpH * 0.145f).coerceIn(50.dp, 58.dp)
 
-            // 1. TOP BAR: Profile + Coins + Red Hex Gems (Left) | Events + Mail + Settings (Right)
+            // 1. TOP BAR: Profile + Coins + Red Hex Gems (Left) | Mail + Settings (Right)
             LobbyTopBar(
                 barHeight = topBarHeight,
                 playerName = playerName,
@@ -204,28 +213,29 @@ fun MainLobbyOverlay(
                 walletCoins = walletCoins,
                 walletGems = walletGems,
                 unreadMailCount = unreadMailCount,
-                hasEventsNotification = hasEventsNotification,
                 activePlaceholder = activePlaceholder,
                 settingsOpen = settingsOpen,
                 onProfileClick = onOpenProfile,
                 onCoinsClick = { onSelectPlaceholder(LobbyPlaceholderSection.COINS) },
                 onGemsClick = { onSelectPlaceholder(LobbyPlaceholderSection.GEMS) },
-                onEventsClick = onOpenEvents,
                 onMailClick = onOpenMail,
                 onSettingsClick = onOpenSettings,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
-            // 2. LEFT VERTICAL MENU: STORE, LUCK ROYAL, DRAGON PASS, CHARACTERS, INVENTORY
+            // 2. LEFT VERTICAL MENU: STORE, LUCK ROYAL, DRAGON PASS, CHARACTERS, INVENTORY, EVENTS
             LobbyLeftMenuColumn(
                 btnWidth = leftNavWidth,
                 visualHeight = leftVisualHeight,
                 touchHeight = leftTouchHeight,
+                verticalSpacing = leftItemSpacing,
                 activePlaceholder = activePlaceholder,
+                hasEventsNotification = hasEventsNotification,
                 onNavClick = { section ->
                     when (section) {
                         LobbyPlaceholderSection.CHARACTERS -> onOpenCharacters()
                         LobbyPlaceholderSection.INVENTORY -> onOpenInventory()
+                        LobbyPlaceholderSection.EVENTS -> onOpenEvents()
                         LobbyPlaceholderSection.MAIL -> onOpenMail()
                         LobbyPlaceholderSection.SETTINGS -> onOpenSettings()
                         else -> onSelectPlaceholder(section)
@@ -233,7 +243,7 @@ fun MainLobbyOverlay(
                 },
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(top = topBarHeight + 10.dp)
+                    .padding(top = leftTopOffset)
             )
 
             // 3. BOTTOM-RIGHT ACTION STACK: LEVEL SELECTION CARD + GOLD START BUTTON
@@ -296,13 +306,11 @@ private fun LobbyTopBar(
     walletCoins: Int,
     walletGems: Int,
     unreadMailCount: Int,
-    hasEventsNotification: Boolean,
     activePlaceholder: LobbyPlaceholderSection?,
     settingsOpen: Boolean,
     onProfileClick: () -> Unit,
     onCoinsClick: () -> Unit,
     onGemsClick: () -> Unit,
-    onEventsClick: () -> Unit,
     onMailClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -346,21 +354,11 @@ private fun LobbyTopBar(
             )
         }
 
-        // Top-Right Cluster: Crisp Utility Icon Buttons (Events + Mail + Settings)
+        // Top-Right Cluster: Crisp Utility Icon Buttons (Mail + Settings)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            LobbyIconUtilityButton(
-                icon = PixelHudIconKind.EVENTS,
-                iconTint = UiTextPrimary,
-                selected = false,
-                showBadge = hasEventsNotification,
-                contentDesc = stringResource(R.string.lobby_events),
-                tag = "lobby_events_button",
-                onClick = onEventsClick
-            )
-
             LobbyIconUtilityButton(
                 icon = PixelHudIconKind.MAIL,
                 iconTint = UiTextPrimary,
@@ -399,6 +397,7 @@ private fun LobbyProfilePanel(
 
     Box(
         modifier = Modifier
+            .width(150.dp)
             .height(48.dp)
             .clickable(
                 interactionSource = interaction,
@@ -410,7 +409,8 @@ private fun LobbyProfilePanel(
     ) {
         Row(
             modifier = Modifier
-                .height(44.dp)
+                .width(150.dp)
+                .height(40.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
@@ -422,13 +422,13 @@ private fun LobbyProfilePanel(
                     borderColor = if (pressed) DragonGold else UiBorderGoldSoft,
                     borderWidth = 0.9.dp
                 )
-                .padding(start = 5.dp, end = 12.dp),
+                .padding(start = 5.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(30.dp)
                     .background(UiGlassInset, RectangleShape)
                     .border(width = 1.dp, color = UiBorderGold, shape = RectangleShape),
                 contentAlignment = Alignment.Center
@@ -436,12 +436,13 @@ private fun LobbyProfilePanel(
                 PixelHudIcon(
                     kind = PixelHudIconKind.DRAGON_CREST,
                     tint = DragonCrimson,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
                 horizontalAlignment = Alignment.Start
             ) {
                 Text(
@@ -449,9 +450,9 @@ private fun LobbyProfilePanel(
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        letterSpacing = 0.4.sp
+                        fontSize = 10.5.sp,
+                        lineHeight = 12.sp,
+                        letterSpacing = 0.35.sp
                     ),
                     color = UiTextPrimary,
                     maxLines = 1,
@@ -465,7 +466,7 @@ private fun LobbyProfilePanel(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(5.dp)
+                            .size(4.5.dp)
                             .background(McXpGreen, RectangleShape)
                     )
                     Text(
@@ -473,8 +474,8 @@ private fun LobbyProfilePanel(
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = HudBodyFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp,
-                            lineHeight = 11.sp,
+                            fontSize = 9.sp,
+                            lineHeight = 10.5.sp,
                             letterSpacing = 0.3.sp,
                             shadow = null
                         ),
@@ -653,7 +654,9 @@ private fun LobbyLeftMenuColumn(
     btnWidth: Dp,
     visualHeight: Dp,
     touchHeight: Dp,
+    verticalSpacing: Dp,
     activePlaceholder: LobbyPlaceholderSection?,
+    hasEventsNotification: Boolean,
     onNavClick: (LobbyPlaceholderSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -663,16 +666,17 @@ private fun LobbyLeftMenuColumn(
             Triple(LobbyPlaceholderSection.LUCK_ROYAL, R.string.lobby_nav_luck_royal, "lobby_nav_luck_royal"),
             Triple(LobbyPlaceholderSection.DRAGON_PASS, R.string.lobby_nav_dragon_pass, "lobby_nav_dragon_pass"),
             Triple(LobbyPlaceholderSection.CHARACTERS, R.string.lobby_nav_characters, "lobby_nav_characters"),
-            Triple(LobbyPlaceholderSection.INVENTORY, R.string.lobby_nav_inventory, "lobby_nav_inventory")
+            Triple(LobbyPlaceholderSection.INVENTORY, R.string.lobby_nav_inventory, "lobby_nav_inventory"),
+            Triple(LobbyPlaceholderSection.EVENTS, R.string.lobby_nav_events, "lobby_events_button")
         )
     }
 
-    val iconSize = (visualHeight * 0.45f).coerceIn(15.dp, 18.dp)
+    val iconSize = (visualHeight * 0.46f).coerceIn(14.dp, 18.dp)
     val labelFontSize = (btnWidth.value * 0.072f).coerceIn(10.5f, 12.2f).sp
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(0.dp),
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
         horizontalAlignment = Alignment.Start
     ) {
         items.forEach { (section, labelRes, tag) ->
@@ -680,6 +684,7 @@ private fun LobbyLeftMenuColumn(
                 label = stringResource(labelRes),
                 icon = section.icon,
                 selected = activePlaceholder == section,
+                showBadge = (section == LobbyPlaceholderSection.EVENTS && hasEventsNotification),
                 btnWidth = btnWidth,
                 visualHeight = visualHeight,
                 touchHeight = touchHeight,
@@ -697,6 +702,7 @@ private fun LobbyLeftMenuButton(
     label: String,
     icon: PixelHudIconKind,
     selected: Boolean,
+    showBadge: Boolean = false,
     btnWidth: Dp,
     visualHeight: Dp,
     touchHeight: Dp,
@@ -784,8 +790,19 @@ private fun LobbyLeftMenuButton(
                 color = if (highlighted) DragonGold else UiTextPrimary,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
+            if (showBadge) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(DragonCrimson, RectangleShape)
+                        .border(0.8.dp, DragonGold, RectangleShape)
+                        .testTag("${tag}_badge")
+                )
+            }
         }
     }
 }

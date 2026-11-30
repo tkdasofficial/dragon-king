@@ -52,6 +52,7 @@ import com.dragonking.android.R
 import com.dragonking.android.progression.CharacterDefinition
 import com.dragonking.android.progression.PlayerCatalog
 import com.dragonking.android.progression.PlayerProgressionState
+import com.dragonking.android.settings.GraphicsSettingsState
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
@@ -79,6 +80,7 @@ fun CharactersPage(
     onDragonDragStart: () -> Unit = {},
     onDragonDrag: (Float) -> Unit = {},
     onDragonDragEnd: () -> Unit = {},
+    graphicsSettings: GraphicsSettingsState = GraphicsSettingsState(),
     modifier: Modifier = Modifier
 ) {
     var selectedCharacterId by remember(progression.equippedCharacterId) {
@@ -212,6 +214,7 @@ fun CharactersPage(
                                         character = charDef,
                                         selected = charDef.id == selectedCharacter.id,
                                         equipped = charDef.id == progression.equippedCharacterId,
+                                        graphicsSettings = graphicsSettings,
                                         onClick = {
                                             selectedCharacterId = charDef.id
                                             upgradeUnavailableNotice = false
@@ -475,6 +478,7 @@ private fun CharacterSelectionCard(
     character: CharacterDefinition,
     selected: Boolean,
     equipped: Boolean,
+    graphicsSettings: GraphicsSettingsState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -513,6 +517,7 @@ private fun CharacterSelectionCard(
     ) {
         // Prominent 3D voxel Red Dragon portrait
         RedDragonVoxelPortrait(
+            graphicsSettings = graphicsSettings,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = 14.dp, top = 2.dp)

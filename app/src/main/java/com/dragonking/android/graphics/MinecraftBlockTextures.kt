@@ -12,6 +12,8 @@ import kotlin.math.abs
  */
 object MinecraftBlockTextures {
     const val TEX_SIZE = 32
+    const val TEX_SIZE_LOW = 16
+    const val TEX_SIZE_ULTRA = 64
 
     data class BlockFaceColors(
         val topLit: Int,
@@ -113,6 +115,76 @@ object MinecraftBlockTextures {
     val checkpointOff: Bitmap by lazy { bakeCheckpoint(active = false) }
     val checkpointOn: Bitmap by lazy { bakeCheckpoint(active = true) }
     val goalShrine: Bitmap by lazy { bakeGoalShrine() }
+
+    private val lowQualityCache = HashMap<Bitmap, Bitmap>(16)
+    private val ultraQualityCache = HashMap<Bitmap, Bitmap>(16)
+
+    @Synchronized
+    fun lowQualityOf(highRes: Bitmap): Bitmap {
+        val existing = lowQualityCache[highRes]
+        if (existing != null && !existing.isRecycled) return existing
+        val scaled = runCatching {
+            Bitmap.createScaledBitmap(highRes, TEX_SIZE_LOW, TEX_SIZE_LOW, false)
+        }.getOrDefault(highRes)
+        lowQualityCache[highRes] = scaled
+        return scaled
+    }
+
+    @Synchronized
+    fun ultraQualityOf(base: Bitmap): Bitmap {
+        val existing = ultraQualityCache[base]
+        if (existing != null && !existing.isRecycled) return existing
+        val enhanced = runCatching {
+            val w = TEX_SIZE_ULTRA
+            val h = TEX_SIZE_ULTRA
+            val srcPixels = IntArray(base.width * base.height)
+            base.getPixels(srcPixels, 0, base.width, 0, 0, base.width, base.height)
+            val dstPixels = IntArray(w * h)
+            val seed = base.width * 31 + srcPixels[0]
+            for (y in 0 until h) {
+                val sy = (y * base.height) / h
+                for (x in 0 until w) {
+                    val sx = (x * base.width) / w
+                    val argb = srcPixels[sy * base.width + sx]
+                    val a = (argb ushr 24) and 0xFF
+                    if (a > 0) {
+                        val micro = (hash2d(x, y, seed) % 13) - 6
+                        val edgeLight = if ((x and 1) == 0 && (y and 1) == 0) 2 else -2
+                        dstPixels[y * w + x] = tint(argb, micro + edgeLight)
+                    } else {
+                        dstPixels[y * w + x] = 0
+                    }
+                }
+            }
+            Bitmap.createBitmap(dstPixels, w, h, Bitmap.Config.ARGB_8888)
+        }.getOrDefault(base)
+        ultraQualityCache[base] = enhanced
+        return enhanced
+    }
+
+    @Synchronized
+    fun releaseLowQualityCache() {
+        val iter = lowQualityCache.entries.iterator()
+        while (iter.hasNext()) {
+            val (src, low) = iter.next()
+            if (low !== src && !low.isRecycled) {
+                low.recycle()
+            }
+            iter.remove()
+        }
+    }
+
+    @Synchronized
+    fun releaseUltraQualityCache() {
+        val iter = ultraQualityCache.entries.iterator()
+        while (iter.hasNext()) {
+            val (src, hi) = iter.next()
+            if (hi !== src && !hi.isRecycled) {
+                hi.recycle()
+            }
+            iter.remove()
+        }
+    }
 
     private fun hash2d(x: Int, y: Int, seed: Int): Int {
         var n = x * 374761393 + y * 668265263 + seed * 1442695041

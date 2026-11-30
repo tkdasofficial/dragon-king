@@ -30,6 +30,19 @@ class VoxelDragonRasterizer {
         private const val HI_ANCHOR_Y = 132f
         private const val HI_VOXEL_TO_PX = 1.24f * 4f
 
+        const val ULTRA_W = 768
+        const val ULTRA_H = 608
+        private const val ULTRA_ANCHOR_X = 384f
+        private const val ULTRA_ANCHOR_Y = 528f
+        private const val ULTRA_VOXEL_TO_PX = 1.24f * 16f
+
+        // Perspective projection parameters matching ~42° FOV demo camera
+        private const val PERSP_CAMERA_DIST = 44f
+        private const val PERSP_CENTER_Y = 7.5f
+
+        // Strict depth epsilon prevents coplanar z-fighting flicker during rotation & wing flap
+        private const val Z_EPS = 1e-4f
+
         // Heroic 3/4 side-view camera angles for gameplay, and true front-3/4 hero stance for Lobby
         private const val VIEW_YAW_OFFSET = 0.34f
         private const val VIEW_PITCH = 0.14f
@@ -53,7 +66,7 @@ class VoxelDragonRasterizer {
         private val FACE_NY = floatArrayOf(0f, 0f, 1f, -1f, 0f, 0f)
         private val FACE_NZ = floatArrayOf(0f, 0f, 0f, 0f, 1f, -1f)
 
-        // Normalized directional lights mirroring DragonScene.tsx:
+        // Normalized directional lights mirroring RedDragon demo:
         // Key light (5, 8, 4) warm #ffe2c2; Rim light (-5, 3, -4) cool #7aa0ff
         private const val K_LEN = 10.246951f // sqrt(25+64+16)
         private const val K_LX = 5f / K_LEN
@@ -74,6 +87,10 @@ class VoxelDragonRasterizer {
     private val hiZBuffer = FloatArray(HI_W * HI_H)
     private val hiOccupiedMask = BooleanArray(HI_W * HI_H)
 
+    private val ultraPixels = IntArray(ULTRA_W * ULTRA_H)
+    private val ultraZBuffer = FloatArray(ULTRA_W * ULTRA_H)
+    private val ultraOccupiedMask = BooleanArray(ULTRA_W * ULTRA_H)
+
     // Active target references for zero-allocation shared rasterizer methods
     private var activePixels = scratchPixels
     private var activeZ = zBuffer
@@ -83,6 +100,7 @@ class VoxelDragonRasterizer {
     private var activeAnchorX = ANCHOR_X
     private var activeAnchorY = ANCHOR_Y
     private var activeScale = VOXEL_TO_PX
+    private var activePerspective = false
 
     // Preallocated matrix stack (no allocations per frame)
     private val matRoot = FloatArray(16)
@@ -148,6 +166,7 @@ class VoxelDragonRasterizer {
         activeAnchorX = ANCHOR_X
         activeAnchorY = ANCHOR_Y
         activeScale = VOXEL_TO_PX
+        activePerspective = false
         rasterizeActive(model, facingRight, outlineRadius = 1, heroThreeQuarter = false)
         return scratchPixels
     }
@@ -166,6 +185,7 @@ class VoxelDragonRasterizer {
         activeAnchorX = HI_ANCHOR_X
         activeAnchorY = HI_ANCHOR_Y
         activeScale = HI_VOXEL_TO_PX
+        activePerspective = false
         rasterizeActive(
             model = model,
             facingRight = facingRight,
@@ -176,12 +196,39 @@ class VoxelDragonRasterizer {
         return hiPixels
     }
 
+    fun rasterizeUltraRes(
+        model: RedDragonModel,
+        facingRight: Boolean,
+        heroThreeQuarter: Boolean = false,
+        customYawRad: Float? = null
+    ): IntArray {
+        activePixels = ultraPixels
+        activeZ = ultraZBuffer
+        activeMask = ultraOccupiedMask
+        activeW = ULTRA_W
+        activeH = ULTRA_H
+        activeAnchorX = ULTRA_ANCHOR_X
+        activeAnchorY = ULTRA_ANCHOR_Y
+        activeScale = ULTRA_VOXEL_TO_PX
+        activePerspective = true
+        rasterizeActive(
+            model = model,
+            facingRight = facingRight,
+            outlineRadius = 1,
+            heroThreeQuarter = heroThreeQuarter,
+            customYawRad = customYawRad,
+            softAntiAliasedOutline = true
+        )
+        return ultraPixels
+    }
+
     private fun rasterizeActive(
         model: RedDragonModel,
         facingRight: Boolean,
         outlineRadius: Int,
         heroThreeQuarter: Boolean,
-        customYawRad: Float? = null
+        customYawRad: Float? = null,
+        softAntiAliasedOutline: Boolean = false
     ) {
         activePixels.fill(0)
         activeZ.fill(Float.NEGATIVE_INFINITY)
@@ -269,7 +316,11 @@ class VoxelDragonRasterizer {
         rotateX(matJaw, model.jawRotX)
         drawBoxes(RedDragonRigData.jawBoxes, matJaw)
 
-        applyPixelOutline(outlineRadius)
+        if (softAntiAliasedOutline) {
+            applySilhouetteAntiAliasing()
+        } else {
+            applyPixelOutline(outlineRadius)
+        }
     }
 
     private fun drawBoxes(boxes: List<VoxelBox>, parentMat: FloatArray) {
@@ -291,8 +342,14 @@ class VoxelDragonRasterizer {
             val wx = matBox[0] * lx + matBox[4] * ly + matBox[8] * lz + matBox[12]
             val wy = matBox[1] * lx + matBox[5] * ly + matBox[9] * lz + matBox[13]
             val wz = matBox[2] * lx + matBox[6] * ly + matBox[10] * lz + matBox[14]
-            cornerSx[c] = activeAnchorX + wx * activeScale
-            cornerSy[c] = activeAnchorY - wy * activeScale
+            if (activePerspective) {
+                val d = PERSP_CAMERA_DIST / (PERSP_CAMERA_DIST - wz).coerceAtLeast(8f)
+                cornerSx[c] = activeAnchorX + wx * activeScale * d
+                cornerSy[c] = activeAnchorY - ((wy - PERSP_CENTER_Y) * d + PERSP_CENTER_Y) * activeScale
+            } else {
+                cornerSx[c] = activeAnchorX + wx * activeScale
+                cornerSy[c] = activeAnchorY - wy * activeScale
+            }
             cornerSz[c] = wz
         }
 
@@ -304,14 +361,31 @@ class VoxelDragonRasterizer {
             val wnx = matBox[0] * nx0 / box.sx + matBox[4] * ny0 / box.sy + matBox[8] * nz0 / box.sz
             val wny = matBox[1] * nx0 / box.sx + matBox[5] * ny0 / box.sy + matBox[9] * nz0 / box.sz
             val wnz = matBox[2] * nx0 / box.sx + matBox[6] * ny0 / box.sy + matBox[10] * nz0 / box.sz
-            if (wnz <= 0.001f) continue // Backface culled
-
             val nLen = sqrt(wnx * wnx + wny * wny + wnz * wnz).coerceAtLeast(1e-5f)
             val nnx = wnx / nLen
             val nny = wny / nLen
             val nnz = wnz / nLen
 
-            val shadedColor = shadeColor(box.color, box.emissive, nnx, nny, nnz)
+            var vnx = 0f
+            var vny = 0f
+            var vnz = 1f
+            if (activePerspective) {
+                val fcx = matBox[0] * (nx0 * 0.5f) + matBox[4] * (ny0 * 0.5f) + matBox[8] * (nz0 * 0.5f) + matBox[12]
+                val fcy = matBox[1] * (nx0 * 0.5f) + matBox[5] * (ny0 * 0.5f) + matBox[9] * (nz0 * 0.5f) + matBox[13]
+                val fcz = matBox[2] * (nx0 * 0.5f) + matBox[6] * (ny0 * 0.5f) + matBox[10] * (nz0 * 0.5f) + matBox[14]
+                val rx = -fcx
+                val ry = PERSP_CENTER_Y - fcy
+                val rz = PERSP_CAMERA_DIST - fcz
+                val rLen = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
+                vnx = rx / rLen
+                vny = ry / rLen
+                vnz = rz / rLen
+                if (nnx * vnx + nny * vny + nnz * vnz <= 0.001f) continue
+            } else {
+                if (nnz <= 0.001f) continue
+            }
+
+            val shadedColor = shadeColor(box.color, box.emissive, nnx, nny, nnz, vnx, vny, vnz)
             val idx = FACE_INDICES[f]
             val i0 = idx[0]
             val i1 = idx[1]
@@ -331,11 +405,11 @@ class VoxelDragonRasterizer {
                 shadedColor
             ) || written
 
-            // Ensure tiny sub-pixel features (fangs, pupils, nostrils, claws) never vanish
-            if (!written) {
+            // Ensure tiny sub-pixel features (fangs, pupils, nostrils, claws) never vanish on 48x38
+            if (!written && activeW <= SCRATCH_W) {
                 val cx = ((cornerSx[i0] + cornerSx[i1] + cornerSx[i2] + cornerSx[i3]) * 0.25f).roundToInt()
                 val cy = ((cornerSy[i0] + cornerSy[i1] + cornerSy[i2] + cornerSy[i3]) * 0.25f).roundToInt()
-                val cz = (cornerSz[i0] + cornerSz[i1] + cornerSz[i2] + cornerSz[i3]) * 0.25f + 0.02f
+                val cz = (cornerSz[i0] + cornerSz[i1] + cornerSz[i2] + cornerSz[i3]) * 0.25f + 0.002f
                 plotPixel(cx, cy, cz, shadedColor)
             }
         }
@@ -348,7 +422,8 @@ class VoxelDragonRasterizer {
         color: Int
     ): Boolean {
         val area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-        if (kotlin.math.abs(area) < 1e-4f) return false
+        val absArea = kotlin.math.abs(area)
+        if (absArea < 1e-4f) return false
 
         val minX = max(0, kotlin.math.floor(min(x0, min(x1, x2))).toInt())
         val maxX = min(activeW - 1, kotlin.math.ceil(max(x0, max(x1, x2))).toInt())
@@ -356,9 +431,9 @@ class VoxelDragonRasterizer {
         val maxY = min(activeH - 1, kotlin.math.ceil(max(y0, max(y1, y2))).toInt())
         if (minX > maxX || minY > maxY) return false
 
-        val invArea = 1f / area
+        val invAbsArea = 1f / absArea
         val sign = if (area > 0f) 1f else -1f
-        val eps = -0.02f * kotlin.math.abs(area)
+        val eps = -1e-4f * absArea
         var anyWritten = false
 
         for (py in minY..maxY) {
@@ -369,9 +444,9 @@ class VoxelDragonRasterizer {
                 val w1 = ((x2 - cx) * (y0 - cy) - (y2 - cy) * (x0 - cx)) * sign
                 val w2 = ((x0 - cx) * (y1 - cy) - (y0 - cy) * (x1 - cx)) * sign
                 if (w0 >= eps && w1 >= eps && w2 >= eps) {
-                    val b0 = ((x1 - cx) * (y2 - cy) - (y1 - cy) * (x2 - cx)) * invArea
-                    val b1 = ((x2 - cx) * (y0 - cy) - (y2 - cy) * (x0 - cx)) * invArea
-                    val b2 = 1f - b0 - b1
+                    val b0 = (w0 * invAbsArea).coerceIn(0f, 1f)
+                    val b1 = (w1 * invAbsArea).coerceIn(0f, 1f)
+                    val b2 = (1f - b0 - b1).coerceIn(0f, 1f)
                     val z = b0 * z0 + b1 * z1 + b2 * z2
                     plotPixel(px, py, z, color)
                     anyWritten = true
@@ -384,7 +459,7 @@ class VoxelDragonRasterizer {
     private fun plotPixel(px: Int, py: Int, z: Float, color: Int) {
         if (px !in 0 until activeW || py !in 0 until activeH) return
         val idx = py * activeW + px
-        if (z >= activeZ[idx]) {
+        if (z > activeZ[idx] + Z_EPS) {
             activeZ[idx] = z
             activePixels[idx] = color
             activeMask[idx] = true
@@ -417,26 +492,145 @@ class VoxelDragonRasterizer {
         }
     }
 
-    private fun shadeColor(baseArgb: Int, emissive: Float, nx: Float, ny: Float, nz: Float): Int {
+    /**
+     * Color-matched MSAA-style silhouette edge coverage anti-aliasing for 3D Showcase views.
+     * Eliminates outer staircase jaggies without adding dark 2D sticker borders.
+     */
+    private fun applySilhouetteAntiAliasing() {
+        for (y in 0 until activeH) {
+            val row = y * activeW
+            for (x in 0 until activeW) {
+                val idx = row + x
+                if (activeMask[idx]) continue
+
+                var countDirect = 0
+                var countDiag = 0
+                var sumR = 0
+                var sumG = 0
+                var sumB = 0
+
+                if (x > 0 && activeMask[idx - 1]) {
+                    val c = activePixels[idx - 1]
+                    sumR += (c ushr 16) and 0xFF; sumG += (c ushr 8) and 0xFF; sumB += c and 0xFF
+                    countDirect++
+                }
+                if (x < activeW - 1 && activeMask[idx + 1]) {
+                    val c = activePixels[idx + 1]
+                    sumR += (c ushr 16) and 0xFF; sumG += (c ushr 8) and 0xFF; sumB += c and 0xFF
+                    countDirect++
+                }
+                if (y > 0 && activeMask[idx - activeW]) {
+                    val c = activePixels[idx - activeW]
+                    sumR += (c ushr 16) and 0xFF; sumG += (c ushr 8) and 0xFF; sumB += c and 0xFF
+                    countDirect++
+                }
+                if (y < activeH - 1 && activeMask[idx + activeW]) {
+                    val c = activePixels[idx + activeW]
+                    sumR += (c ushr 16) and 0xFF; sumG += (c ushr 8) and 0xFF; sumB += c and 0xFF
+                    countDirect++
+                }
+
+                if (countDirect == 0) {
+                    if (x > 0 && y > 0 && activeMask[idx - activeW - 1]) {
+                        val c = activePixels[idx - activeW - 1]
+                        sumR += (c ushr 16) and 0xFF; sumG += (c ushr 8) and 0xFF; sumB += c and 0xFF
+                        countDiag++
+                    }
+                    if (x < activeW - 1 && y > 0 && activeMask[idx - activeW + 1]) {
+                        val c = activePixels[idx - activeW + 1]
+                        sumR += (c ushr 16) and 0xFF; sumG += (c ushr 8) and 0xFF; sumB += c and 0xFF
+                        countDiag++
+                    }
+                    if (x > 0 && y < activeH - 1 && activeMask[idx + activeW - 1]) {
+                        val c = activePixels[idx + activeW - 1]
+                        sumR += (c ushr 16) and 0xFF; sumG += (c ushr 8) and 0xFF; sumB += c and 0xFF
+                        countDiag++
+                    }
+                    if (x < activeW - 1 && y < activeH - 1 && activeMask[idx + activeW + 1]) {
+                        val c = activePixels[idx + activeW + 1]
+                        sumR += (c ushr 16) and 0xFF; sumG += (c ushr 8) and 0xFF; sumB += c and 0xFF
+                        countDiag++
+                    }
+                }
+
+                val total = countDirect + countDiag
+                if (total > 0) {
+                    val alpha = when {
+                        countDirect >= 3 -> 210
+                        countDirect == 2 -> 165
+                        countDirect == 1 -> 95
+                        countDiag >= 2 -> 70
+                        else -> 36
+                    }
+                    val avgR = (sumR / total).coerceIn(0, 255)
+                    val avgG = (sumG / total).coerceIn(0, 255)
+                    val avgB = (sumB / total).coerceIn(0, 255)
+                    activePixels[idx] = (alpha shl 24) or (avgR shl 16) or (avgG shl 8) or avgB
+                }
+            }
+        }
+    }
+
+    private fun shadeColor(
+        baseArgb: Int,
+        emissive: Float,
+        nx: Float,
+        ny: Float,
+        nz: Float,
+        vnx: Float,
+        vny: Float,
+        vnz: Float
+    ): Int {
         if (emissive >= 1f) return baseArgb
         val r = (baseArgb ushr 16) and 0xFF
         val g = (baseArgb ushr 8) and 0xFF
         val b = baseArgb and 0xFF
 
+        // Match demo lighting rig:
+        // ambient 0.35 + Lightformer sky bounce + warm key (5,8,4 #ffe2c2) + cool rim (-5,3,-4 #7aa0ff)
         val keyDot = (nx * K_LX + ny * K_LY + nz * K_LZ).coerceAtLeast(0f)
         val rimDot = (nx * R_LX + ny * R_LY + nz * R_LZ).coerceAtLeast(0f)
-        val frontFill = nz.coerceAtLeast(0f) * 0.16f
-        val grazingRim = if (rimDot > 0.42f) (rimDot - 0.42f) * 0.22f else 0f
+        val skyBounce = (0.5f + 0.5f * ny) * 0.14f
+        val frontFill = nz.coerceAtLeast(0f) * 0.12f
 
-        // Warm directional lighting with saturation-preserving shadows (no muddy gray-blue wash)
-        val lightR = (0.58f + keyDot * 0.58f + frontFill + grazingRim).coerceIn(0.50f, 1.16f)
-        val lightG = (0.50f + keyDot * 0.56f + frontFill * 0.90f + grazingRim * 0.78f).coerceIn(0.42f, 1.12f)
-        val lightB = (0.46f + keyDot * 0.50f + frontFill * 0.80f + grazingRim * 0.65f).coerceIn(0.38f, 1.06f)
+        // Subtle Blinn-Phong satin specular from warm key light (roughness ~ 0.75)
+        var spec = 0f
+        var fresnel = 0f
+        if (activePerspective) {
+            val hx = K_LX + vnx
+            val hy = K_LY + vny
+            val hz = K_LZ + vnz
+            val hLen = sqrt(hx * hx + hy * hy + hz * hz).coerceAtLeast(1e-5f)
+            val nDotH = ((nx * hx + ny * hy + nz * hz) / hLen).coerceAtLeast(0f)
+            val nDotH2 = nDotH * nDotH
+            val nDotH4 = nDotH2 * nDotH2
+            val nDotH16 = nDotH4 * nDotH4 * nDotH4 * nDotH4
+            spec = nDotH16 * 0.16f
 
-        val nr = (r * lightR).toInt().coerceIn(0, 255)
-        val ng = (g * lightG).toInt().coerceIn(0, 255)
-        val nb = (b * lightB).toInt().coerceIn(0, 255)
+            val nDotV = (nx * vnx + ny * vny + nz * vnz).coerceIn(0f, 1f)
+            val invV = 1f - nDotV
+            fresnel = invV * invV * 0.11f
+        }
+
+        val rawR = 0.38f + skyBounce + frontFill + keyDot * 0.88f + rimDot * 0.19f + fresnel * 0.78f
+        val rawG = 0.36f + skyBounce + frontFill * 0.94f + keyDot * 0.78f + rimDot * 0.25f + fresnel * 0.86f
+        val rawB = 0.35f + skyBounce + frontFill * 0.90f + keyDot * 0.67f + rimDot * 0.40f + fresnel * 1.00f
+
+        // Soft Filmic shoulder roll-off above 0.90 to avoid harsh flat channel clipping
+        val lightR = softToneShoulder(rawR).coerceIn(0.36f, 1.15f)
+        val lightG = softToneShoulder(rawG).coerceIn(0.34f, 1.10f)
+        val lightB = softToneShoulder(rawB).coerceIn(0.33f, 1.06f)
+
+        val nr = (r * lightR + spec * 44f).toInt().coerceIn(0, 255)
+        val ng = (g * lightG + spec * 39f).toInt().coerceIn(0, 255)
+        val nb = (b * lightB + spec * 33f).toInt().coerceIn(0, 255)
         return (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+    }
+
+    private fun softToneShoulder(x: Float): Float {
+        if (x <= 0.90f) return x
+        val over = x - 0.90f
+        return 0.90f + (over / (1f + over * 2.1f))
     }
 
     // --- Minimal column-major 4x4 matrix operations (zero allocations) ---

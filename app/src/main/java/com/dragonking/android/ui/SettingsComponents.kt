@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +39,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
@@ -47,6 +49,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
@@ -56,10 +60,10 @@ import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
 import com.dragonking.android.ui.theme.UiBorderGold
 import com.dragonking.android.ui.theme.UiBorderMuted
-import com.dragonking.android.ui.theme.UiBorderSubtle
 import com.dragonking.android.ui.theme.UiCrimsonLight
 import com.dragonking.android.ui.theme.UiGlassBottom
 import com.dragonking.android.ui.theme.UiGlassTop
+import com.dragonking.android.ui.theme.UiGoldBorder
 import com.dragonking.android.ui.theme.UiGoldDeep
 import com.dragonking.android.ui.theme.UiGoldLight
 import com.dragonking.android.ui.theme.UiGoldMid
@@ -69,16 +73,16 @@ import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
 import kotlin.math.roundToInt
 
-internal val SettingsRailBg = Color(0xF50A0C11)
-internal val SettingsPaneBg = Color(0xF0121620)
-internal val SettingsRowBg = Color(0xE6171B26)
-internal val SettingsRowFeaturedBg = Color(0xEB1C212E)
-internal val SettingsRowBorder = Color(0xFF2B3244)
-internal val SettingsSegmentTrackBg = Color(0xFF0E121A)
-internal val SettingsSegmentBorder = Color(0xFF3A4357)
-internal val SettingsActiveIvory = Color(0xFFF1F4F9)
-internal val SettingsActiveInk = Color(0xFF11141C)
-internal val SettingsDividerHairline = Color(0x38FFFFFF)
+internal val SettingsRailBg = Color(0xFA080A0F)
+internal val SettingsPaneBg = Color(0xEB11151E)
+internal val SettingsRowBg = Color(0xE8151A24)
+internal val SettingsRowFeaturedBg = Color(0xEE181D29)
+internal val SettingsRowBorder = Color(0xFF282F40)
+internal val SettingsSegmentTrackBg = Color(0xFF0C1018)
+internal val SettingsSegmentBorder = Color(0xFF3E475B)
+internal val SettingsActiveIvory = Color(0xFFF2F5FA)
+internal val SettingsActiveInk = Color(0xFF10131B)
+internal val SettingsDividerHairline = Color(0x30FFFFFF)
 
 @Composable
 internal fun SettingsCategoryTabButton(
@@ -97,78 +101,75 @@ internal fun SettingsCategoryTabButton(
 
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val tabShape = if (selected) CutCornerShape(bottomEnd = 8.dp) else RectangleShape
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RectangleShape)
-            .background(
-                brush = if (selected) {
-                    Brush.horizontalGradient(
-                        colors = listOf(UiGoldMid, UiGoldLight, UiGoldDeep)
-                    )
-                } else {
-                    Brush.horizontalGradient(
-                        colors = if (pressed) {
-                            listOf(Color(0xFF1A202D), Color(0xFF151A25))
-                        } else {
-                            listOf(Color(0xFF10131B), Color(0xFF0C0E15))
-                        }
-                    )
-                },
-                shape = RectangleShape
-            )
-            .drawBehind {
-                if (selected) {
-                    // Subtle right-edge notch & bright top highlight matching reference IN-MATCH active tab
-                    drawRect(
-                        color = Color(0xCCFFF6BF),
-                        topLeft = Offset.Zero,
-                        size = Size(size.width, 1.dp.toPx())
-                    )
-                    drawRect(
-                        color = Color(0xFFFFF8D6),
-                        topLeft = Offset(size.width - 3.dp.toPx(), 0f),
-                        size = Size(3.dp.toPx(), size.height)
-                    )
-                } else {
-                    drawLine(
-                        color = Color(0x1EFFFFFF),
-                        start = Offset(0f, size.height - 0.8.dp.toPx()),
-                        end = Offset(size.width, size.height - 0.8.dp.toPx()),
-                        strokeWidth = 0.8.dp.toPx()
-                    )
-                }
-            }
+            .height(48.dp)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(category.tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp)
+        contentAlignment = Alignment.CenterStart
     ) {
-        PixelHudIcon(
-            kind = icon,
-            tint = if (selected) SettingsActiveInk else UiTextSecondary,
-            modifier = Modifier.size(16.dp)
-        )
-        Text(
-            text = category.title,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontFamily = HudBodyFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.5.sp,
-                letterSpacing = 0.7.sp
-            ),
-            color = if (selected) SettingsActiveInk else UiTextPrimary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .clip(tabShape)
+                .background(
+                    brush = if (selected) {
+                        Brush.horizontalGradient(
+                            colors = listOf(UiGoldLight, UiGoldMid, UiGoldDeep)
+                        )
+                    } else {
+                        Brush.horizontalGradient(
+                            colors = if (pressed) {
+                                listOf(Color(0xFF1A202D), Color(0xFF131823))
+                            } else {
+                                listOf(Color.Transparent, Color.Transparent)
+                            }
+                        )
+                    },
+                    shape = tabShape
+                )
+                .drawBehind {
+                    if (selected) {
+                        drawLine(
+                            color = Color(0xCCFFF6BF),
+                            start = Offset.Zero,
+                            end = Offset(size.width, 0f),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+                }
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            PixelHudIcon(
+                kind = icon,
+                tint = if (selected) SettingsActiveInk else UiTextSecondary,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = category.title,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.75.sp,
+                    shadow = null
+                ),
+                color = if (selected) SettingsActiveInk else UiTextPrimary.copy(alpha = 0.9f),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -180,14 +181,14 @@ internal fun SettingsSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 4.dp),
+            .padding(top = 4.dp, bottom = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .height(14.dp)
+                .height(11.dp)
                 .background(DragonAmber)
         )
         Text(
@@ -195,10 +196,10 @@ internal fun SettingsSectionHeader(
             style = MaterialTheme.typography.labelLarge.copy(
                 fontFamily = HudBodyFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                letterSpacing = 0.9.sp
+                fontSize = 10.5.sp,
+                letterSpacing = 0.8.sp
             ),
-            color = UiTextPrimary,
+            color = UiTextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -220,25 +221,25 @@ internal fun SettingsRowContainer(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 50.dp)
+            .heightIn(min = 48.dp)
             .background(bgColor, RectangleShape)
             .border(width = if (featured) 1.dp else 0.8.dp, color = borderColor, shape = RectangleShape)
-            .alpha(if (enabled) 1f else 0.52f)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .alpha(if (enabled) 1f else 0.48f)
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+            verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontFamily = HudBodyFontFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp
                 ),
                 color = UiTextPrimary,
                 maxLines = 1,
@@ -250,11 +251,11 @@ internal fun SettingsRowContainer(
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp
+                        fontSize = 9.5.sp,
+                        lineHeight = 12.sp
                     ),
                     color = UiTextMuted,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -263,6 +264,83 @@ internal fun SettingsRowContainer(
     }
 }
 
+/**
+ * Compact 28dp sharp tactical button centered inside a 48dp accessible hit area
+ * so all settings row controls (switches, segments, and action buttons) align identically.
+ */
+@Composable
+internal fun SettingsCompactActionButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primaryGold: Boolean = false,
+    accentColor: Color = UiTextPrimary,
+    borderColor: Color = SettingsSegmentBorder,
+    fillColor: Color = Color(0xFF1A2130),
+    minWidth: Dp = 96.dp,
+    fontSize: TextUnit = 10.5.sp,
+    tag: String = ""
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val visualHeight = 28.dp
+
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .let { if (tag.isNotEmpty()) it.testTag(tag) else it },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .height(visualHeight)
+                .widthIn(min = minWidth)
+                .background(
+                    brush = if (primaryGold) {
+                        Brush.verticalGradient(
+                            if (pressed) listOf(UiGoldMid, UiGoldDeep) else listOf(UiGoldLight, UiGoldMid, UiGoldDeep)
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            if (pressed) listOf(fillColor.copy(alpha = 0.85f), fillColor) else listOf(fillColor, Color(0xFF101520))
+                        )
+                    },
+                    shape = RectangleShape
+                )
+                .border(
+                    width = 0.9.dp,
+                    color = if (primaryGold) UiGoldBorder else borderColor,
+                    shape = RectangleShape
+                )
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = fontSize,
+                    letterSpacing = 0.45.sp,
+                    shadow = null
+                ),
+                color = if (primaryGold) UiTextOnGold else accentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+/**
+ * Compact sharp segmented bar:
+ * 28dp tall visual track with flush edge-to-edge ivory active highlight inside a 48dp accessible hit area.
+ */
 @Composable
 internal fun <T> SettingsSegmentedControl(
     options: List<T>,
@@ -271,13 +349,29 @@ internal fun <T> SettingsSegmentedControl(
     tagOf: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    minSegmentWidth: Dp = 48.dp
 ) {
+    val visualHeight = 28.dp
+    val resolvedMinWidth = minSegmentWidth.coerceAtLeast(48.dp)
     Row(
         modifier = modifier
-            .heightIn(min = 34.dp)
-            .background(SettingsSegmentTrackBg, RectangleShape)
-            .border(width = 1.dp, color = SettingsSegmentBorder, shape = RectangleShape),
+            .height(48.dp)
+            .drawBehind {
+                val vh = visualHeight.toPx()
+                val top = (size.height - vh) * 0.5f
+                drawRect(
+                    color = SettingsSegmentTrackBg,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, vh)
+                )
+                drawRect(
+                    color = SettingsSegmentBorder,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, vh),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            },
         verticalAlignment = Alignment.CenterVertically
     ) {
         options.forEachIndexed { index, option ->
@@ -285,28 +379,28 @@ internal fun <T> SettingsSegmentedControl(
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(34.dp)
+                        .height(visualHeight)
                         .background(SettingsSegmentBorder)
                 )
             }
             val isSelected = option == selected
             Box(
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .widthIn(min = 56.dp)
+                    .height(48.dp)
+                    .widthIn(min = resolvedMinWidth)
                     .clickable(enabled = enabled) { onSelect(option) }
                     .testTag(tagOf(option)),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .height(32.dp)
-                        .widthIn(min = 56.dp)
+                        .height(visualHeight)
+                        .widthIn(min = resolvedMinWidth)
                         .background(
                             color = if (isSelected) SettingsActiveIvory else Color.Transparent,
                             shape = RectangleShape
                         )
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -314,8 +408,9 @@ internal fun <T> SettingsSegmentedControl(
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontFamily = HudBodyFontFamily,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            fontSize = 11.sp,
-                            letterSpacing = 0.2.sp
+                            fontSize = 10.5.sp,
+                            letterSpacing = 0.2.sp,
+                            shadow = null
                         ),
                         color = if (isSelected) SettingsActiveInk else UiTextSecondary,
                         maxLines = 1,
@@ -328,6 +423,10 @@ internal fun <T> SettingsSegmentedControl(
     }
 }
 
+/**
+ * Compact Off / On segmented switch:
+ * 28dp tall flush bordered track centered inside 48dp accessible hit targets.
+ */
 @Composable
 internal fun SettingsOnOffSwitch(
     checked: Boolean,
@@ -338,18 +437,33 @@ internal fun SettingsOnOffSwitch(
 ) {
     val offText = stringResource(R.string.settings_off)
     val onText = stringResource(R.string.settings_on)
+    val visualHeight = 28.dp
 
     Row(
         modifier = modifier
-            .background(SettingsSegmentTrackBg, RectangleShape)
-            .border(width = 1.dp, color = SettingsSegmentBorder, shape = RectangleShape)
+            .height(48.dp)
+            .drawBehind {
+                val vh = visualHeight.toPx()
+                val top = (size.height - vh) * 0.5f
+                drawRect(
+                    color = SettingsSegmentTrackBg,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, vh)
+                )
+                drawRect(
+                    color = SettingsSegmentBorder,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, vh),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
             .testTag("${tagPrefix}_switch"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .heightIn(min = 48.dp)
-                .widthIn(min = 48.dp)
+                .height(48.dp)
+                .width(48.dp)
                 .clickable(enabled = enabled) { onCheckedChange(false) }
                 .testTag("${tagPrefix}_off")
                 .semantics { contentDescription = "$tagPrefix Off" },
@@ -357,10 +471,9 @@ internal fun SettingsOnOffSwitch(
         ) {
             Box(
                 modifier = Modifier
-                    .height(32.dp)
-                    .widthIn(min = 48.dp)
-                    .background(if (!checked) SettingsActiveIvory else Color.Transparent, RectangleShape)
-                    .padding(horizontal = 10.dp),
+                    .height(visualHeight)
+                    .width(48.dp)
+                    .background(if (!checked) SettingsActiveIvory else Color.Transparent, RectangleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -368,7 +481,8 @@ internal fun SettingsOnOffSwitch(
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = if (!checked) FontWeight.Bold else FontWeight.SemiBold,
-                        fontSize = 11.sp
+                        fontSize = 10.5.sp,
+                        shadow = null
                     ),
                     color = if (!checked) SettingsActiveInk else UiTextSecondary,
                     maxLines = 1,
@@ -380,14 +494,14 @@ internal fun SettingsOnOffSwitch(
         Box(
             modifier = Modifier
                 .width(1.dp)
-                .height(32.dp)
+                .height(visualHeight)
                 .background(SettingsSegmentBorder)
         )
 
         Box(
             modifier = Modifier
-                .heightIn(min = 48.dp)
-                .widthIn(min = 48.dp)
+                .height(48.dp)
+                .width(48.dp)
                 .clickable(enabled = enabled) { onCheckedChange(true) }
                 .testTag("${tagPrefix}_on")
                 .semantics { contentDescription = "$tagPrefix On" },
@@ -395,10 +509,9 @@ internal fun SettingsOnOffSwitch(
         ) {
             Box(
                 modifier = Modifier
-                    .height(32.dp)
-                    .widthIn(min = 48.dp)
-                    .background(if (checked) SettingsActiveIvory else Color.Transparent, RectangleShape)
-                    .padding(horizontal = 10.dp),
+                    .height(visualHeight)
+                    .width(48.dp)
+                    .background(if (checked) SettingsActiveIvory else Color.Transparent, RectangleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -406,7 +519,8 @@ internal fun SettingsOnOffSwitch(
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = if (checked) FontWeight.Bold else FontWeight.SemiBold,
-                        fontSize = 11.sp
+                        fontSize = 10.5.sp,
+                        shadow = null
                     ),
                     color = if (checked) SettingsActiveInk else UiTextSecondary,
                     maxLines = 1,
@@ -427,7 +541,8 @@ internal fun SettingsSliderControl(
     maxValue: Int = 100,
     step: Int = 5,
     valueSuffix: String = "",
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    compactTrack: Boolean = false
 ) {
     val safeRange = (maxValue - minValue).coerceAtLeast(1)
     val clamped = value.coerceIn(minValue, maxValue)
@@ -441,21 +556,21 @@ internal fun SettingsSliderControl(
     }
 
     Row(
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compactTrack) 3.dp else 6.dp)
     ) {
         Text(
             text = "$clamped$valueSuffix",
             style = MaterialTheme.typography.labelLarge.copy(
                 fontFamily = HudBodyFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
+                fontSize = 11.sp
             ),
             color = UiTextPrimary,
             textAlign = TextAlign.End,
             modifier = Modifier
-                .widthIn(min = 34.dp)
+                .width(28.dp)
                 .testTag("${tagPrefix}_value")
         )
 
@@ -469,8 +584,7 @@ internal fun SettingsSliderControl(
 
         Box(
             modifier = Modifier
-                .widthIn(min = 110.dp, max = 180.dp)
-                .weight(1f, fill = false)
+                .width(if (compactTrack) 96.dp else 136.dp)
                 .height(48.dp)
                 .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(enabled, minValue, maxValue) {
@@ -492,20 +606,18 @@ internal fun SettingsSliderControl(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(18.dp)
+                    .height(16.dp)
             ) {
-                val trackH = 5.dp.toPx()
+                val trackH = 3.5.dp.toPx()
                 val trackTop = (size.height - trackH) * 0.5f
                 val fillW = size.width * fraction
 
-                // Dark recessed track
                 drawRect(
                     color = Color(0xFF282F3E),
                     topLeft = Offset(0f, trackTop),
                     size = Size(size.width, trackH)
                 )
 
-                // Golden-yellow gradient fill
                 if (fillW > 1f) {
                     drawRect(
                         brush = Brush.horizontalGradient(
@@ -516,9 +628,8 @@ internal fun SettingsSliderControl(
                     )
                 }
 
-                // Crisp white vertical thumb matching Reference Image 1
-                val thumbW = 6.dp.toPx()
-                val thumbH = 16.dp.toPx()
+                val thumbW = 4.5.dp.toPx()
+                val thumbH = 13.dp.toPx()
                 val thumbX = (fillW - thumbW * 0.5f).coerceIn(0f, (size.width - thumbW).coerceAtLeast(0f))
                 val thumbY = (size.height - thumbH) * 0.5f
                 drawRect(
@@ -554,7 +665,7 @@ private fun SliderStepSquareButton(
 ) {
     Box(
         modifier = Modifier
-            .size(width = 36.dp, height = 48.dp)
+            .size(width = 28.dp, height = 48.dp)
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(tag)
             .semantics { contentDescription = contentDesc },
@@ -562,7 +673,7 @@ private fun SliderStepSquareButton(
     ) {
         Box(
             modifier = Modifier
-                .size(22.dp)
+                .size(19.dp)
                 .background(
                     color = if (enabled) SettingsActiveIvory else Color(0xFF2A3140),
                     shape = RectangleShape
@@ -579,8 +690,9 @@ private fun SliderStepSquareButton(
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontFamily = HudBodyFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    lineHeight = 13.sp
+                    fontSize = 12.sp,
+                    lineHeight = 12.sp,
+                    shadow = null
                 ),
                 color = if (enabled) SettingsActiveInk else UiTextMuted
             )
@@ -656,23 +768,24 @@ internal fun SettingsConfirmationDialog(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                DragonTacticalButton(
+                SettingsCompactActionButton(
                     label = cancelLabel,
                     borderColor = UiBorderMuted,
-                    fontSize = 12.sp,
+                    minWidth = 88.dp,
+                    fontSize = 11.sp,
                     tag = "settings_confirm_cancel",
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 )
-                DragonTacticalButton(
+                SettingsCompactActionButton(
                     label = confirmLabel,
-                    topColor = Color(0xEB6B222E),
-                    bottomColor = Color(0xEB46141D),
+                    fillColor = Color(0xEB5B1B26),
                     borderColor = UiCrimsonLight,
-                    textColor = UiTextPrimary,
-                    fontSize = 12.sp,
+                    accentColor = UiTextPrimary,
+                    minWidth = 88.dp,
+                    fontSize = 11.sp,
                     tag = "settings_confirm_accept",
                     onClick = onConfirm,
                     modifier = Modifier.weight(1f)
