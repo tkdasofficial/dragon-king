@@ -2,6 +2,8 @@ package com.dragonking.android.core
 
 import com.dragonking.android.entities.dragons.DragonRegistry
 import com.dragonking.android.entities.dragons.reddragon.RedDragonModel
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyAi
 import com.dragonking.android.world.GameLevel
 import com.dragonking.android.world.LevelRegistry
 import kotlin.math.abs
@@ -12,7 +14,7 @@ import kotlin.random.Random
 
 /**
  * Pure Kotlin 2D platformer engine with fixed-timestep physics, tight Nintendo-style jump feel,
- * AABB tile collisions, fire breath particle pool, burnable crates/braziers, and slime hazards.
+ * AABB tile collisions, fire breath particle pool, burnable crates/braziers, and visibility-driven Basic Enemy AI.
  */
 class GameEngine(
     initialLevel: GameLevel = LevelRegistry.defaultLevel
@@ -77,8 +79,20 @@ class GameEngine(
         private set
 
     // Respawn checkpoint
-    private var spawnX = 32f
-    private var spawnY = 140f
+    var spawnX = 32f
+        private set
+    var spawnY = 140f
+        private set
+    var hasActiveCheckpoint = false
+        private set
+    var activeCheckpointCol = -1
+        private set
+    var checkpointBannerTimer = 0f
+        private set
+    private var prevDragonX = 32f
+    private var prevDragonY = 140f
+    private var ridingPlatformId = -1
+    private val collectedCoinKeys = mutableSetOf<Int>()
 
     // Counters
     var gemsCollected = 0
@@ -89,8 +103,11 @@ class GameEngine(
         private set
     var braziersLit = 0
         private set
+    var checkpointsActivated = 0
+        private set
     var slimesDefeated = 0
         private set
+    val enemiesDefeated: Int get() = slimesDefeated
 
     // Camera (logical pixels)
     var cameraX = 0f
@@ -108,7 +125,8 @@ class GameEngine(
 
     // Pooled entities (zero per-frame allocations)
     val particles = Array(GameConstants.MAX_PARTICLES) { FireParticle() }
-    val slimes = mutableListOf<SlimeEnemy>()
+    val enemies = mutableListOf<BasicEnemy>()
+    val movingPlatforms = mutableListOf<MovingPlatform>()
 
     private var accumulator = 0f
     private val rng = Random(42)
@@ -124,8 +142,11 @@ class GameEngine(
 
     fun resetLevel() {
         grid = currentLevel.createGrid()
-        slimes.clear()
-        slimes.addAll(currentLevel.createSlimes())
+        enemies.clear()
+        enemies.addAll(currentLevel.createEnemies())
+        movingPlatforms.clear()
+        movingPlatforms.addAll(currentLevel.createMovingPlatforms())
+        for (mp in movingPlatforms) mp.reset()
         for (p in particles) p.active = false
 
         totalGems = 0
@@ -145,6 +166,13 @@ class GameEngine(
         spawnY = cfg.spawnRow * cfg.tileSize - GameConstants.DRAGON_HEIGHT
         dragonX = spawnX
         dragonY = spawnY
+        prevDragonX = spawnX
+        prevDragonY = spawnY
+        ridingPlatformId = -1
+        hasActiveCheckpoint = false
+        activeCheckpointCol = -1
+        checkpointBannerTimer = 0f
+        collectedCoinKeys.clear()
         dragonVx = 0f
         dragonVy = 0f
         facingRight = true
@@ -169,6 +197,7 @@ class GameEngine(
         gemsCollected = 0
         cratesBurned = 0
         braziersLit = 0
+        checkpointsActivated = 0
         slimesDefeated = 0
         cameraX = 0f
         cameraY = 0f
@@ -176,6 +205,47 @@ class GameEngine(
         screenShakeTimer = 0f
         accumulator = 0f
         dragonModel.reset()
+    }
+
+    /**
+     * Respawns the Dragon on safe solid ground at the latest activated Silver Gate checkpoint
+     * (or level start if no checkpoint has been activated yet) while preserving collected coins,
+     * checkpoints, and world state to prevent duplicate coin rewards or lost progress.
+     */
+    fun respawnAtCheckpoint() {
+        if (levelCleared) return
+        isDead = false
+        hp = GameConstants.MAX_HP
+        dragonX = spawnX
+        dragonY = spawnY
+        prevDragonX = spawnX
+        prevDragonY = spawnY
+        ridingPlatformId = -1
+        dragonVx = 0f
+        dragonVy = 0f
+        onGround = false
+        coyoteTimer = 0f
+        jumpBufferTimer = 0f
+        jumpsRemaining = GameConstants.MAX_JUMPS
+        doubleJumpWingBoostTimer = 0f
+        firstJumpElapsed = 99f
+        firstJumpUncutVy = 0f
+        fireTimer = 0f
+        ambientMouthOpen = false
+        invulnTimer = GameConstants.INVULN_TIME
+        facingRight = true
+        for (p in particles) p.active = false
+        // Keep alive enemies from camping directly on top of the safe respawn tile
+        for (enemy in enemies) {
+            if (enemy.alive &&
+                enemy.x + enemy.width > spawnX - 10f &&
+                enemy.x < spawnX + GameConstants.DRAGON_WIDTH + 10f
+            ) {
+                if (enemy.startX + enemy.width < spawnX - 12f) {
+                    enemy.x = enemy.startX
+                }
+            }
+        }
     }
 
     fun stepLobbyPreview(rawDeltaSeconds: Float) {
@@ -190,7 +260,13 @@ class GameEngine(
         )
     }
 
-    fun stepFrame(rawDeltaSeconds: Float, input: InputState, virtualWidth: Int) {
+    fun stepFrame(
+        rawDeltaSeconds: Float,
+        input: InputState,
+        virtualWidth: Int,
+        virtualHeight: Int = GameConstants.VIRTUAL_HEIGHT,
+        holdToJump: Boolean = false
+    ) {
         val clampedDt = min(rawDeltaSeconds, GameConstants.MAX_FRAME_DELTA)
         accumulator += clampedDt
 
@@ -204,12 +280,18 @@ class GameEngine(
             )
             consumedPress = true
             consumedRelease = true
-            fixedUpdate(GameConstants.FIXED_DT, stepInput, virtualWidth)
+            fixedUpdate(GameConstants.FIXED_DT, stepInput, virtualWidth, virtualHeight, holdToJump)
             accumulator -= GameConstants.FIXED_DT
         }
     }
 
-    private fun fixedUpdate(dt: Float, input: InputState, virtualWidth: Int) {
+    private fun fixedUpdate(
+        dt: Float,
+        input: InputState,
+        virtualWidth: Int,
+        virtualHeight: Int,
+        holdToJump: Boolean
+    ) {
         animTime += dt
         if (screenShakeTimer > 0f) {
             screenShakeTimer = max(0f, screenShakeTimer - dt)
@@ -226,8 +308,23 @@ class GameEngine(
         if (invulnTimer > 0f) {
             invulnTimer = max(0f, invulnTimer - dt)
         }
+        if (checkpointBannerTimer > 0f) {
+            checkpointBannerTimer = max(0f, checkpointBannerTimer - dt)
+        }
         if (doubleJumpWingBoostTimer > 0f) {
             doubleJumpWingBoostTimer = max(0f, doubleJumpWingBoostTimer - dt)
+        }
+
+        // 0. Step rail-guided Moving Platforms & carry Dragon if standing on one
+        updateMovingPlatforms(dt)
+        if (ridingPlatformId >= 0) {
+            val carrier = movingPlatforms.firstOrNull { it.id == ridingPlatformId }
+            if (carrier != null) {
+                dragonX = (dragonX + carrier.dx).coerceIn(0f, worldWidth - GameConstants.DRAGON_WIDTH)
+                dragonY += carrier.dy
+            } else {
+                ridingPlatformId = -1
+            }
         }
 
         // 1. Horizontal Movement (snappy traction, zero slippery ice)
@@ -268,11 +365,13 @@ class GameEngine(
             }
         }
 
-        if (input.jumpJustPressed) {
+        if (input.jumpJustPressed || (holdToJump && input.jumpHeld && onGround)) {
             jumpBufferTimer = GameConstants.JUMP_BUFFER_TIME
         } else if (jumpBufferTimer > 0f) {
             jumpBufferTimer = max(0f, jumpBufferTimer - dt)
         }
+
+        val holdMidAirDoubleJump = holdToJump && input.jumpHeld && !onGround && jumpsRemaining > 0 && dragonVy >= -12f
 
         if (jumpBufferTimer > 0f && coyoteTimer > 0f) {
             dragonVy = GameConstants.JUMP_VELOCITY
@@ -282,7 +381,7 @@ class GameEngine(
             jumpsRemaining = GameConstants.MAX_JUMPS - 1
             firstJumpElapsed = 0f
             firstJumpUncutVy = GameConstants.JUMP_VELOCITY
-        } else if (input.jumpJustPressed && !onGround && jumpsRemaining > 0) {
+        } else if ((input.jumpJustPressed || holdMidAirDoubleJump) && !onGround && jumpsRemaining > 0) {
             // Preserve remaining upward momentum (including quick tap-release-tap double taps)
             // so total double-jump reach matches full first + second jump height.
             val remainingUpVy = if (firstJumpElapsed <= 0.22f) {
@@ -306,8 +405,8 @@ class GameEngine(
             )
         }
 
-        // Variable jump height cut when player releases jump early
-        if (input.jumpJustReleased && dragonVy < 0f) {
+        // Variable jump height cut when player releases jump early (disabled in HOLD mode)
+        if (!holdToJump && input.jumpJustReleased && dragonVy < 0f) {
             dragonVy *= GameConstants.JUMP_CUT_MULTIPLIER
         }
 
@@ -316,13 +415,16 @@ class GameEngine(
         dragonVy = min(GameConstants.MAX_FALL_SPEED, dragonVy + gravity * dt)
 
         // 4. Move & Resolve X Collisions
+        prevDragonX = dragonX
         dragonX += dragonVx * dt
         dragonX = dragonX.coerceIn(0f, worldWidth - GameConstants.DRAGON_WIDTH)
         resolveHorizontalCollisions()
 
         // 5. Move & Resolve Y Collisions
+        prevDragonY = dragonY
         dragonY += dragonVy * dt
         onGround = false
+        ridingPlatformId = -1
         resolveVerticalCollisions()
 
         // 6. Pit Fall Check
@@ -377,26 +479,81 @@ class GameEngine(
             doubleJumpBoost = doubleJumpBoost
         )
 
-        // 8. End-line crossing victory trigger & Non-solid tile triggers (Gems, Spikes, Checkpoints, Goal)
-        if (dragonX + GameConstants.DRAGON_WIDTH >= finishLineX) {
-            triggerVictory()
-            return
-        }
+        // 8. Non-solid tile triggers (Coins, Silver Gate Checkpoints, Spikes, Golden Gate Goal)
         checkTileTriggers()
+        if (!levelCleared && !isDead) {
+            val finishExitX = (finishLineCol + 1) * GameConstants.TILE_SIZE.toFloat()
+            if (prevDragonX < finishExitX && dragonX >= finishExitX) {
+                triggerVictory()
+            }
+        }
         if (levelCleared || isDead) {
             return
         }
 
-        // 9. Update Slimes & Enemy Collisions
-        updateSlimes(dt)
-
-        // 10. Silky Camera Tracking with Eased Horizontal Look-Ahead
+        // 9. Silky Camera Tracking with Eased Horizontal Look-Ahead
         val desiredLead = if (facingRight) 26f else -22f
         smoothedCamLead += (desiredLead - smoothedCamLead) * min(1f, dt * 4.5f)
         val targetCamX = (dragonX + GameConstants.DRAGON_WIDTH * 0.5f + smoothedCamLead - virtualWidth * 0.42f)
             .coerceIn(0f, max(0f, worldWidth - virtualWidth))
         cameraX += (targetCamX - cameraX) * min(1f, dt * 9.0f)
-        cameraY = 0f
+        cameraY = if (virtualHeight == worldHeight.toInt()) {
+            0f
+        } else if (virtualHeight < worldHeight) {
+            val targetCamY = (dragonY + GameConstants.DRAGON_HEIGHT * 0.5f - virtualHeight * 0.58f)
+                .coerceIn(0f, (worldHeight - virtualHeight).coerceAtLeast(0f))
+            cameraY + (targetCamY - cameraY) * min(1f, dt * 7.5f)
+        } else {
+            // Far view distance: keep ground anchored cleanly toward bottom with open sky above
+            (worldHeight - virtualHeight) * 0.72f
+        }
+
+        // 10. Update Basic Enemies (Visibility-based Detection, Platform-Aware AI & Combat)
+        updateEnemies(dt, virtualWidth, virtualHeight)
+    }
+
+    private fun updateMovingPlatforms(dt: Float) {
+        for (mp in movingPlatforms) {
+            val oldX = mp.x
+            val oldY = mp.y
+            if (mp.pauseTimer > 0f) {
+                mp.pauseTimer = max(0f, mp.pauseTimer - dt)
+                mp.dx = 0f
+                mp.dy = 0f
+                continue
+            }
+
+            var hitBound = false
+            if (mp.speedX > 0f && mp.maxX > mp.minX) {
+                var nx = mp.x + mp.dir * mp.speedX * dt
+                if (nx >= mp.maxX) {
+                    nx = mp.maxX
+                    hitBound = true
+                } else if (nx <= mp.minX) {
+                    nx = mp.minX
+                    hitBound = true
+                }
+                mp.x = nx
+            }
+            if (mp.speedY > 0f && mp.maxY > mp.minY) {
+                var ny = mp.y + mp.dir * mp.speedY * dt
+                if (ny >= mp.maxY) {
+                    ny = mp.maxY
+                    hitBound = true
+                } else if (ny <= mp.minY) {
+                    ny = mp.minY
+                    hitBound = true
+                }
+                mp.y = ny
+            }
+
+            if (hitBound) {
+                mp.dir = -mp.dir
+                mp.pauseTimer = mp.pauseSeconds
+            }
+            mp.dx = mp.x - oldX
+            mp.dy = mp.y - oldY
+        }
     }
 
     private fun resolveHorizontalCollisions() {
@@ -416,6 +573,20 @@ class GameEngine(
                         dragonX = (c + 1) * ts.toFloat()
                         dragonVx = 0f
                     }
+                }
+            }
+        }
+
+        for (mp in movingPlatforms) {
+            val overlapX = dragonX + GameConstants.DRAGON_WIDTH > mp.x && dragonX < mp.x + mp.width
+            val overlapY = dragonY + GameConstants.DRAGON_HEIGHT > mp.y + 2f && dragonY < mp.y + mp.height - 1f
+            if (overlapX && overlapY) {
+                if (dragonVx > 0f && prevDragonX + GameConstants.DRAGON_WIDTH <= mp.x + 4f) {
+                    dragonX = mp.x - GameConstants.DRAGON_WIDTH
+                    dragonVx = 0f
+                } else if (dragonVx < 0f && prevDragonX >= mp.x + mp.width - 4f) {
+                    dragonX = mp.x + mp.width
+                    dragonVx = 0f
                 }
             }
         }
@@ -444,6 +615,26 @@ class GameEngine(
                 }
             }
         }
+
+        for (mp in movingPlatforms) {
+            val overlapX = dragonX + GameConstants.DRAGON_WIDTH > mp.x + 1f && dragonX < mp.x + mp.width - 1f
+            val overlapY = dragonY + GameConstants.DRAGON_HEIGHT > mp.y && dragonY < mp.y + mp.height
+            if (overlapX && overlapY) {
+                val prevFeet = prevDragonY + GameConstants.DRAGON_HEIGHT
+                val landingTolerance = mp.y + 4.5f + abs(mp.dy)
+                if (dragonVy >= 0f && prevFeet <= landingTolerance) {
+                    dragonY = mp.y - GameConstants.DRAGON_HEIGHT
+                    dragonVy = 0f
+                    onGround = true
+                    jumpsRemaining = GameConstants.MAX_JUMPS
+                    ridingPlatformId = mp.id
+                } else if (dragonVy < 0f && prevDragonY >= mp.y + mp.height - 4.5f - abs(mp.dy)) {
+                    dragonY = mp.y + mp.height
+                    dragonVy = 0f
+                    firstJumpUncutVy = 0f
+                }
+            }
+        }
     }
 
     private fun checkTileTriggers() {
@@ -453,22 +644,57 @@ class GameEngine(
         val topRow = (dragonY / ts).toInt().coerceIn(0, levelRows - 1)
         val bottomRow = ((dragonY + GameConstants.DRAGON_HEIGHT - 0.01f) / ts).toInt().coerceIn(0, levelRows - 1)
 
+        // Check swept columns so a fast step crossing a gate's right edge (c + 1) * ts is never missed
+        val sweepMinCol = (min(prevDragonX, dragonX) / ts).toInt().coerceIn(0, levelCols - 1)
+        val sweepMaxCol = ((max(prevDragonX, dragonX) + GameConstants.DRAGON_WIDTH - 0.01f) / ts).toInt().coerceIn(0, levelCols - 1)
+        for (r in grid.indices) {
+            for (c in sweepMinCol..sweepMaxCol) {
+                val tile = grid[r][c]
+                if (tile == TileType.CHECKPOINT_OFF) {
+                    val gateExitX = (c + 1) * ts.toFloat()
+                    val gateArchTop = (r - 1) * ts - 10f
+                    val gateArchBottom = (r + 1) * ts.toFloat()
+                    val throughArch = (dragonY + GameConstants.DRAGON_HEIGHT > gateArchTop) && (dragonY < gateArchBottom)
+                    val crossedRight = prevDragonX < gateExitX && dragonX >= gateExitX
+                    val crossedLeft = prevDragonX + GameConstants.DRAGON_WIDTH > c * ts.toFloat() &&
+                        dragonX + GameConstants.DRAGON_WIDTH <= c * ts.toFloat()
+                    if (throughArch && (crossedRight || crossedLeft)) {
+                        grid[r][c] = TileType.CHECKPOINT_ON
+                        if (c > activeCheckpointCol) {
+                            activeCheckpointCol = c
+                            hasActiveCheckpoint = true
+                            checkpointsActivated++
+                            checkpointBannerTimer = 2.2f
+                            val safePos = findSafeSpawnAfterGate(r, c)
+                            spawnX = safePos.first
+                            spawnY = safePos.second
+                        }
+                        spawnBurst(c * ts + 8f, r * ts + 4f, ParticleKind.SPARK, 12)
+                    }
+                } else if (tile == TileType.GOAL) {
+                    val gateExitX = (c + 1) * ts.toFloat()
+                    val gateArchTop = (r - 2) * ts - 10f
+                    val gateArchBottom = (r + 1) * ts.toFloat()
+                    val throughArch = (dragonY + GameConstants.DRAGON_HEIGHT > gateArchTop) && (dragonY < gateArchBottom)
+                    val crossedRight = prevDragonX < gateExitX && dragonX >= gateExitX
+                    if (throughArch && crossedRight) {
+                        triggerVictory(c * ts + 8f, r * ts + 6f)
+                        return
+                    }
+                }
+            }
+        }
+
         for (r in topRow..bottomRow) {
             for (c in leftCol..rightCol) {
                 when (grid[r][c]) {
                     TileType.GEM -> {
+                        val key = r * levelCols + c
                         grid[r][c] = TileType.EMPTY
-                        gemsCollected++
-                        spawnBurst(c * ts + 8f, r * ts + 8f, ParticleKind.SPARK, 8)
-                    }
-                    TileType.CHECKPOINT_OFF -> {
-                        grid[r][c] = TileType.CHECKPOINT_ON
-                        spawnX = c * ts.toFloat()
-                        spawnY = (r + 1) * ts - GameConstants.DRAGON_HEIGHT
-                        spawnBurst(c * ts + 8f, r * ts + 4f, ParticleKind.SPARK, 10)
-                    }
-                    TileType.GOAL -> {
-                        triggerVictory(c * ts + 8f, r * ts + 6f)
+                        if (collectedCoinKeys.add(key)) {
+                            gemsCollected++
+                            spawnBurst(c * ts + 8f, r * ts + 8f, ParticleKind.SPARK, 8)
+                        }
                     }
                     TileType.SPIKE -> {
                         // Slightly forgiving spike hitbox (bottom 10px of the 16px tile)
@@ -481,6 +707,35 @@ class GameEngine(
                 }
             }
         }
+    }
+
+    private fun findSafeSpawnAfterGate(gateRow: Int, gateCol: Int): Pair<Float, Float> {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        val searchEnd = min(levelCols - 1, gateCol + 5)
+        for (c in (gateCol + 1)..searchEnd) {
+            if (isSafeGroundColumn(gateRow, c)) {
+                return Pair(c * ts + 2f, (gateRow + 1) * ts - GameConstants.DRAGON_HEIGHT)
+            }
+        }
+        // Fallback: check immediately beneath or on the gate column itself if no ground ahead
+        if (isSafeGroundColumn(gateRow, gateCol)) {
+            return Pair(gateCol * ts + 2f, (gateRow + 1) * ts - GameConstants.DRAGON_HEIGHT)
+        }
+        return Pair(spawnX, spawnY)
+    }
+
+    private fun isSafeGroundColumn(row: Int, col: Int): Boolean {
+        if (col !in 0 until levelCols || row + 1 !in 0 until levelRows) return false
+        val floorTile = grid[row + 1][col]
+        if (!floorTile.solid || floorTile.lethal) return false
+        val bodyTile = grid[row][col]
+        if (bodyTile.solid || bodyTile.lethal ||
+            bodyTile == TileType.BRAZIER_OFF || bodyTile == TileType.BRAZIER_ON
+        ) {
+            return false
+        }
+        if (row - 1 >= 0 && grid[row - 1][col].solid) return false
+        return true
     }
 
     private fun spawnFireBreathParticle() {
@@ -603,55 +858,57 @@ class GameEngine(
         }
     }
 
-    private fun updateSlimes(dt: Float) {
-        val slimeW = 14f
-        val slimeH = 10f
-        for (slime in slimes) {
-            if (!slime.alive) continue
-
-            slime.x += slime.vx * dt
-            if (slime.x <= slime.minX) {
-                slime.x = slime.minX
-                slime.vx = abs(slime.vx)
-            } else if (slime.x >= slime.maxX) {
-                slime.x = slime.maxX
-                slime.vx = -abs(slime.vx)
-            }
-
-            // Check fire breath particles hitting slime
-            var burned = false
-            for (p in particles) {
-                if (!p.active || !p.deadlyToEnemies) continue
-                if (p.x + p.size >= slime.x && p.x <= slime.x + slimeW &&
-                    p.y + p.size >= slime.y && p.y <= slime.y + slimeH
-                ) {
-                    slime.alive = false
-                    slimesDefeated++
-                    burned = true
-                    screenShakeTimer = 0.08f
-                    spawnBurst(slime.x + 7f, slime.y + 5f, ParticleKind.SPARK, 12)
-                    break
+    private fun updateEnemies(dt: Float, virtualWidth: Int, virtualHeight: Int) {
+        for (enemy in enemies) {
+            if (enemy.alive) {
+                for (p in particles) {
+                    if (!p.active || !p.deadlyToEnemies) continue
+                    if (p.x + p.size >= enemy.x && p.x <= enemy.x + enemy.width &&
+                        p.y + p.size >= enemy.y && p.y <= enemy.y + enemy.height
+                    ) {
+                        val knockDir = if (p.vx >= 0f) 1f else -1f
+                        val wasInvuln = enemy.hitInvulnTimer > 0f
+                        val killed = BasicEnemyAi.applyDamage(enemy, amount = 1, knockbackDir = knockDir)
+                        p.kind = ParticleKind.SMOKE
+                        p.deadlyToEnemies = false
+                        p.vx *= 0.15f
+                        p.vy = -22f
+                        p.maxLife = min(p.maxLife, p.life + 0.14f)
+                        if (!wasInvuln) {
+                            screenShakeTimer = if (killed) 0.12f else 0.06f
+                            spawnBurst(
+                                enemy.x + enemy.width * 0.5f,
+                                enemy.y + enemy.height * 0.45f,
+                                ParticleKind.SPARK,
+                                if (killed) 14 else 6
+                            )
+                            if (killed) {
+                                slimesDefeated++
+                            }
+                            break
+                        }
+                    }
                 }
             }
-            if (burned) continue
 
-            // Check Dragon King touching slime
-            if (dragonX + GameConstants.DRAGON_WIDTH > slime.x + 2f &&
-                dragonX < slime.x + slimeW - 2f &&
-                dragonY + GameConstants.DRAGON_HEIGHT > slime.y + 2f &&
-                dragonY < slime.y + slimeH
-            ) {
-                // Stomp from above defeats slime with a crisp bounce and grants 1 mid-air recovery jump
-                if (dragonVy > 0f && dragonY + GameConstants.DRAGON_HEIGHT - dragonVy * dt <= slime.y + 5f) {
-                    slime.alive = false
-                    slimesDefeated++
-                    dragonVy = GameConstants.JUMP_VELOCITY * 0.72f
-                    jumpsRemaining = max(jumpsRemaining, 1)
-                    spawnBurst(slime.x + 7f, slime.y + 5f, ParticleKind.SPARK, 10)
-                } else {
-                    damageOrRespawn(fellInPit = false)
-                }
-            }
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = dt,
+                grid = grid,
+                levelCols = levelCols,
+                levelRows = levelRows,
+                dragonX = dragonX,
+                dragonY = dragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = onGround,
+                dragonDead = isDead,
+                cameraX = cameraX,
+                cameraY = cameraY,
+                virtualWidth = virtualWidth,
+                virtualHeight = virtualHeight,
+                onHitPlayer = { damageOrRespawn(fellInPit = false) }
+            )
         }
     }
 
@@ -670,6 +927,9 @@ class GameEngine(
         if (fellInPit) {
             dragonX = spawnX
             dragonY = spawnY
+            prevDragonX = spawnX
+            prevDragonY = spawnY
+            ridingPlatformId = -1
             dragonVx = 0f
             dragonVy = 0f
             jumpsRemaining = GameConstants.MAX_JUMPS
@@ -724,7 +984,9 @@ class GameEngine(
             levelCleared = levelCleared,
             distancePercent = progress,
             elapsedSeconds = elapsed,
-            victoryStars = stars
+            victoryStars = stars,
+            hasCheckpoint = hasActiveCheckpoint,
+            checkpointActivatedRecently = checkpointBannerTimer > 0f
         )
     }
 }

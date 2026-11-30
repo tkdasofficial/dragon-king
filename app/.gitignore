@@ -1,1 +1,1 @@
-/build
+# Keep build/ visible so generated APKs under app/build/outputs/apk/debug/ appear in the file explorer.

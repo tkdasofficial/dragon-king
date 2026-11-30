@@ -1,7 +1,7 @@
 package com.dragonking.android.world.level1
 
-import com.dragonking.android.core.SlimeEnemy
 import com.dragonking.android.core.TileType
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.world.GameLevel
 import com.dragonking.android.world.LevelConfig
 
@@ -14,5 +14,5 @@ object Level1 : GameLevel {
 
     override fun createGrid(): Array<Array<TileType>> = Level1Layout.createGrid()
 
-    override fun createSlimes(): MutableList<SlimeEnemy> = Level1Layout.createSlimes()
+    override fun createEnemies(): MutableList<BasicEnemy> = Level1Layout.createEnemies()
 }

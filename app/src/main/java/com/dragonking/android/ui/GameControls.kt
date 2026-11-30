@@ -2,14 +2,16 @@ package com.dragonking.android.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -17,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -26,7 +29,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +40,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dragonking.android.settings.ControlMode
+import com.dragonking.android.settings.ControlsSettingsState
+import com.dragonking.android.settings.HudElementTransform
+import com.dragonking.android.settings.JoystickMode
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
@@ -57,10 +67,15 @@ import com.dragonking.android.ui.theme.McSlateLip
 import com.dragonking.android.ui.theme.McSlatePressed
 import com.dragonking.android.ui.theme.McSlateTop
 import com.dragonking.android.ui.theme.McXpGreen
+import com.dragonking.android.ui.theme.UiBorderGold
+import com.dragonking.android.ui.theme.UiBorderSubtle
+import com.dragonking.android.ui.theme.UiGlassInset
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
- * 2.5D Minecraft-style beveled block touch controls.
- * Left/Right stone slab rocker on bottom-left; FIRE and JUMP slabs on bottom-right.
+ * 2.5D Minecraft-style beveled block touch controls & optional tactical joystick.
+ * Honors ControlMode (Buttons / Joystick), JoystickMode (Fixed / Dynamic), and CustomHudLayout.
  */
 @Composable
 fun GameTouchControls(
@@ -68,21 +83,55 @@ fun GameTouchControls(
     onRightChanged: (Boolean) -> Unit,
     onJumpChanged: (Boolean) -> Unit,
     onFireChanged: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    controlsSettings: ControlsSettingsState = ControlsSettingsState()
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom
-    ) {
-        HorizontalDPad(
-            onLeftChanged = onLeftChanged,
-            onRightChanged = onRightChanged
-        )
+    val hud = controlsSettings.hudLayout
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val areaW = maxWidth
+        val areaH = maxHeight
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.Bottom
+        val moveT = hud.moveControl.clamped()
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset(
+                    x = areaW * moveT.offsetXFraction,
+                    y = areaH * moveT.offsetYFraction
+                )
+                .graphicsLayer {
+                    scaleX = moveT.scale
+                    scaleY = moveT.scale
+                    alpha = moveT.alpha
+                }
+        ) {
+            if (controlsSettings.controlMode == ControlMode.BUTTONS) {
+                HorizontalDPad(
+                    onLeftChanged = onLeftChanged,
+                    onRightChanged = onRightChanged
+                )
+            } else {
+                TacticalJoystickControl(
+                    mode = controlsSettings.joystickMode,
+                    onLeftChanged = onLeftChanged,
+                    onRightChanged = onRightChanged
+                )
+            }
+        }
+
+        val fireT = hud.fireButton.clamped()
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(
+                    x = (-84).dp + (areaW * fireT.offsetXFraction),
+                    y = areaH * fireT.offsetYFraction
+                )
+                .graphicsLayer {
+                    scaleX = fireT.scale
+                    scaleY = fireT.scale
+                    alpha = fireT.alpha
+                }
         ) {
             PixelActionButton(
                 label = "FIRE",
@@ -97,6 +146,22 @@ fun GameTouchControls(
                 tag = "fire_button",
                 onPressedChange = onFireChanged
             )
+        }
+
+        val jumpT = hud.jumpButton.clamped()
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(
+                    x = areaW * jumpT.offsetXFraction,
+                    y = areaH * jumpT.offsetYFraction
+                )
+                .graphicsLayer {
+                    scaleX = jumpT.scale
+                    scaleY = jumpT.scale
+                    alpha = jumpT.alpha
+                }
+        ) {
             PixelActionButton(
                 label = "JUMP",
                 kind = PixelIconKind.JUMP,
@@ -116,6 +181,260 @@ fun GameTouchControls(
 
 private enum class PixelIconKind {
     LEFT, RIGHT, FIRE, JUMP
+}
+
+@Composable
+internal fun HudMovePreviewBadge(controlMode: ControlMode) {
+    if (controlMode == ControlMode.BUTTONS) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            DPadDirectionBlock(
+                kind = PixelIconKind.LEFT,
+                pressed = false,
+                contentDesc = "Move Left Preview",
+                tag = "hud_preview_left"
+            )
+            DPadDirectionBlock(
+                kind = PixelIconKind.RIGHT,
+                pressed = false,
+                contentDesc = "Move Right Preview",
+                tag = "hud_preview_right"
+            )
+        }
+    } else {
+        JoystickVisualBase(
+            knobOffsetPx = Offset.Zero,
+            active = false,
+            modifier = Modifier.size(118.dp)
+        )
+    }
+}
+
+@Composable
+internal fun HudFirePreviewBadge() {
+    PixelActionButtonVisual(
+        label = "FIRE",
+        kind = PixelIconKind.FIRE,
+        pressed = false,
+        faceColor = McCrimsonFace.copy(alpha = 0.86f),
+        pressedFaceColor = McCrimsonPressed.copy(alpha = 0.95f),
+        bevelLight = McCrimsonTop,
+        bevelDark = McCrimsonBottom,
+        lipColor = McCrimsonLip,
+        accentBorder = DragonAmber
+    )
+}
+
+@Composable
+internal fun HudJumpPreviewBadge() {
+    PixelActionButtonVisual(
+        label = "JUMP",
+        kind = PixelIconKind.JUMP,
+        pressed = false,
+        faceColor = McEmeraldFace.copy(alpha = 0.86f),
+        pressedFaceColor = McEmeraldPressed.copy(alpha = 0.95f),
+        bevelLight = McEmeraldTop,
+        bevelDark = McEmeraldBottom,
+        lipColor = McEmeraldLip,
+        accentBorder = McEmeraldInner
+    )
+}
+
+@Composable
+private fun TacticalJoystickControl(
+    mode: JoystickMode,
+    onLeftChanged: (Boolean) -> Unit,
+    onRightChanged: (Boolean) -> Unit
+) {
+    val density = LocalDensity.current
+    val baseSize = 118.dp
+    val zoneWidth = if (mode == JoystickMode.DYNAMIC) 172.dp else baseSize
+    val zoneHeight = if (mode == JoystickMode.DYNAMIC) 136.dp else baseSize
+    val baseRadiusPx = with(density) { (baseSize / 2f).toPx() }
+    val maxTravelPx = baseRadiusPx * 0.56f
+    val deadzonePx = baseRadiusPx * 0.16f
+
+    var active by remember { mutableStateOf(false) }
+    var anchorX by remember { mutableFloatStateOf(0f) }
+    var anchorY by remember { mutableFloatStateOf(0f) }
+    var knobDx by remember { mutableFloatStateOf(0f) }
+    var knobDy by remember { mutableFloatStateOf(0f) }
+    var leftActive by remember { mutableStateOf(false) }
+    var rightActive by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .size(width = zoneWidth, height = zoneHeight)
+            .testTag("joystick_pad")
+            .semantics {
+                contentDescription = if (mode == JoystickMode.DYNAMIC) {
+                    "Dynamic Movement Joystick"
+                } else {
+                    "Fixed Movement Joystick"
+                }
+            }
+            .pointerInput(mode) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val cxDefault = size.width / 2f
+                    val cyDefault = size.height / 2f
+                    val originX = if (mode == JoystickMode.DYNAMIC) down.position.x else cxDefault
+                    val originY = if (mode == JoystickMode.DYNAMIC) down.position.y else cyDefault
+
+                    anchorX = originX - cxDefault
+                    anchorY = originY - cyDefault
+                    active = true
+
+                    fun updateVector(px: Float, py: Float, isPressed: Boolean) {
+                        if (!isPressed) {
+                            active = false
+                            knobDx = 0f
+                            knobDy = 0f
+                            anchorX = 0f
+                            anchorY = 0f
+                            if (leftActive) {
+                                leftActive = false
+                                onLeftChanged(false)
+                            }
+                            if (rightActive) {
+                                rightActive = false
+                                onRightChanged(false)
+                            }
+                            return
+                        }
+                        val dx = px - originX
+                        val dy = py - originY
+                        val dist = hypot(dx, dy)
+                        if (dist > maxTravelPx && dist > 0.001f) {
+                            val ratio = maxTravelPx / dist
+                            knobDx = dx * ratio
+                            knobDy = dy * ratio
+                        } else {
+                            knobDx = dx
+                            knobDy = dy
+                        }
+                        val nextLeft = knobDx < -deadzonePx
+                        val nextRight = knobDx > deadzonePx
+                        if (nextLeft != leftActive) {
+                            leftActive = nextLeft
+                            onLeftChanged(nextLeft)
+                        }
+                        if (nextRight != rightActive) {
+                            rightActive = nextRight
+                            onRightChanged(nextRight)
+                        }
+                    }
+
+                    updateVector(down.position.x, down.position.y, true)
+                    down.consume()
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val tracked = event.changes.firstOrNull { it.id == down.id }
+                        if (tracked == null || !tracked.pressed) {
+                            updateVector(0f, 0f, false)
+                            break
+                        }
+                        updateVector(tracked.position.x, tracked.position.y, true)
+                        tracked.consume()
+                    }
+                }
+            },
+        contentAlignment = if (mode == JoystickMode.DYNAMIC) Alignment.BottomStart else Alignment.Center
+    ) {
+        JoystickVisualBase(
+            knobOffsetPx = Offset(knobDx, knobDy),
+            active = active,
+            modifier = Modifier
+                .size(baseSize)
+                .offset {
+                    if (mode == JoystickMode.DYNAMIC && active) {
+                        IntOffset(
+                            (anchorX + (zoneWidth.toPx() - baseSize.toPx()) * 0.5f).roundToInt(),
+                            (anchorY - (zoneHeight.toPx() - baseSize.toPx()) * 0.5f).roundToInt()
+                        )
+                    } else {
+                        IntOffset.Zero
+                    }
+                }
+        )
+    }
+}
+
+@Composable
+private fun JoystickVisualBase(
+    knobOffsetPx: Offset,
+    active: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val r = minOf(size.width, size.height) * 0.45f
+            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+
+            drawCircle(
+                color = Color(0xA60E121B),
+                radius = r,
+                center = center
+            )
+            drawCircle(
+                color = if (active) UiBorderGold else UiBorderSubtle,
+                radius = r,
+                center = center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx())
+            )
+            drawCircle(
+                color = Color(0x36FFFFFF),
+                radius = r * 0.62f,
+                center = center,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+            )
+
+            // Subtle left/right directional ticks on the outer bezel
+            drawLine(
+                color = if (knobOffsetPx.x < -6f) DragonGold else Color(0x66ADB8CE),
+                start = Offset(center.x - r * 0.82f, center.y),
+                end = Offset(center.x - r * 0.68f, center.y),
+                strokeWidth = 2.dp.toPx()
+            )
+            drawLine(
+                color = if (knobOffsetPx.x > 6f) DragonGold else Color(0x66ADB8CE),
+                start = Offset(center.x + r * 0.68f, center.y),
+                end = Offset(center.x + r * 0.82f, center.y),
+                strokeWidth = 2.dp.toPx()
+            )
+
+            // Tactical floating thumb puck
+            val knobCenter = Offset(center.x + knobOffsetPx.x, center.y + knobOffsetPx.y)
+            val knobR = r * 0.40f
+            drawCircle(
+                color = Color(0x66000000),
+                radius = knobR,
+                center = Offset(knobCenter.x, knobCenter.y + 2.dp.toPx())
+            )
+            drawCircle(
+                color = if (active) Color(0xFF424B60) else Color(0xFF2B3242),
+                radius = knobR,
+                center = knobCenter
+            )
+            drawCircle(
+                color = if (active) DragonGold else McSlateTop,
+                radius = knobR,
+                center = knobCenter,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.8.dp.toPx())
+            )
+            drawCircle(
+                color = if (active) DragonGold else DragonIvory.copy(alpha = 0.7f),
+                radius = knobR * 0.28f,
+                center = knobCenter
+            )
+        }
+    }
 }
 
 @Composable
@@ -233,19 +552,17 @@ private fun PixelActionButton(
 ) {
     var pressed by remember { mutableStateOf(false) }
 
-    Box(
+    PixelActionButtonVisual(
+        label = label,
+        kind = kind,
+        pressed = pressed,
+        faceColor = faceColor,
+        pressedFaceColor = pressedFaceColor,
+        bevelLight = bevelLight,
+        bevelDark = bevelDark,
+        lipColor = lipColor,
+        accentBorder = accentBorder,
         modifier = Modifier
-            .size(width = 70.dp, height = 64.dp)
-            .offset { IntOffset(0, if (pressed) 3 else 0) }
-            .pixelBevelBlock(
-                faceColor = if (pressed) pressedFaceColor else faceColor,
-                outerBorder = McObsidian,
-                innerBorder = if (pressed) DragonIvory else accentBorder,
-                bevelTopLeft = if (pressed) bevelDark else bevelLight,
-                bevelBottomRight = if (pressed) bevelLight else bevelDark,
-                depthLip = if (pressed) 1.dp else 4.dp,
-                lipColor = lipColor
-            )
             .testTag(tag)
             .semantics { contentDescription = contentDesc }
             .pointerInput(Unit) {
@@ -265,7 +582,36 @@ private fun PixelActionButton(
                         tracked.consume()
                     }
                 }
-            },
+            }
+    )
+}
+
+@Composable
+private fun PixelActionButtonVisual(
+    label: String,
+    kind: PixelIconKind,
+    pressed: Boolean,
+    faceColor: Color,
+    pressedFaceColor: Color,
+    bevelLight: Color,
+    bevelDark: Color,
+    lipColor: Color,
+    accentBorder: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(width = 70.dp, height = 64.dp)
+            .offset { IntOffset(0, if (pressed) 3 else 0) }
+            .pixelBevelBlock(
+                faceColor = if (pressed) pressedFaceColor else faceColor,
+                outerBorder = McObsidian,
+                innerBorder = if (pressed) DragonIvory else accentBorder,
+                bevelTopLeft = if (pressed) bevelDark else bevelLight,
+                bevelBottomRight = if (pressed) bevelLight else bevelDark,
+                depthLip = if (pressed) 1.dp else 4.dp,
+                lipColor = lipColor
+            ),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -374,7 +720,19 @@ enum class PixelHudIconKind {
     RED_HEX_GEM,
     MAIL,
     DRAGON_PASS,
-    STATS
+    STATS,
+    CONTROLS,
+    GRAPHICS,
+    VIBRATION,
+    NOTIFICATIONS,
+    HUD_EDIT,
+    EVENTS,
+    DELETE,
+    CHECK,
+    SHIELD,
+    POTION,
+    NEWS,
+    GIFT
 }
 
 @Composable
@@ -1039,6 +1397,195 @@ fun PixelHudIcon(
                     size = Size(3.8f * u, 16f * u),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(1f * u, 1f * u)
                 )
+            }
+            PixelHudIconKind.CONTROLS -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(2.6f, 6.2f),
+                    size = Size(18.8f * u, 11.6f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.4f * u, 2.4f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeMed)
+                )
+                // Left D-Pad cross
+                drawLine(color = tint, start = pt(6f, 12f), end = pt(10.5f, 12f), strokeWidth = strokeMed, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color = tint, start = pt(8.25f, 9.75f), end = pt(8.25f, 14.25f), strokeWidth = strokeMed, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                // Right face buttons
+                drawCircle(color = tint, radius = 1.4f * u, center = pt(15.2f, 10.6f))
+                drawCircle(color = tint, radius = 1.4f * u, center = pt(17.6f, 13.4f))
+            }
+            PixelHudIconKind.GRAPHICS -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(3f, 4.2f),
+                    size = Size(18f * u, 12.2f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.5f * u, 1.5f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeMed)
+                )
+                drawLine(color = tint, start = pt(8f, 19.6f), end = pt(16f, 19.6f), strokeWidth = strokeMed, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color = tint, start = pt(12f, 16.4f), end = pt(12f, 19.6f), strokeWidth = strokeMed)
+                val mountain = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(5.6f * u, 14f * u)
+                    lineTo(10.2f * u, 8.8f * u)
+                    lineTo(13.8f * u, 12.2f * u)
+                    lineTo(16.2f * u, 9.8f * u)
+                    lineTo(18.4f * u, 14f * u)
+                    close()
+                }
+                drawPath(path = mountain, color = tint)
+            }
+            PixelHudIconKind.VIBRATION -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(7.2f, 4.2f),
+                    size = Size(9.6f * u, 15.6f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.6f * u, 1.6f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeMed)
+                )
+                drawLine(color = tint, start = pt(10.5f, 17f), end = pt(13.5f, 17f), strokeWidth = strokeThin, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawArc(
+                    color = tint,
+                    startAngle = 140f,
+                    sweepAngle = 80f,
+                    useCenter = false,
+                    topLeft = pt(2.6f, 7f),
+                    size = Size(3.6f * u, 10f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeThin, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = -40f,
+                    sweepAngle = 80f,
+                    useCenter = false,
+                    topLeft = pt(17.8f, 7f),
+                    size = Size(3.6f * u, 10f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeThin, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                )
+            }
+            PixelHudIconKind.NOTIFICATIONS -> {
+                val bell = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(12f * u, 3.8f * u)
+                    cubicTo(8.5f * u, 3.8f * u, 6.4f * u, 6.5f * u, 6.4f * u, 10.6f * u)
+                    lineTo(6.4f * u, 14.6f * u)
+                    lineTo(4.4f * u, 16.8f * u)
+                    lineTo(19.6f * u, 16.8f * u)
+                    lineTo(17.6f * u, 14.6f * u)
+                    lineTo(17.6f * u, 10.6f * u)
+                    cubicTo(17.6f * u, 6.5f * u, 15.5f * u, 3.8f * u, 12f * u, 3.8f * u)
+                    close()
+                }
+                drawPath(path = bell, color = tint)
+                drawCircle(color = tint, radius = 2.0f * u, center = pt(12f, 19.2f))
+            }
+            PixelHudIconKind.HUD_EDIT -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(3.5f, 4.5f),
+                    size = Size(17f * u, 15f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.2f * u, 1.2f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeMed)
+                )
+                drawRect(color = tint, topLeft = pt(5.8f, 12.6f), size = Size(4.6f * u, 4.4f * u))
+                drawRect(color = tint, topLeft = pt(13.6f, 12.6f), size = Size(4.6f * u, 4.4f * u))
+                drawLine(color = tint, start = pt(6f, 8f), end = pt(11.5f, 8f), strokeWidth = strokeThin)
+            }
+            PixelHudIconKind.EVENTS -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(3.8f, 5.2f),
+                    size = Size(16.4f * u, 14.8f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.2f * u, 1.2f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeMed)
+                )
+                drawLine(color = tint, start = pt(8f, 3.2f), end = pt(8f, 6.4f), strokeWidth = strokeMed, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color = tint, start = pt(16f, 3.2f), end = pt(16f, 6.4f), strokeWidth = strokeMed, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color = tint, start = pt(4.2f, 9.6f), end = pt(19.8f, 9.6f), strokeWidth = strokeThin)
+                drawRect(color = tint, topLeft = pt(7.2f, 12.2f), size = Size(3.2f * u, 3.2f * u))
+                drawRect(color = tint, topLeft = pt(13.6f, 12.2f), size = Size(3.2f * u, 3.2f * u))
+            }
+            PixelHudIconKind.DELETE -> {
+                drawLine(color = tint, start = pt(5f, 6.5f), end = pt(19f, 6.5f), strokeWidth = strokeMed, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color = tint, start = pt(9.2f, 4.2f), end = pt(14.8f, 4.2f), strokeWidth = strokeMed, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                val bin = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(6.8f * u, 7f * u)
+                    lineTo(17.2f * u, 7f * u)
+                    lineTo(16f * u, 19.6f * u)
+                    lineTo(8f * u, 19.6f * u)
+                    close()
+                }
+                drawPath(path = bin, color = tint, style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeThin, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+                drawLine(color = tint, start = pt(10.2f, 10f), end = pt(10.4f, 16.5f), strokeWidth = strokeThin, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color = tint, start = pt(13.8f, 10f), end = pt(13.6f, 16.5f), strokeWidth = strokeThin, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+            PixelHudIconKind.CHECK -> {
+                val check = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(4.5f * u, 12.4f * u)
+                    lineTo(9.8f * u, 17.6f * u)
+                    lineTo(19.5f * u, 6.8f * u)
+                }
+                drawPath(
+                    path = check,
+                    color = tint,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = strokeMed * 1.25f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                    )
+                )
+            }
+            PixelHudIconKind.SHIELD -> {
+                val shield = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(12f * u, 3.4f * u)
+                    lineTo(19.4f * u, 6.4f * u)
+                    lineTo(19.4f * u, 12.4f * u)
+                    cubicTo(19.4f * u, 16.6f * u, 15.6f * u, 19.4f * u, 12f * u, 21f * u)
+                    cubicTo(8.4f * u, 19.4f * u, 4.6f * u, 16.6f * u, 4.6f * u, 12.4f * u)
+                    lineTo(4.6f * u, 6.4f * u)
+                    close()
+                }
+                drawPath(path = shield, color = tint)
+                drawLine(color = Color(0x66FFFFFF), start = pt(12f, 5.2f), end = pt(12f, 18.8f), strokeWidth = strokeThin)
+            }
+            PixelHudIconKind.POTION -> {
+                drawRect(color = tint, topLeft = pt(9.5f, 3.6f), size = Size(5f * u, 2.4f * u))
+                val flask = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(10f * u, 6f * u)
+                    lineTo(14f * u, 6f * u)
+                    lineTo(14f * u, 9.2f * u)
+                    lineTo(18.6f * u, 14.8f * u)
+                    lineTo(18.6f * u, 19.6f * u)
+                    lineTo(5.4f * u, 19.6f * u)
+                    lineTo(5.4f * u, 14.8f * u)
+                    lineTo(10f * u, 9.2f * u)
+                    close()
+                }
+                drawPath(path = flask, color = tint)
+                drawRect(color = Color(0x55FFFFFF), topLeft = pt(7.4f, 14.8f), size = Size(9.2f * u, 3.2f * u))
+            }
+            PixelHudIconKind.NEWS -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(3.8f, 4.4f),
+                    size = Size(16.4f * u, 15.2f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.1f * u, 1.1f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeMed)
+                )
+                drawRect(color = tint, topLeft = pt(6.6f, 7.2f), size = Size(5.2f * u, 4.4f * u))
+                drawLine(color = tint, start = pt(13.4f, 8.2f), end = pt(17.6f, 8.2f), strokeWidth = strokeThin)
+                drawLine(color = tint, start = pt(13.4f, 11f), end = pt(17.6f, 11f), strokeWidth = strokeThin)
+                drawLine(color = tint, start = pt(6.6f, 14.2f), end = pt(17.6f, 14.2f), strokeWidth = strokeThin)
+                drawLine(color = tint, start = pt(6.6f, 16.8f), end = pt(14.5f, 16.8f), strokeWidth = strokeThin)
+            }
+            PixelHudIconKind.GIFT -> {
+                drawRect(color = tint, topLeft = pt(4f, 8f), size = Size(16f * u, 3.6f * u))
+                drawRect(
+                    color = tint,
+                    topLeft = pt(5.4f, 11.6f),
+                    size = Size(13.2f * u, 8.6f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeMed)
+                )
+                drawLine(color = tint, start = pt(12f, 8f), end = pt(12f, 20.2f), strokeWidth = strokeMed)
+                drawCircle(color = tint, radius = 2.1f * u, center = pt(9.2f, 6f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeThin))
+                drawCircle(color = tint, radius = 2.1f * u, center = pt(14.8f, 6f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeThin))
             }
         }
     }

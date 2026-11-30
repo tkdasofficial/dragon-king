@@ -36,15 +36,15 @@ export const LEVEL_1_ROWS: readonly string[] = [
   "......MMM.......MMMM..................**..........*..........MM.................MMMM......**........MMM.......",
   ".......................**.............MM..........S.........*...*.........................MM*.................",
   "............*.....................................S.........................C.....................S.....F.....",
-  "................................S...........C.....S..................S......C.....................S....SSS....",
-  "...B...S.........E..........^^..S...........C.B...S.....P...........SS......C....E.....B........B.S...SDDD....",
+  "...............................S............C.....S..................S......C.....................S....SSS....",
+  "...B...S.........E..........^^.S.P..........C.B...S.....P...........SS......C....E..P..B........B.S...SDDD....",
   "GGGGGGGGGGG...GGGGGGGG....GGGGGGGGGG......GGGGGGGGGGGGGGGGG.......GGGG^^^GGGGGGGGGGGGGGGG.....GGGGGGGGGGGGGGGG",
   "DDDDDDDDDDD...DDDDDDDD....DDDDDDDDDD......DDDDDDDDDDDDDDDDD.......DDDDDDDDDDDDDDDDDDDDDDD.....DDDDDDDDDDDDDDDD",
 ];
 
 export const LEVEL_1_SLIMES: readonly SlimePatrolSpec[] = [
-  { id: 1, spawnCol: 17, spawnRow: 9, minCol: 14, maxCol: 20, vx: 28 },
-  { id: 2, spawnCol: 81, spawnRow: 9, minCol: 78, maxCol: 86, vx: 28 },
+  { id: 1, spawnCol: 17, spawnRow: 9, minCol: 14, maxCol: 21, vx: 28 },
+  { id: 2, spawnCol: 81, spawnRow: 9, minCol: 73, maxCol: 83, vx: 28 },
 ];
 
 export type LevelLayout = {

@@ -120,4 +120,55 @@ object PixelPalette {
     const val SLIME_LIGHT = 0xFFAB47BC.toInt()
     const val SLIME_MID = 0xFF6A1B9A.toInt()
     const val SLIME_DARK = 0xFF38006B.toInt()
+
+    // Level 2 — Obsidian Crags Dusk/Basalt Biome Palette
+    val OBSIDIAN_SKY_BANDS = intArrayOf(
+        0xFF1A0F29.toInt(), // Deep obsidian twilight
+        0xFF2B1438.toInt(), // Upper volcanic violet
+        0xFF471B42.toInt(), // Smoky plum
+        0xFF6B2444.toInt(), // Crimson-wine dusk
+        0xFF943642.toInt(), // Ember rose
+        0xFFBD513E.toInt(), // Warm sunset copper
+        0xFFE07A43.toInt(), // Sunset amber haze
+        0xFFF2A45A.toInt()  // Molten horizon glow
+    )
+    const val OBSIDIAN_SUN_CORE = 0xFFFFF4C2.toInt()
+    const val OBSIDIAN_SUN_INNER = 0xFFFFB74D.toInt()
+    const val OBSIDIAN_SUN_HALO = 0xFFE65100.toInt()
+    const val OBSIDIAN_CLOUD_LIGHT = 0xFFD99A8F.toInt()
+    const val OBSIDIAN_CLOUD_TOP = 0xFFF2BFB0.toInt()
+    const val OBSIDIAN_CLOUD_MID = 0xFF9E6166.toInt()
+    const val OBSIDIAN_CLOUD_SHADOW = 0xFF6E404C.toInt()
+
+    const val OBSIDIAN_MTN_FAR_LIT = 0xFF54334C.toInt()
+    const val OBSIDIAN_MTN_FAR_SHADE = 0xFF331C30.toInt()
+    const val OBSIDIAN_MTN_FAR_RIM_LIT = 0xFF9E5A5E.toInt()
+    const val OBSIDIAN_MTN_FAR_RIM_SHADE = 0xFF572D38.toInt()
+
+    const val OBSIDIAN_MTN_MID_LIT = 0xFF3B2238.toInt()
+    const val OBSIDIAN_MTN_MID_SHADE = 0xFF211124.toInt()
+    const val OBSIDIAN_MTN_MID_RIM = 0xFFCC6845.toInt()
+
+    const val OBSIDIAN_HILL_HIGHLIGHT = 0xFFB85437.toInt()
+    const val OBSIDIAN_HILL_BODY = 0xFF261729.toInt()
+    const val OBSIDIAN_HILL_DEEP = 0xFF170D1A.toInt()
+    const val OBSIDIAN_BASALT_LIGHT = 0xFF4F496B.toInt()
+    const val OBSIDIAN_BASALT_MID = 0xFF332F4A.toInt()
+    const val OBSIDIAN_BASALT_DARK = 0xFF1D1A2E.toInt()
+
+    const val ASH_RIM = 0xFFFF9E40.toInt()
+    const val ASH_BRIGHT = 0xFFCC5A2B.toInt()
+    const val ASH_MID = 0xFF8C351E.toInt()
+    const val ASH_DARK = 0xFF4F1B14.toInt()
+
+    const val BASALT_DIRT_HIGHLIGHT = 0xFF6B5359.toInt()
+    const val BASALT_DIRT_LIGHT = 0xFF523D45.toInt()
+    const val BASALT_DIRT_MID = 0xFF3B2B33.toInt()
+    const val BASALT_DIRT_DARK = 0xFF241920.toInt()
+
+    const val OBSIDIAN_STONE_HIGHLIGHT = 0xFF7B779E.toInt()
+    const val OBSIDIAN_STONE_LIGHT = 0xFF565378.toInt()
+    const val OBSIDIAN_STONE_MID = 0xFF3A3854.toInt()
+    const val OBSIDIAN_STONE_DARK = 0xFF232136.toInt()
+    const val OBSIDIAN_MORTAR = 0xFF141221.toInt()
 }

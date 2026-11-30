@@ -97,11 +97,23 @@ fun MainLobbyOverlay(
     stageName: String,
     bestStars: Int,
     soundEnabled: Boolean,
+    playerName: String = "",
+    accountLevel: Int = 1,
+    walletCoins: Int = 0,
+    walletGems: Int = 0,
+    unreadMailCount: Int = 0,
+    hasEventsNotification: Boolean = false,
     activePlaceholder: LobbyPlaceholderSection?,
     onSelectPlaceholder: (LobbyPlaceholderSection) -> Unit,
     onDismissPlaceholder: () -> Unit,
     onToggleSound: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+    settingsOpen: Boolean = false,
     onOpenProfile: () -> Unit,
+    onOpenCharacters: () -> Unit = {},
+    onOpenInventory: () -> Unit = {},
+    onOpenEvents: () -> Unit = {},
+    onOpenMail: () -> Unit = {},
     onOpenModeSelection: () -> Unit,
     onStartGame: () -> Unit,
     onDragonDragStart: () -> Unit = {},
@@ -109,7 +121,7 @@ fun MainLobbyOverlay(
     onDragonDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    BackHandler(enabled = activePlaceholder != null) {
+    BackHandler(enabled = activePlaceholder != null && !settingsOpen) {
         onDismissPlaceholder()
     }
 
@@ -146,8 +158,8 @@ fun MainLobbyOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(activePlaceholder == null) {
-                    if (activePlaceholder != null) return@pointerInput
+                .pointerInput(activePlaceholder == null && !settingsOpen) {
+                    if (activePlaceholder != null || settingsOpen) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = { onDragonDragStart() },
                         onDragEnd = { onDragonDragEnd() },
@@ -184,15 +196,23 @@ fun MainLobbyOverlay(
             val levelBtnHeight = (vpH * 0.125f).coerceIn(48.dp, 52.dp)
             val startBtnHeight = (vpH * 0.145f).coerceIn(50.dp, 58.dp)
 
-            // 1. TOP BAR: Profile + Coins + Red Hex Gems (Left) | Mail + Settings (Right)
+            // 1. TOP BAR: Profile + Coins + Red Hex Gems (Left) | Events + Mail + Settings (Right)
             LobbyTopBar(
                 barHeight = topBarHeight,
+                playerName = playerName,
+                accountLevel = accountLevel,
+                walletCoins = walletCoins,
+                walletGems = walletGems,
+                unreadMailCount = unreadMailCount,
+                hasEventsNotification = hasEventsNotification,
                 activePlaceholder = activePlaceholder,
+                settingsOpen = settingsOpen,
                 onProfileClick = onOpenProfile,
                 onCoinsClick = { onSelectPlaceholder(LobbyPlaceholderSection.COINS) },
                 onGemsClick = { onSelectPlaceholder(LobbyPlaceholderSection.GEMS) },
-                onMailClick = { onSelectPlaceholder(LobbyPlaceholderSection.MAIL) },
-                onSettingsClick = { onSelectPlaceholder(LobbyPlaceholderSection.SETTINGS) },
+                onEventsClick = onOpenEvents,
+                onMailClick = onOpenMail,
+                onSettingsClick = onOpenSettings,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
@@ -202,7 +222,15 @@ fun MainLobbyOverlay(
                 visualHeight = leftVisualHeight,
                 touchHeight = leftTouchHeight,
                 activePlaceholder = activePlaceholder,
-                onNavClick = onSelectPlaceholder,
+                onNavClick = { section ->
+                    when (section) {
+                        LobbyPlaceholderSection.CHARACTERS -> onOpenCharacters()
+                        LobbyPlaceholderSection.INVENTORY -> onOpenInventory()
+                        LobbyPlaceholderSection.MAIL -> onOpenMail()
+                        LobbyPlaceholderSection.SETTINGS -> onOpenSettings()
+                        else -> onSelectPlaceholder(section)
+                    }
+                },
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(top = topBarHeight + 10.dp)
@@ -263,10 +291,18 @@ fun MainLobbyOverlay(
 @Composable
 private fun LobbyTopBar(
     barHeight: Dp,
+    playerName: String,
+    accountLevel: Int,
+    walletCoins: Int,
+    walletGems: Int,
+    unreadMailCount: Int,
+    hasEventsNotification: Boolean,
     activePlaceholder: LobbyPlaceholderSection?,
+    settingsOpen: Boolean,
     onProfileClick: () -> Unit,
     onCoinsClick: () -> Unit,
     onGemsClick: () -> Unit,
+    onEventsClick: () -> Unit,
     onMailClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -284,13 +320,15 @@ private fun LobbyTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LobbyProfilePanel(
+                playerName = playerName,
+                accountLevel = accountLevel,
                 onClick = onProfileClick
             )
 
             LobbyCurrencyPill(
                 icon = PixelHudIconKind.COIN,
                 iconTint = DragonGold,
-                amountText = stringResource(R.string.lobby_coins_placeholder),
+                amountText = walletCoins.toString(),
                 contentDesc = "Coins",
                 tag = "lobby_currency_pill",
                 selected = activePlaceholder == LobbyPlaceholderSection.COINS,
@@ -300,7 +338,7 @@ private fun LobbyTopBar(
             LobbyCurrencyPill(
                 icon = PixelHudIconKind.RED_HEX_GEM,
                 iconTint = DragonCrimson,
-                amountText = stringResource(R.string.lobby_gems_placeholder),
+                amountText = walletGems.toString(),
                 contentDesc = "Gems",
                 tag = "lobby_gems_pill",
                 selected = activePlaceholder == LobbyPlaceholderSection.GEMS,
@@ -308,15 +346,26 @@ private fun LobbyTopBar(
             )
         }
 
-        // Top-Right Cluster: Crisp Utility Icon Buttons (Mail + Settings)
+        // Top-Right Cluster: Crisp Utility Icon Buttons (Events + Mail + Settings)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             LobbyIconUtilityButton(
+                icon = PixelHudIconKind.EVENTS,
+                iconTint = UiTextPrimary,
+                selected = false,
+                showBadge = hasEventsNotification,
+                contentDesc = stringResource(R.string.lobby_events),
+                tag = "lobby_events_button",
+                onClick = onEventsClick
+            )
+
+            LobbyIconUtilityButton(
                 icon = PixelHudIconKind.MAIL,
                 iconTint = UiTextPrimary,
                 selected = activePlaceholder == LobbyPlaceholderSection.MAIL,
+                showBadge = unreadMailCount > 0,
                 contentDesc = stringResource(R.string.lobby_mail),
                 tag = "lobby_mail_button",
                 onClick = onMailClick
@@ -325,7 +374,7 @@ private fun LobbyTopBar(
             LobbyIconUtilityButton(
                 icon = PixelHudIconKind.SETTINGS,
                 iconTint = UiTextPrimary,
-                selected = activePlaceholder == LobbyPlaceholderSection.SETTINGS,
+                selected = settingsOpen || activePlaceholder == LobbyPlaceholderSection.SETTINGS,
                 contentDesc = stringResource(R.string.lobby_settings),
                 tag = "lobby_settings_button",
                 onClick = onSettingsClick
@@ -336,6 +385,8 @@ private fun LobbyTopBar(
 
 @Composable
 private fun LobbyProfilePanel(
+    playerName: String,
+    accountLevel: Int,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -394,7 +445,7 @@ private fun LobbyProfilePanel(
                 horizontalAlignment = Alignment.Start
             ) {
                 Text(
-                    text = stringResource(R.string.lobby_player_name),
+                    text = playerName.ifBlank { stringResource(R.string.lobby_player_name) },
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
@@ -405,7 +456,8 @@ private fun LobbyProfilePanel(
                     color = UiTextPrimary,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("lobby_player_name_text")
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -417,7 +469,7 @@ private fun LobbyProfilePanel(
                             .background(McXpGreen, RectangleShape)
                     )
                     Text(
-                        text = stringResource(R.string.lobby_player_level),
+                        text = "LV. ${accountLevel.coerceAtLeast(1)}",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = HudBodyFontFamily,
                             fontWeight = FontWeight.Bold,
@@ -534,6 +586,7 @@ private fun LobbyIconUtilityButton(
     icon: PixelHudIconKind,
     iconTint: Color,
     selected: Boolean,
+    showBadge: Boolean = false,
     contentDesc: String,
     tag: String,
     onClick: () -> Unit
@@ -580,6 +633,17 @@ private fun LobbyIconUtilityButton(
                 tint = if (highlighted) DragonGold else iconTint,
                 modifier = Modifier.size(18.dp)
             )
+            if (showBadge) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 4.dp)
+                        .size(7.dp)
+                        .background(DragonCrimson, RectangleShape)
+                        .border(0.8.dp, DragonGold, RectangleShape)
+                        .testTag("${tag}_badge")
+                )
+            }
         }
     }
 }

@@ -4,10 +4,10 @@ import com.dragonking.android.core.GameConstants
 import com.dragonking.android.core.GameEngine
 import com.dragonking.android.core.InputState
 import com.dragonking.android.core.ParticleKind
-import com.dragonking.android.core.SlimeEnemy
 import com.dragonking.android.core.TileType
 import com.dragonking.android.core.calculateVictoryStars
 import com.dragonking.android.entities.dragons.DragonRegistry
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.entities.dragons.reddragon.RedDragonColors
 import com.dragonking.android.entities.dragons.reddragon.RedDragonModel
 import com.dragonking.android.entities.dragons.reddragon.VoxelDragonRasterizer
@@ -279,7 +279,7 @@ class GameEngineTest {
         val engine = GameEngine()
         assertEquals("level-1", engine.currentLevel.config.id)
         assertEquals(level.config.spawnX, engine.dragonX)
-        assertTrue("Slimes from level-1 should load into engine", engine.slimes.size >= 2)
+        assertTrue("Basic enemies from level-1 should load into engine", engine.enemies.size >= 2)
     }
 
     @Test
@@ -485,7 +485,7 @@ class GameEngineTest {
     }
 
     @Test
-    fun `crossing end finish line triggers victory immediately and freezes dragon and slimes`() {
+    fun `crossing end finish line triggers victory immediately and freezes dragon and enemies`() {
         val defaultEngine = GameEngine()
         assertTrue("Finish line col should sit near end of level", defaultEngine.finishLineCol >= 100)
         assertEquals(104 * GameConstants.TILE_SIZE + 4f, defaultEngine.finishLineX, 0.01f)
@@ -494,7 +494,7 @@ class GameEngineTest {
         val shortRows = List(12) { r ->
             when (r) {
                 2 -> ".....F.............."
-                9 -> "...........E........"
+                8, 9 -> ".........S.....E...."
                 10 -> "GGGGGGGGGGGGGGGGGGGG"
                 11 -> "DDDDDDDDDDDDDDDDDDDD"
                 else -> "...................."
@@ -508,22 +508,23 @@ class GameEngineTest {
                     when (shortRows[r][c]) {
                         'G' -> TileType.GRASS_TOP
                         'D' -> TileType.DIRT
+                        'S' -> TileType.STONE
                         'F' -> TileType.GOAL
                         else -> TileType.EMPTY
                     }
                 }
             }
-            override fun createSlimes(): MutableList<SlimeEnemy> {
+            override fun createEnemies(): MutableList<BasicEnemy> {
                 val ts = GameConstants.TILE_SIZE.toFloat()
                 return mutableListOf(
-                    SlimeEnemy(
+                    BasicEnemy(
                         id = 1,
-                        x = 11 * ts,
-                        y = 10 * ts - 10f,
-                        startX = 11 * ts,
-                        minX = 10 * ts,
-                        maxX = 15 * ts,
-                        vx = 28f
+                        x = 15 * ts,
+                        y = 10 * ts - BasicEnemy.HEIGHT,
+                        startX = 15 * ts,
+                        patrolMinX = 12 * ts,
+                        patrolMaxX = 18 * ts,
+                        facingRight = false
                     )
                 )
             }
@@ -533,7 +534,7 @@ class GameEngineTest {
         assertEquals(5, engine.finishLineCol)
         assertEquals(5 * GameConstants.TILE_SIZE + 4f, engine.finishLineX, 0.01f)
 
-        val slimeBefore = engine.slimes.first().x
+        val enemyBefore = engine.enemies.first().x
         var guard = 0
         while (!engine.levelCleared && guard++ < 120) {
             engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), 340)
@@ -542,15 +543,15 @@ class GameEngineTest {
         assertEquals(0f, engine.dragonVx, 0.0001f)
         assertEquals(0f, engine.dragonVy, 0.0001f)
         val clearedX = engine.dragonX
-        val clearedSlimeX = engine.slimes.first().x
-        assertTrue("Slimes moved while level was active", clearedSlimeX != slimeBefore)
+        val clearedEnemyX = engine.enemies.first().x
+        assertTrue("Enemies moved while level was active", clearedEnemyX != enemyBefore)
 
         // Subsequent frames keep player and enemies completely frozen
         repeat(45) {
             engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true, jumpHeld = true, fireHeld = true), 340)
         }
         assertEquals(clearedX, engine.dragonX, 0.0001f)
-        assertEquals(clearedSlimeX, engine.slimes.first().x, 0.0001f)
+        assertEquals(clearedEnemyX, engine.enemies.first().x, 0.0001f)
         assertTrue("Cleared run should award 1..3 stars", engine.getHudSnapshot().victoryStars in 1..3)
     }
 
@@ -622,8 +623,21 @@ class GameEngineTest {
         assertTrue("Should clear level", vm.hudState.value.levelCleared)
         assertTrue("Victory should record best stars", (vm.bestStarsByLevel.value["level-1"] ?: 0) >= 1)
 
-        // Next level fallback triggers cleanly when Stage 2 does not exist yet
+        // Next level advances cleanly to Level 2, and Level 2 Next button triggers fallback notice
         assertFalse(vm.nextLevelNotice.value)
+        vm.playNextLevel()
+        assertEquals("level-2", vm.engine.currentLevel.config.id)
+        assertEquals("level-2", vm.selectedLevelId.value)
+        assertFalse(vm.nextLevelNotice.value)
+
+        // Clearing Level 2 and pressing Next shows the fallback notice when no Level 3 exists
+        vm.engine.grid[9][4] = TileType.GOAL
+        vm.touchRight = true
+        guard = 0
+        while (!vm.hudState.value.levelCleared && guard++ < 120) {
+            vm.tick(GameConstants.FIXED_DT)
+        }
+        assertTrue("Should clear Level 2", vm.hudState.value.levelCleared)
         vm.playNextLevel()
         assertTrue("Next button should show fallback notice when no next level exists", vm.nextLevelNotice.value)
 
@@ -788,8 +802,9 @@ class GameEngineTest {
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)
         assertEquals(GamePlayMode.RANK, vm.selectedMode.value)
         assertEquals("level-1", vm.selectedLevelId.value)
-        assertEquals(1, LevelRegistry.all.size)
+        assertEquals(2, LevelRegistry.all.size)
         assertEquals("level-1", LevelRegistry.all.first().config.id)
+        assertEquals("level-2", LevelRegistry.all[1].config.id)
 
         // Earn stars on Level 1 first to verify Mode Selection never wipes player progress
         vm.startGame()

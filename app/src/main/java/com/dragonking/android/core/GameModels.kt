@@ -16,6 +16,43 @@ enum class TileType(val solid: Boolean, val burnable: Boolean = false, val letha
     GOAL(solid = false)
 }
 
+enum class LevelBiome {
+    EMERALD_FOOTHILLS,
+    OBSIDIAN_CRAGS
+}
+
+data class MovingPlatform(
+    val id: Int,
+    var x: Float,
+    var y: Float,
+    val width: Float,
+    val height: Float,
+    val minX: Float,
+    val maxX: Float,
+    val minY: Float,
+    val maxY: Float,
+    val speedX: Float = 0f,
+    val speedY: Float = 0f,
+    val pauseSeconds: Float = 0.28f,
+    val startReversed: Boolean = false
+) {
+    val initialX: Float = x
+    val initialY: Float = y
+    var dir: Float = if (startReversed) -1f else 1f
+    var pauseTimer: Float = 0f
+    var dx: Float = 0f
+    var dy: Float = 0f
+
+    fun reset() {
+        x = initialX
+        y = initialY
+        dir = if (startReversed) -1f else 1f
+        pauseTimer = 0f
+        dx = 0f
+        dy = 0f
+    }
+}
+
 enum class ParticleKind {
     FLAME,
     AMBIENT_SPARK,
@@ -35,17 +72,6 @@ data class FireParticle(
     var size: Int = 2,
     var kind: ParticleKind = ParticleKind.FLAME,
     var deadlyToEnemies: Boolean = true
-)
-
-data class SlimeEnemy(
-    val id: Int,
-    var x: Float,
-    var y: Float,
-    val startX: Float,
-    val minX: Float,
-    val maxX: Float,
-    var vx: Float = 28f,
-    var alive: Boolean = true
 )
 
 data class InputState(
@@ -69,8 +95,12 @@ data class HudSnapshot(
     val levelCleared: Boolean = false,
     val distancePercent: Int = 0,
     val elapsedSeconds: Int = 0,
-    val victoryStars: Int = 0
-)
+    val victoryStars: Int = 0,
+    val hasCheckpoint: Boolean = false,
+    val checkpointActivatedRecently: Boolean = false
+) {
+    val enemiesDefeated: Int get() = slimesDefeated
+}
 
 fun calculateVictoryStars(
     gems: Int,

@@ -1,8 +1,8 @@
 package com.dragonking.android.world.level1
 
 import com.dragonking.android.core.GameConstants
-import com.dragonking.android.core.SlimeEnemy
 import com.dragonking.android.core.TileType
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 
 /**
  * Kotlin counterpart of `levels/level-1/layout.ts`.
@@ -18,8 +18,8 @@ object Level1Layout {
         "......MMM.......MMMM..................**..........*..........MM.................MMMM......**........MMM.......",
         ".......................**.............MM..........S.........*...*.........................MM*.................",
         "............*.....................................S.........................C.....................S.....F.....",
-        "................................S...........C.....S..................S......C.....................S....SSS....",
-        "...B...S.........E..........^^..S...........C.B...S.....P...........SS......C....E.....B........B.S...SDDD....",
+        "...............................S............C.....S..................S......C.....................S....SSS....",
+        "...B...S.........E..........^^.S.P..........C.B...S.....P...........SS......C....E..P..B........B.S...SDDD....",
         "GGGGGGGGGGG...GGGGGGGG....GGGGGGGGGG......GGGGGGGGGGGGGGGGG.......GGGG^^^GGGGGGGGGGGGGGGG.....GGGGGGGGGGGGGGGG",
         "DDDDDDDDDDD...DDDDDDDD....DDDDDDDDDD......DDDDDDDDDDDDDDDDD.......DDDDDDDDDDDDDDDDDDDDDDD.....DDDDDDDDDDDDDDDD"
     )
@@ -48,34 +48,34 @@ object Level1Layout {
         }
     }
 
-    fun createSlimes(): MutableList<SlimeEnemy> {
-        val slimes = mutableListOf<SlimeEnemy>()
+    fun createEnemies(): MutableList<BasicEnemy> {
+        val enemies = mutableListOf<BasicEnemy>()
         var nextId = 1
         val ts = GameConstants.TILE_SIZE.toFloat()
         for ((rowIdx, line) in rows.withIndex()) {
             for (colIdx in line.indices) {
                 if (line[colIdx] == 'E') {
                     val sx = colIdx * ts
-                    val sy = (rowIdx + 1) * ts - 10f
+                    val sy = (rowIdx + 1) * ts - BasicEnemy.HEIGHT
                     val patrolSpan = if (colIdx < 40) {
-                        Pair(14 * ts, 20 * ts)
+                        Pair(14 * ts + 2f, 22 * ts - BasicEnemy.WIDTH - 2f)
                     } else {
-                        Pair(78 * ts, 86 * ts)
+                        Pair(73 * ts + 2f, 84 * ts - BasicEnemy.WIDTH - 2f)
                     }
-                    slimes.add(
-                        SlimeEnemy(
+                    enemies.add(
+                        BasicEnemy(
                             id = nextId++,
                             x = sx,
                             y = sy,
                             startX = sx,
-                            minX = patrolSpan.first,
-                            maxX = patrolSpan.second,
-                            vx = 28f
+                            patrolMinX = patrolSpan.first,
+                            patrolMaxX = patrolSpan.second,
+                            facingRight = false
                         )
                     )
                 }
             }
         }
-        return slimes
+        return enemies
     }
 }

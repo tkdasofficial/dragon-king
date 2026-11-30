@@ -14,7 +14,7 @@ import com.dragonking.android.ui.GameViewModel
 import com.dragonking.android.ui.theme.DragonKingTheme
 
 class MainActivity : ComponentActivity() {
-    private val gameViewModel by lazy { GameViewModel() }
+    private val gameViewModel by lazy { GameViewModel(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +35,16 @@ class MainActivity : ComponentActivity() {
         window.decorView.post {
             hideSystemBars()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        gameViewModel.onAppResume()
+    }
+
+    override fun onPause() {
+        gameViewModel.onAppPause()
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

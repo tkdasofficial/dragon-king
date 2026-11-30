@@ -50,11 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -64,13 +62,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
-import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
 import com.dragonking.android.ui.theme.McObsidian
@@ -84,7 +80,6 @@ import com.dragonking.android.ui.theme.UiGlassBottom
 import com.dragonking.android.ui.theme.UiGlassCard
 import com.dragonking.android.ui.theme.UiGlassInset
 import com.dragonking.android.ui.theme.UiGlassTop
-import com.dragonking.android.ui.theme.UiTextMuted
 import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
 import com.dragonking.android.world.GameLevel
@@ -172,36 +167,29 @@ fun ModeSelectionPage(
             .fillMaxSize()
             .testTag("mode_selection_page")
     ) {
-        // 1. SIMPLE, CLEAN WARM YELLOW BLOCK-BASED BACKDROP (Minecraft-inspired fantasy)
+        // 1. CLEAN SUNLIT WARM GOLDEN BACKDROP
         WarmYellowBlockyBackdrop(modifier = Modifier.fillMaxSize())
 
-        // 2. FULL-SCREEN LANDSCAPE LEVEL SELECTION LAYOUT
+        // 2. DECLUTTERED LANDSCAPE LEVEL SELECTION LAYOUT
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             val vpW = maxWidth
             val vpH = maxHeight
             val logicalW = minOf(vpW, vpH * 2.0f)
-            val topBarH = (vpH * 0.13f).coerceIn(48.dp, 60.dp)
-            val bottomBarH = (vpH * 0.14f).coerceIn(50.dp, 64.dp)
+            val bottomBarH = (vpH * 0.135f).coerceIn(48.dp, 56.dp)
 
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Header: CLOSE (X) + RANK MODE / Selected Level + Account XP
-                ModeSelectTopBar(
-                    barHeight = topBarH,
-                    logicalWidth = logicalW,
-                    selectedLevelNumber = selectedLevelNumber,
-                    selectedLevelName = selectedLevel.config.name,
-                    onClose = onClose
-                )
+                // Minimal Top Header: CLOSE (X) only
+                ModeSelectTopBar(onClose = onClose)
 
-                // Center Content: Compact Hexagonal Nodes on Center-Upper-Center-Lower Zigzag Path
+                // Center Content: Refined Hexagonal Level Badges & Smooth Path Lines
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -218,7 +206,7 @@ fun ModeSelectionPage(
                     )
                 }
 
-                // Bottom Bar: Account XP Hint + Single CREATE ROOM Button
+                // Minimal Bottom Bar: Single CREATE ROOM Action at Bottom-Right
                 ModeSelectBottomBar(
                     barHeight = bottomBarH,
                     logicalWidth = logicalW,
@@ -269,7 +257,7 @@ private fun WarmYellowBlockyBackdrop(modifier: Modifier = Modifier) {
         val w = size.width
         val h = size.height
 
-        // Clean warm cream -> soft yellow -> pale golden sandy sky gradient
+        // Clean warm sunlit golden sky gradient without noisy grid lines
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
@@ -282,307 +270,38 @@ private fun WarmYellowBlockyBackdrop(modifier: Modifier = Modifier) {
             size = size
         )
 
-        // Subtle warm overhead sun glow
+        // Subtle overhead sun bloom
         val sunCenter = Offset(w * 0.50f, h * 0.14f)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0x77FFFFFF), Color(0x00FFFFFF)),
+                colors = listOf(Color(0x70FFFFFF), Color(0x00FFFFFF)),
                 center = sunCenter,
                 radius = w * 0.36f
             ),
             radius = w * 0.36f,
             center = sunCenter
         )
-
-        // Subtle minimal cream blocky clouds (uncluttered)
-        fun drawSimpleBlockCloud(x: Float, y: Float, bw: Float, bh: Float) {
-            drawRect(
-                color = Color(0x99FFFDF4),
-                topLeft = Offset(x, y),
-                size = Size(bw, bh)
-            )
-            drawRect(
-                color = Color(0xBBFFFFFF),
-                topLeft = Offset(x + bw * 0.18f, y - bh * 0.48f),
-                size = Size(bw * 0.62f, bh * 0.52f)
-            )
-        }
-        drawSimpleBlockCloud(w * 0.08f, h * 0.22f, w * 0.11f, h * 0.05f)
-        drawSimpleBlockCloud(w * 0.78f, h * 0.20f, w * 0.13f, h * 0.055f)
-
-        // Subtle faint blocky grid texture in background for Minecraft block identity
-        val blockStep = 44.dp.toPx()
-        var bx = 0f
-        while (bx < w) {
-            drawLine(
-                color = Color(0x14B88A24),
-                start = Offset(bx, 0f),
-                end = Offset(bx, h),
-                strokeWidth = 1f
-            )
-            bx += blockStep
-        }
-        var by = 0f
-        while (by < h) {
-            drawLine(
-                color = Color(0x12B88A24),
-                start = Offset(0f, by),
-                end = Offset(w, by),
-                strokeWidth = 1f
-            )
-            by += blockStep
-        }
-
-        // Simple stepped blocky sandy hills along bottom edge
-        val terrainBlocks = listOf(
-            // (startRatio, widthRatio, heightRatio, color)
-            Triple(0.00f, 0.24f, 0.16f) to Color(0xFFE5BA55),
-            Triple(0.18f, 0.22f, 0.11f) to Color(0xFFDFB149),
-            Triple(0.38f, 0.26f, 0.09f) to Color(0xFFE8BF5B),
-            Triple(0.60f, 0.22f, 0.13f) to Color(0xFFDFB149),
-            Triple(0.78f, 0.24f, 0.18f) to Color(0xFFE5BA55)
-        )
-        for ((dims, col) in terrainBlocks) {
-            val (sx, sw, sh) = dims
-            val topY = h * (1f - sh)
-            drawRect(
-                color = col,
-                topLeft = Offset(w * sx, topY),
-                size = Size(w * sw, h * sh)
-            )
-            // Subtle sunlit top block highlight strip
-            drawRect(
-                color = Color(0xFFF6D984),
-                topLeft = Offset(w * sx, topY),
-                size = Size(w * sw, 4.dp.toPx())
-            )
-            // Darker sandy base band
-            drawRect(
-                color = Color(0xFFD2A138),
-                topLeft = Offset(w * sx, h - 18.dp.toPx()),
-                size = Size(w * sw, 18.dp.toPx())
-            )
-        }
     }
 }
 
 @Composable
 private fun ModeSelectTopBar(
-    barHeight: Dp,
-    logicalWidth: Dp,
-    selectedLevelNumber: Int,
-    selectedLevelName: String,
     onClose: () -> Unit
 ) {
-    val closeInteraction = remember { MutableInteractionSource() }
-    val closePressed by closeInteraction.collectIsPressedAsState()
-
-    val infoFontSize = (barHeight.value * 0.22f).coerceIn(10.5f, 12.5f).sp
-    val smallFontSize = (barHeight.value * 0.175f).coerceIn(8.8f, 10.5f).sp
-    val xpWidth = (logicalWidth * 0.11f).coerceIn(70.dp, 122.dp)
+    val closeDesc = stringResource(R.string.mode_select_close)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Top-Left CLOSE (X) Button
-        val closeDesc = stringResource(R.string.mode_select_close)
-        Box(
-            modifier = Modifier
-                .size(barHeight.coerceAtLeast(48.dp))
-                .dragonGlassPanel(
-                    cornerRadius = 0.dp,
-                    topColor = if (closePressed) Color(0xEB3B1820) else UiGlassTop,
-                    bottomColor = if (closePressed) Color(0xEB220E14) else UiGlassBottom,
-                    borderColor = if (closePressed) DragonGold else UiBorderGoldSoft,
-                    borderWidth = 1.dp
-                )
-                .clickable(
-                    interactionSource = closeInteraction,
-                    indication = null,
-                    onClick = onClose
-                )
-                .testTag("mode_select_close_button")
-                .semantics { contentDescription = closeDesc },
-            contentAlignment = Alignment.Center
-        ) {
-            PixelHudIcon(
-                kind = PixelHudIconKind.CLOSE_X,
-                tint = if (closePressed) DragonGold else UiTextPrimary,
-                modifier = Modifier.size((barHeight * 0.36f).coerceIn(16.dp, 20.dp))
-            )
-        }
-
-        // Center Dynamic Selected Level & Rank Mode Banner
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(barHeight.coerceAtLeast(48.dp))
-                .dragonGlassPanel(
-                    cornerRadius = 0.dp,
-                    topColor = UiGlassTop,
-                    bottomColor = UiGlassBottom,
-                    borderColor = UiBorderGoldSoft,
-                    borderWidth = 1.dp
-                )
-                .padding(horizontal = 13.dp)
-                .testTag("selected_info_banner"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PixelHudIcon(
-                    kind = PixelHudIconKind.MODE_RANK,
-                    tint = DragonGold,
-                    modifier = Modifier.size((barHeight * 0.38f).coerceIn(17.dp, 21.dp))
-                )
-                Text(
-                    text = stringResource(R.string.mode_rank),
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = infoFontSize,
-                        letterSpacing = 0.5.sp
-                    ),
-                    color = DragonGold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.testTag("selected_mode_text")
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 10.dp)
-                    .width(1.dp)
-                    .height(barHeight * 0.48f)
-                    .background(UiBorderGoldSoft)
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(
-                    text = stringResource(R.string.selected_level_prefix),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = smallFontSize,
-                        shadow = null
-                    ),
-                    color = UiTextSecondary,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Text(
-                    text = "LEVEL $selectedLevelNumber • ${selectedLevelName.uppercase()}",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = infoFontSize
-                    ),
-                    color = UiTextPrimary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("selected_level_text")
-                )
-            }
-        }
-
-        // Right: Account Progression Pill (kept independent from Game Level)
-        Column(
-            modifier = Modifier
-                .height(barHeight.coerceAtLeast(48.dp))
-                .dragonGlassPanel(
-                    cornerRadius = 0.dp,
-                    topColor = UiGlassTop,
-                    bottomColor = UiGlassBottom,
-                    borderColor = UiBorderSubtle,
-                    borderWidth = 0.9.dp
-                )
-                .padding(horizontal = 11.dp, vertical = 6.dp)
-                .testTag("mode_account_xp_badge"),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.End
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.mode_rank_xp_title),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = smallFontSize,
-                        shadow = null
-                    ),
-                    color = UiTextSecondary,
-                    maxLines = 1
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(DragonCompactShape)
-                        .background(Color(0xD90E1A14))
-                        .border(0.7.dp, McXpGreen.copy(alpha = 0.6f), DragonCompactShape)
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.lobby_player_level),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = smallFontSize,
-                            shadow = null
-                        ),
-                        color = McXpGreen,
-                        maxLines = 1
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(3.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AccountXpBar(
-                    progress = 0.22f,
-                    modifier = Modifier
-                        .width(xpWidth)
-                        .height(7.dp)
-                )
-                Text(
-                    text = stringResource(R.string.lobby_xp_label),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = smallFontSize,
-                        shadow = null
-                    ),
-                    color = UiTextPrimary,
-                    maxLines = 1
-                )
-            }
-        }
+        DragonCloseIconButton(
+            onClick = onClose,
+            visualSize = 38.dp,
+            iconSize = 14.dp,
+            contentDesc = closeDesc,
+            tag = "mode_select_close_button"
+        )
     }
-}
-
-@Composable
-private fun AccountXpBar(
-    progress: Float,
-    modifier: Modifier = Modifier
-) {
-    DragonSegmentedProgressBar(
-        progress = progress,
-        modifier = modifier
-    )
 }
 
 @Composable
@@ -600,18 +319,21 @@ private fun ZigzagHexLevelPath(
         val stageW = maxWidth
         val stageH = maxHeight
 
-        // Small, compact six-sided hexagon matching reference image proportions
-        val hexSize = (stageH * 0.27f).coerceIn(58.dp, 76.dp)
-        val hexSpacing = (hexSize * 2.08f).coerceIn(124.dp, 162.dp)
+        val hexSize = (stageH * 0.30f).coerceIn(66.dp, 84.dp)
+        val hexSpacing = (hexSize * 2.05f).coerceIn(136.dp, 174.dp)
         val firstNodeCenterX = if (levels.size <= 1) {
             stageW * 0.50f
         } else {
-            (stageW * 0.18f).coerceAtLeast(hexSize * 0.9f)
+            (stageW * 0.18f).coerceAtLeast(hexSize * 0.95f)
         }
-        val mapWidth = maxOf(
-            stageW * 1.25f,
-            firstNodeCenterX + hexSpacing * (levels.size - 1).coerceAtLeast(0) + stageW * 0.32f
-        )
+        val mapWidth = if (levels.size <= 1) {
+            stageW
+        } else {
+            maxOf(
+                stageW * 1.15f,
+                firstNodeCenterX + hexSpacing * (levels.size - 1) + stageW * 0.25f
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -624,11 +346,11 @@ private fun ZigzagHexLevelPath(
                     .width(mapWidth)
                     .fillMaxHeight()
             ) {
-                // Continuous Zigzag Connecting Path (Center -> Upper -> Center -> Lower -> Center)
+                // Refined Connecting Path Lines (clean smooth curves with subtle edge/center contrast)
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val h = size.height
-                    val centerY = h * 0.50f
-                    val waveAmp = (h * 0.26f).coerceIn(34.dp.toPx(), 68.dp.toPx())
+                    val centerY = h * 0.49f
+                    val waveAmp = (h * 0.25f).coerceIn(32.dp.toPx(), 64.dp.toPx())
                     val firstCx = firstNodeCenterX.toPx()
                     val stepPx = hexSpacing.toPx()
 
@@ -646,72 +368,45 @@ private fun ZigzagHexLevelPath(
                             val currUnlocked = levels[i].config.id in unlockedLevelIds
                             val segmentActive = currUnlocked && nextUnlocked
 
-                            // Outer dark border beam
-                            drawLine(
-                                color = McObsidian,
-                                start = from,
-                                end = to,
-                                strokeWidth = 11.dp.toPx(),
-                                cap = StrokeCap.Round
+                            val midX = (from.x + to.x) * 0.5f
+                            val curvePath = Path().apply {
+                                moveTo(from.x, from.y)
+                                cubicTo(midX, from.y, midX, to.y, to.x, to.y)
+                            }
+
+                            // Crisp thin dark border casing
+                            drawPath(
+                                path = curvePath,
+                                color = Color(0xCC161922),
+                                style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
                             )
-                            // Inner dimensional stone/gold beam
-                            drawLine(
+                            // Clean inner golden or muted slate track
+                            drawPath(
+                                path = curvePath,
                                 brush = Brush.linearGradient(
                                     colors = if (segmentActive) {
-                                        listOf(Color(0xFFFFD54F), Color(0xFFFFE082))
+                                        listOf(Color(0xFFFFC93C), Color(0xFFFFE082))
                                     } else {
-                                        listOf(Color(0xFF9AA3B5), Color(0xFF6B7384))
+                                        listOf(Color(0xFF8C96AA), Color(0xFF6B7487))
                                     },
                                     start = from,
                                     end = to
                                 ),
-                                start = from,
-                                end = to,
-                                strokeWidth = 6.5.dp.toPx(),
-                                cap = StrokeCap.Round
+                                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
                             )
-                            // Center bright highlight stripe
-                            drawLine(
-                                color = if (segmentActive) Color(0xFFFFF8DC) else Color(0xFFC4CCD9),
-                                start = from,
-                                end = to,
-                                strokeWidth = 2.dp.toPx(),
-                                cap = StrokeCap.Round
+                            // Delicate inner highlight thread
+                            drawPath(
+                                path = curvePath,
+                                color = if (segmentActive) Color(0xAAFFFBE6) else Color(0x66D6DEEB),
+                                style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
                             )
                         }
-                    } else if (nodeCenters.size == 1) {
-                        // Clean short incoming & outgoing path markers for single-level Alpha without fake nodes
-                        val node = nodeCenters.first()
-                        val leadStart = Offset((node.x - 68.dp.toPx()).coerceAtLeast(16.dp.toPx()), node.y)
-                        drawLine(
-                            color = McObsidian,
-                            start = leadStart,
-                            end = node,
-                            strokeWidth = 9.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                        drawLine(
-                            color = Color(0xFFFFD54F),
-                            start = leadStart,
-                            end = node,
-                            strokeWidth = 5.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                        val trailEnd = Offset(node.x + 76.dp.toPx(), node.y - waveAmp * 0.45f)
-                        drawLine(
-                            color = Color(0x888B6E24),
-                            start = node,
-                            end = trailEnd,
-                            strokeWidth = 4.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
-                        )
                     }
                 }
 
-                // Render ONLY Existing Levels as Compact Six-Sided Hexagons
-                val centerTopY = (stageH - hexSize) * 0.50f
-                val waveAmpDp = (stageH * 0.26f).coerceIn(34.dp, 68.dp)
+                // Render Existing Levels as Clean Refined Hexagonal Badges
+                val centerTopY = (stageH - hexSize) * 0.49f
+                val waveAmpDp = (stageH * 0.25f).coerceIn(32.dp, 64.dp)
 
                 levels.forEachIndexed { idx, level ->
                     val isUnlocked = level.config.id in unlockedLevelIds
@@ -726,7 +421,7 @@ private fun ZigzagHexLevelPath(
                         levelNumber = idx + 1,
                         isUnlocked = isUnlocked,
                         isSelected = isSelected,
-                        isCompleted = stars > 0,
+                        stars = stars,
                         hexSize = hexSize,
                         pulse = pulse,
                         onClick = { onSelectLevel(level.config.id) },
@@ -748,12 +443,13 @@ private fun CompactHexagonNode(
     levelNumber: Int,
     isUnlocked: Boolean,
     isSelected: Boolean,
-    isCompleted: Boolean,
+    stars: Int,
     hexSize: Dp,
     pulse: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isCompleted = stars > 0
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
@@ -798,14 +494,14 @@ private fun CompactHexagonNode(
                     }
                 }
 
-                // Subtle golden/yellow glow for selected node, softer glow for unlocked/completed
+                // Soft ambient halo around selected or unlocked node
                 if (isSelected && isUnlocked) {
-                    val glowR = radius * (1.30f + 0.08f * pulse)
+                    val glowR = radius * (1.28f + 0.06f * pulse)
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xCCFFE047),
-                                Color(0x55FFB300),
+                                Color(0xB8FFE047),
+                                Color(0x3DFFB300),
                                 Color(0x00FFB300)
                             ),
                             center = Offset(cx, cy),
@@ -814,99 +510,48 @@ private fun CompactHexagonNode(
                         radius = glowR,
                         center = Offset(cx, cy)
                     )
-                } else if (isUnlocked) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                if (isCompleted) Color(0x664ADE80) else Color(0x6638BDF8),
-                                Color(0x00000000)
-                            ),
-                            center = Offset(cx, cy),
-                            radius = radius * 1.18f
-                        ),
-                        radius = radius * 1.18f,
-                        center = Offset(cx, cy)
-                    )
                 }
 
-                // Slightly dimensional 3D bottom lip
-                val lipShift = if (pressed) 1.dp.toPx() else 3.5.dp.toPx()
-                val lipColor = when {
-                    !isUnlocked -> Color(0xFF282D38)
-                    isSelected -> Color(0xFF7A4B00)
-                    isCompleted -> Color(0xFF14532D)
-                    else -> Color(0xFF0C4A6E)
-                }
-                drawPath(
-                    path = buildHexPath(cx, cy + lipShift, radius),
-                    color = lipColor
-                )
-
-                // Outer Double-Bevel Hexagon Shell (matching reference image's layered hex bezel)
-                val outerHex = buildHexPath(cx, cy, radius)
-                val bezelColor = when {
-                    !isUnlocked -> Color(0xFF8C94A4)
-                    isSelected -> Color(0xFFFFD84D)
-                    isCompleted -> Color(0xFF4ADE80)
-                    else -> Color(0xFF38BDF8)
-                }
-                drawPath(path = outerHex, color = bezelColor)
-
-                // Crisp dark obsidian outer outline
-                drawPath(
-                    path = outerHex,
-                    color = McObsidian,
-                    style = Stroke(width = 2.2.dp.toPx(), join = StrokeJoin.Miter)
-                )
-
-                // Inner Recessed Dark Groove
-                val grooveHex = buildHexPath(cx, cy, radius * 0.84f)
-                drawPath(
-                    path = grooveHex,
-                    color = McObsidian,
-                    style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Miter)
-                )
-
-                // Inner Dimensional Hexagonal Face
-                val innerHex = buildHexPath(cx, cy, radius * 0.80f)
-                val innerBrush = when {
+                // Clean single hexagon fill (zero nested concentric or bottom-lip lines)
+                val hexPath = buildHexPath(cx, cy, radius)
+                val fillBrush = when {
                     !isUnlocked -> Brush.verticalGradient(
-                        colors = listOf(Color(0xFF565E6E), Color(0xFF343A46))
+                        colors = listOf(Color(0xFF5D6678), Color(0xFF39404E))
                     )
                     isSelected -> Brush.verticalGradient(
-                        colors = listOf(Color(0xFFFFC125), Color(0xFFD98407))
+                        colors = listOf(Color(0xFFFFD54F), Color(0xFFE08B08))
                     )
                     isCompleted -> Brush.verticalGradient(
-                        colors = listOf(Color(0xFF228B4E), Color(0xFF135E33))
+                        colors = listOf(Color(0xFF28A35B), Color(0xFF156939))
                     )
                     else -> Brush.verticalGradient(
-                        colors = listOf(Color(0xFF1A7DC4), Color(0xFF0E4B80))
+                        colors = listOf(Color(0xFF218CD6), Color(0xFF0E538D))
                     )
                 }
-                drawPath(path = innerHex, brush = innerBrush)
+                drawPath(path = hexPath, brush = fillBrush)
 
-                // Inner subtle edge bevel highlight
+                // Single subtle border edge
                 drawPath(
-                    path = buildHexPath(cx, cy, radius * 0.74f),
+                    path = hexPath,
                     color = when {
-                        !isUnlocked -> Color(0xFF717A8C)
-                        isSelected -> Color(0xFFFFEE99)
-                        isCompleted -> Color(0xFF86EFAC)
-                        else -> Color(0xFF93E0FF)
+                        !isUnlocked -> Color(0x991C212B)
+                        isSelected -> Color(0xCC8A5000)
+                        isCompleted -> Color(0xCC0D4222)
+                        else -> Color(0xCC093A63)
                     },
-                    style = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Miter)
+                    style = Stroke(width = 1.4.dp.toPx(), join = StrokeJoin.Round)
                 )
             }
 
-            // ONLY the level number centered inside the hexagon
-            val numberFontSize = (hexSize.value * 0.34f).coerceIn(20f, 26f).sp
+            // ONLY the level number centered cleanly inside the badge
+            val numberFontSize = (hexSize.value * 0.34f).coerceIn(22f, 28f).sp
             Text(
                 text = levelNumber.toString(),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontFamily = HudBodyFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = numberFontSize,
-                    shadow = if (isSelected && isUnlocked) null else MaterialTheme.typography.titleMedium.shadow
+                    shadow = null
                 ),
                 color = when {
                     !isUnlocked -> Color(0xFFD0D6E0)
@@ -918,30 +563,22 @@ private fun CompactHexagonNode(
             )
         }
 
-        // Separate distinct completed indicator neatly beneath the hexagon
+        // Minimal star icons below completed levels (zero text clutter)
         if (isCompleted) {
-            Spacer(modifier = Modifier.height(3.dp))
-            Box(
-                modifier = Modifier
-                    .clip(DragonCompactShape)
-                    .background(Color(0xEB102C1C))
-                    .border(0.9.dp, McXpGreen.copy(alpha = 0.75f), DragonCompactShape)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .testTag("level_${levelNumber}_completion_badge"),
-                contentAlignment = Alignment.Center
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.testTag("level_${levelNumber}_completion_badge")
             ) {
-                Text(
-                    text = stringResource(R.string.mode_level_cleared),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 8.sp,
-                        letterSpacing = 0.4.sp,
-                        shadow = null
-                    ),
-                    color = McXpGreen,
-                    maxLines = 1
-                )
+                for (s in 1..3) {
+                    val earned = s <= stars.coerceIn(1, 3)
+                    PixelHudIcon(
+                        kind = if (earned) PixelHudIconKind.STAR_FULL else PixelHudIconKind.STAR_EMPTY,
+                        tint = if (earned) DragonGold else Color(0x884A5368),
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
             }
         }
     }
@@ -953,53 +590,15 @@ private fun ModeSelectBottomBar(
     logicalWidth: Dp,
     onOpenCreateRoom: () -> Unit
 ) {
-    val roomWidth = (logicalWidth * 0.26f).coerceIn(170.dp, 236.dp)
+    val roomWidth = (logicalWidth * 0.25f).coerceIn(168.dp, 224.dp)
     val fontSize = (logicalWidth.value * 0.0155f).coerceIn(11.5f, 13.5f).sp
-    val iconSize = (barHeight * 0.38f).coerceIn(17.dp, 22.dp)
+    val iconSize = (barHeight * 0.38f).coerceIn(17.dp, 21.dp)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.Bottom
     ) {
-        // Account XP Note Chip (keeps Game Level and Account XP separate)
-        Row(
-            modifier = Modifier
-                .widthIn(max = 390.dp)
-                .dragonGlassPanel(
-                    cornerRadius = 0.dp,
-                    topColor = UiGlassTop,
-                    bottomColor = UiGlassBottom,
-                    borderColor = UiBorderSubtle,
-                    borderWidth = 0.9.dp
-                )
-                .padding(horizontal = 11.dp, vertical = 8.dp)
-                .testTag("rank_account_xp_card"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            PixelHudIcon(
-                kind = PixelHudIconKind.HEART_FULL,
-                tint = DragonCrimson,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = stringResource(R.string.mode_rank_xp_note),
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    shadow = null
-                ),
-                color = UiTextPrimary,
-                maxLines = 2
-            )
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        // Unified Luminous Gold CREATE ROOM Button
         DragonGoldActionButton(
             label = stringResource(R.string.mode_create_room),
             icon = PixelHudIconKind.CREATE_ROOM,

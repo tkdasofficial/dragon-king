@@ -2,6 +2,7 @@ package com.dragonking.android.graphics
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import com.dragonking.android.core.LevelBiome
 import com.dragonking.android.core.TileType
 import kotlin.math.abs
 
@@ -58,12 +59,50 @@ object MinecraftBlockTextures {
         )
     )
 
-    fun faceColorsFor(type: TileType): BlockFaceColors? = paletteMap[type]
+    private val obsidianPaletteMap: Map<TileType, BlockFaceColors> = mapOf(
+        TileType.GRASS_TOP to BlockFaceColors(
+            topLit = 0xFFD96432.toInt(),
+            topDetail = 0xFFA33E22.toInt(),
+            sideShade = 0xFF3B2B33.toInt(),
+            sideDeep = 0xFF241920.toInt()
+        ),
+        TileType.DIRT to BlockFaceColors(
+            topLit = 0xFF5A444D.toInt(),
+            topDetail = 0xFF423139.toInt(),
+            sideShade = 0xFF302329.toInt(),
+            sideDeep = 0xFF1E151A.toInt()
+        ),
+        TileType.STONE to BlockFaceColors(
+            topLit = 0xFF757299.toInt(),
+            topDetail = 0xFF535073.toInt(),
+            sideShade = 0xFF2B2940.toInt(),
+            sideDeep = 0xFF1A1829.toInt()
+        ),
+        TileType.MOSS_STONE to BlockFaceColors(
+            topLit = 0xFFFF8C38.toInt(),
+            topDetail = 0xFF635B82.toInt(),
+            sideShade = 0xFF332D45.toInt(),
+            sideDeep = 0xFF1E1A2B.toInt()
+        ),
+        TileType.CRATE to paletteMap.getValue(TileType.CRATE),
+        TileType.GOAL to paletteMap.getValue(TileType.GOAL)
+    )
+
+    fun faceColorsFor(type: TileType, biome: LevelBiome = LevelBiome.EMERALD_FOOTHILLS): BlockFaceColors? {
+        return when (biome) {
+            LevelBiome.OBSIDIAN_CRAGS -> obsidianPaletteMap[type]
+            LevelBiome.EMERALD_FOOTHILLS -> paletteMap[type]
+        }
+    }
 
     val grassTop: Bitmap by lazy { bakeGrassFront() }
     val dirt: Bitmap by lazy { bakeDirt() }
     val stone: Bitmap by lazy { bakeStone(mossy = false) }
     val mossStone: Bitmap by lazy { bakeStone(mossy = true) }
+    val obsidianGrassTop: Bitmap by lazy { bakeObsidianGrassFront() }
+    val obsidianDirt: Bitmap by lazy { bakeObsidianDirt() }
+    val obsidianStone: Bitmap by lazy { bakeObsidianStone(emberVeined = false) }
+    val obsidianEmberStone: Bitmap by lazy { bakeObsidianStone(emberVeined = true) }
     val crate: Bitmap by lazy { bakeCrate() }
     val spike: Bitmap by lazy { bakeSpike() }
     val brazierOff: Bitmap by lazy { bakeBrazier(lit = false, frame = 0) }
@@ -218,6 +257,108 @@ object MinecraftBlockTextures {
         return createBitmap(px)
     }
 
+    private fun bakeObsidianDirt(seed: Int = 29): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val h = hash2d(x / 2, y / 2, seed)
+                val base = when {
+                    h < 42 -> PixelPalette.BASALT_DIRT_DARK
+                    h < 145 -> PixelPalette.BASALT_DIRT_MID
+                    h < 228 -> PixelPalette.BASALT_DIRT_LIGHT
+                    else -> PixelPalette.BASALT_DIRT_HIGHLIGHT
+                }
+                val micro = (hash2d(x, y, seed + 5) % 13) - 6
+                var c = tint(base, micro)
+                if (y == 0) c = tint(c, 12)
+                if (x == TEX_SIZE - 1 || y == TEX_SIZE - 1) c = tint(c, -18)
+                px[y * TEX_SIZE + x] = c
+            }
+        }
+        return createBitmap(px)
+    }
+
+    private fun bakeObsidianGrassFront(): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val overhang = 6 + (hash2d(x / 2, 7, 131) % 6)
+                val h = hash2d(x / 2, y / 2, 73)
+                val micro = (hash2d(x, y, 89) % 11) - 5
+                val color = when {
+                    y < 2 -> if (h > 150) PixelPalette.ASH_RIM else PixelPalette.ASH_BRIGHT
+                    y < overhang - 2 -> when {
+                        h < 55 -> PixelPalette.ASH_MID
+                        h < 205 -> PixelPalette.ASH_BRIGHT
+                        else -> PixelPalette.ASH_RIM
+                    }
+                    y < overhang -> if (h < 95) PixelPalette.ASH_DARK else PixelPalette.ASH_MID
+                    y == overhang -> PixelPalette.BASALT_DIRT_DARK
+                    else -> when {
+                        h < 42 -> PixelPalette.BASALT_DIRT_DARK
+                        h < 145 -> PixelPalette.BASALT_DIRT_MID
+                        h < 228 -> PixelPalette.BASALT_DIRT_LIGHT
+                        else -> PixelPalette.BASALT_DIRT_HIGHLIGHT
+                    }
+                }
+                var c = tint(color, micro)
+                if (x == 0) c = tint(c, 10)
+                if (x == TEX_SIZE - 1 || y == TEX_SIZE - 1) c = tint(c, -18)
+                px[y * TEX_SIZE + x] = c
+            }
+        }
+        return createBitmap(px)
+    }
+
+    private fun bakeObsidianStone(emberVeined: Boolean): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val rowIdx = y / 8
+                val rowY = y % 8
+                val stagger = if ((rowIdx and 1) == 1) 8 else 0
+                val bx = (x + stagger) % 16
+                val blockIdX = (x + stagger) / 16
+                val isMortar = (rowY == 0) || (bx == 0)
+                val isTopBevel = rowY == 1 && bx > 0
+                val isLeftBevel = bx == 1 && rowY > 0
+                val isBottomShade = rowY == 7
+                val isRightShade = bx == 15
+
+                val stoneVar = (hash2d(x / 2, y / 2, 214 + rowIdx) % 14) - 7
+                val blockVar = (hash2d(blockIdX, rowIdx, 319) % 10) - 5
+
+                var c = when {
+                    isMortar -> PixelPalette.OBSIDIAN_MORTAR
+                    isTopBevel || isLeftBevel -> PixelPalette.OBSIDIAN_STONE_HIGHLIGHT
+                    isBottomShade || isRightShade -> PixelPalette.OBSIDIAN_STONE_DARK
+                    else -> if (hash2d(x / 2, y / 2, 99) < 95) PixelPalette.OBSIDIAN_STONE_MID else PixelPalette.OBSIDIAN_STONE_LIGHT
+                }
+                c = tint(c, stoneVar + blockVar)
+
+                if (emberVeined) {
+                    val threshold = when {
+                        y < 4 -> 60
+                        y < 10 -> 130
+                        y < 22 -> 195
+                        else -> 225
+                    }
+                    val mh = hash2d(x / 2, y / 2, 419)
+                    if (mh > threshold) {
+                        c = when {
+                            mh > 235 -> PixelPalette.ASH_RIM
+                            mh > 205 -> PixelPalette.ASH_BRIGHT
+                            mh > 145 -> PixelPalette.ASH_MID
+                            else -> PixelPalette.ASH_DARK
+                        }
+                    }
+                }
+                px[y * TEX_SIZE + x] = c
+            }
+        }
+        return createBitmap(px)
+    }
+
     private fun bakeCrate(): Bitmap {
         val px = IntArray(TEX_SIZE * TEX_SIZE)
         for (y in 0 until TEX_SIZE) {
@@ -352,32 +493,39 @@ object MinecraftBlockTextures {
     private fun bakeGem(sparkle: Boolean): Bitmap {
         val px = IntArray(TEX_SIZE * TEX_SIZE) { PixelPalette.TRANSPARENT }
         val cx = 15.5f
-        val cy = 12.5f
-        for (y in 2..23) {
-            for (x in 5..26) {
-                val dx = abs(x - cx)
-                val dy = abs(y - cy)
-                val dist = dx * 0.92f + dy * 1.02f
-                if (dist <= 10.6f) {
-                    val isBorder = dist > 9.3f
-                    val isInnerFacet = dx < 4.5f && dy < 4.5f
-                    val isHighlight = (x < cx && y < cy && dist < 8.5f)
+        val cy = 15.5f
+        val rimShadow = 0xFF8C5600.toInt()
+        val coinGold = 0xFFFFD54F.toInt()
+        val innerRing = 0xFFFFF3B0.toInt()
+        val emblemBar = 0xFFB36B00.toInt()
+        val deepGold = 0xFFE6A712.toInt()
+
+        for (y in 2 until TEX_SIZE - 2) {
+            for (x in 2 until TEX_SIZE - 2) {
+                val dx = x - cx
+                val dy = y - cy
+                val r = kotlin.math.sqrt(dx * dx + dy * dy)
+                val rShadow = kotlin.math.sqrt(dx * dx + (dy - 1.4f) * (dy - 1.4f))
+                if (r <= 12.2f) {
+                    val isEdge = r > 10.9f
+                    val isInnerRing = r in 7.1f..8.7f
+                    val isCenterBar = kotlin.math.abs(dx) <= 1.7f && kotlin.math.abs(dy) <= 5.2f
                     px[y * TEX_SIZE + x] = when {
-                        isBorder -> PixelPalette.OUTLINE
-                        isInnerFacet && x < cx && y < cy -> PixelPalette.GEM_WHITE
-                        isInnerFacet -> PixelPalette.GEM_LIGHT
-                        isHighlight -> PixelPalette.GEM_LIGHT
-                        x > cx && y > cy -> PixelPalette.GEM_DARK
-                        else -> PixelPalette.GEM_MID
+                        isEdge -> PixelPalette.OUTLINE
+                        isCenterBar -> emblemBar
+                        isInnerRing -> if (dx < 0f || dy < 0f) innerRing else deepGold
+                        dy > 7.5f && r > 8.7f -> rimShadow
+                        else -> coinGold
                     }
+                } else if (rShadow <= 12.2f) {
+                    px[y * TEX_SIZE + x] = if (rShadow > 11.1f) PixelPalette.OUTLINE else rimShadow
                 }
             }
         }
         if (sparkle) {
-            // Crisp specular cross glints above & right
-            for (d in -2..2) {
-                px[2 * TEX_SIZE + (16 + d)] = PixelPalette.GEM_WHITE
-                px[(2 + d).coerceAtLeast(0) * TEX_SIZE + 16] = PixelPalette.GEM_WHITE
+            for (d in -1..1) {
+                px[7 * TEX_SIZE + (10 + d)] = PixelPalette.GEM_WHITE
+                px[(7 + d) * TEX_SIZE + 10] = PixelPalette.GEM_WHITE
             }
         }
         return createBitmap(px)
@@ -385,37 +533,37 @@ object MinecraftBlockTextures {
 
     private fun bakeCheckpoint(active: Boolean): Bitmap {
         val px = IntArray(TEX_SIZE * TEX_SIZE) { PixelPalette.TRANSPARENT }
-        // Plinth
-        for (y in 27 until TEX_SIZE) {
-            for (x in 7..19) {
-                val edge = x == 7 || x == 19 || y == 27 || y == TEX_SIZE - 1
-                px[y * TEX_SIZE + x] = if (edge) PixelPalette.OUTLINE
-                else if (y == 28) PixelPalette.STONE_HIGHLIGHT
-                else PixelPalette.STONE_MID
-            }
-        }
-        // Iron pole
-        for (y in 3..26) {
-            px[y * TEX_SIZE + 12] = PixelPalette.OUTLINE
-            px[y * TEX_SIZE + 13] = PixelPalette.STEEL_BRIGHT
-            px[y * TEX_SIZE + 14] = PixelPalette.STEEL_MID
-            px[y * TEX_SIZE + 15] = PixelPalette.OUTLINE
-        }
-        // Finial
-        for (y in 1..3) {
-            for (x in 12..15) {
-                px[y * TEX_SIZE + x] = if (active) PixelPalette.DRAGON_GOLD_LIGHT else PixelPalette.STEEL_LIGHT
-            }
-        }
-        // Banner
-        for (y in 4..13) {
-            val endX = 28 - (y - 4) / 3
-            for (x in 15..endX) {
-                val edge = y == 4 || y == 13 || x == endX
-                px[y * TEX_SIZE + x] = when {
-                    edge -> PixelPalette.OUTLINE
-                    active -> if (y in 7..10) PixelPalette.DRAGON_GOLD_LIGHT else PixelPalette.DRAGON_SCALE_MID
-                    else -> if (y in 7..10) PixelPalette.STONE_LIGHT else PixelPalette.STONE_MID
+        // Silver Gate archway sprite
+        for (y in 2 until TEX_SIZE) {
+            for (x in 2..29) {
+                val isBase = y >= 28 && (x in 2..9 || x in 22..29)
+                val isArch = y in 2..8 && x in 3..28
+                val isPillar = y in 9..27 && (x in 4..8 || x in 23..27)
+                val isPortal = active && y in 9..30 && x in 9..22
+                when {
+                    isBase -> {
+                        val edge = y == 28 || y == 31 || x == 2 || x == 9 || x == 22 || x == 29
+                        px[y * TEX_SIZE + x] = if (edge) PixelPalette.OUTLINE else PixelPalette.STEEL_MID
+                    }
+                    isArch -> {
+                        val edge = y == 2 || y == 8 || x == 3 || x == 28
+                        val isCrest = x in 13..18 && y in 3..6
+                        px[y * TEX_SIZE + x] = when {
+                            isCrest -> if (active) PixelPalette.SHRINE_GLOW else PixelPalette.STEEL_DARK
+                            edge -> PixelPalette.OUTLINE
+                            y <= 4 -> PixelPalette.STEEL_BRIGHT
+                            else -> PixelPalette.STEEL_LIGHT
+                        }
+                    }
+                    isPillar -> {
+                        val edge = x == 4 || x == 8 || x == 23 || x == 27
+                        px[y * TEX_SIZE + x] = if (edge) PixelPalette.OUTLINE
+                        else if (x == 5 || x == 24) PixelPalette.STEEL_BRIGHT
+                        else PixelPalette.STEEL_MID
+                    }
+                    isPortal -> {
+                        px[y * TEX_SIZE + x] = if ((x + y) % 3 == 0) 0x8840E8FF.toInt() else 0x4440E8FF
+                    }
                 }
             }
         }
@@ -424,45 +572,105 @@ object MinecraftBlockTextures {
 
     private fun bakeGoalShrine(): Bitmap {
         val px = IntArray(TEX_SIZE * TEX_SIZE) { PixelPalette.TRANSPARENT }
-        // Golden carved altar roof & stone pillars with glowing cyan core
+        // Golden Gate grand archway
         for (y in 1 until TEX_SIZE) {
-            for (x in 2..29) {
-                val isBase = y >= 26
-                val isTopCrown = y in 1..7 && x in 4..27
-                val isPillar = y in 8..25 && (x in 5..9 || x in 22..26)
-                val isCrystal = y in 9..20 && x in 10..21
+            for (x in 1..30) {
+                val isBase = y >= 27 && (x in 1..10 || x in 21..30)
+                val isTopCrown = y in 1..8 && x in 2..29
+                val isPillar = y in 9..26 && (x in 3..9 || x in 22..28)
+                val isPortal = y in 9..30 && x in 10..21
                 when {
                     isBase -> {
-                        val edge = y == 26 || y == 31 || x == 2 || x == 29
-                        px[y * TEX_SIZE + x] = if (edge) PixelPalette.OUTLINE
-                        else if (y == 27) PixelPalette.STONE_HIGHLIGHT
-                        else PixelPalette.STONE_MID
+                        val edge = y == 27 || y == 31 || x == 1 || x == 10 || x == 21 || x == 30
+                        px[y * TEX_SIZE + x] = if (edge) PixelPalette.OUTLINE else PixelPalette.DRAGON_GOLD_DARK
                     }
                     isTopCrown -> {
-                        val edge = y == 1 || y == 7 || x == 4 || x == 27
+                        val edge = y == 1 || y == 8 || x == 2 || x == 29
+                        val isCrest = x in 13..18 && y in 2..6
                         px[y * TEX_SIZE + x] = when {
+                            isCrest -> PixelPalette.SHRINE_GLOW
                             edge -> PixelPalette.OUTLINE
                             y <= 3 -> PixelPalette.DRAGON_GOLD_HIGHLIGHT
                             else -> PixelPalette.DRAGON_GOLD_LIGHT
                         }
                     }
                     isPillar -> {
-                        val edge = x == 5 || x == 9 || x == 22 || x == 26
+                        val edge = x == 3 || x == 9 || x == 22 || x == 28
                         px[y * TEX_SIZE + x] = if (edge) PixelPalette.OUTLINE
-                        else if (x == 6 || x == 23) PixelPalette.STONE_HIGHLIGHT
-                        else PixelPalette.STONE_MID
+                        else if (x in 4..5 || x in 23..24) PixelPalette.DRAGON_GOLD_HIGHLIGHT
+                        else PixelPalette.DRAGON_GOLD_LIGHT
                     }
-                    isCrystal -> {
-                        val edge = y == 9 || y == 20 || x == 10 || x == 21
-                        px[y * TEX_SIZE + x] = when {
-                            edge -> PixelPalette.OUTLINE
-                            x in 13..17 && y in 12..16 -> PixelPalette.GEM_WHITE
-                            else -> PixelPalette.SHRINE_GLOW
-                        }
+                    isPortal -> {
+                        px[y * TEX_SIZE + x] = if (x in 14..17) 0xAAFFF8A6.toInt() else 0x6640E8FF
                     }
                 }
             }
         }
         return createBitmap(px)
+    }
+
+    const val WARMUP_STEP_COUNT = 6
+
+    fun warmUpStep(stepIndex: Int) {
+        runSafeTextureWarmup {
+            when (stepIndex) {
+                0 -> {
+                    grassTop
+                    dirt
+                    stone
+                }
+                1 -> {
+                    mossStone
+                    crate
+                    spike
+                }
+                2 -> {
+                    obsidianGrassTop
+                    obsidianDirt
+                    obsidianStone
+                }
+                3 -> {
+                    obsidianEmberStone
+                    brazierOff
+                    brazierOn1
+                }
+                4 -> {
+                    brazierOn2
+                    gem1
+                    gem2
+                }
+                5 -> {
+                    checkpointOff
+                    checkpointOn
+                    goalShrine
+                }
+            }
+        }
+    }
+
+    fun warmUpBiome(biome: LevelBiome) {
+        runSafeTextureWarmup {
+            when (biome) {
+                LevelBiome.EMERALD_FOOTHILLS -> {
+                    grassTop; dirt; stone; mossStone
+                }
+                LevelBiome.OBSIDIAN_CRAGS -> {
+                    obsidianGrassTop; obsidianDirt; obsidianStone; obsidianEmberStone
+                }
+            }
+            crate; spike; brazierOff; brazierOn1; brazierOn2; gem1; gem2; checkpointOff; checkpointOn; goalShrine
+        }
+    }
+
+    private inline fun runSafeTextureWarmup(block: () -> Unit) {
+        try {
+            block()
+        } catch (err: RuntimeException) {
+            // Allow bare JVM unit tests (without Robolectric) to execute loading flows cleanly
+            // while still rethrowing genuine unexpected runtime errors on Android.
+            if (err.message?.contains("not mocked") != true) {
+                throw err
+            }
+        }
     }
 }

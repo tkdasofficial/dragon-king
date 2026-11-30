@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.testTag
@@ -54,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
 import com.dragonking.android.core.HudSnapshot
+import com.dragonking.android.settings.HudElementTransform
+import com.dragonking.android.settings.TargetFps
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
@@ -79,16 +83,31 @@ fun GameScreen(
     val hud by gameViewModel.hudState.collectAsState()
     val isPaused by gameViewModel.isPaused.collectAsState()
     val soundEnabled by gameViewModel.soundEnabled.collectAsState()
+    val settings by gameViewModel.settings.collectAsState()
+    val settingsOpen by gameViewModel.settingsOpen.collectAsState()
+    val hudEditorOpen by gameViewModel.hudEditorOpen.collectAsState()
+    val activeSettingsCategory by gameViewModel.activeSettingsCategory.collectAsState()
     val bestStarsByLevel by gameViewModel.bestStarsByLevel.collectAsState()
     val profileStats by gameViewModel.profileStats.collectAsState()
     val nextLevelNotice by gameViewModel.nextLevelNotice.collectAsState()
     val selectedLevelId by gameViewModel.selectedLevelId.collectAsState()
     val unlockedLevelIds by gameViewModel.unlockedLevelIds.collectAsState()
+    val progressionState by gameViewModel.progressionState.collectAsState()
+    val heavenLogoAlpha by gameViewModel.heavenLogoAlpha.collectAsState()
+    val startupBannerState by gameViewModel.startupBannerState.collectAsState()
+    val mainLoadingState by gameViewModel.mainLoadingState.collectAsState()
+    val levelLoadingState by gameViewModel.levelLoadingState.collectAsState()
+    val guestAccount by gameViewModel.guestAccount.collectAsState()
+    val guestFormState by gameViewModel.guestFormState.collectAsState()
     var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
     var frameTick by remember { mutableLongStateOf(0L) }
     val focusRequester = remember { FocusRequester() }
 
-    if (screenMode == GameScreenMode.PLAYING) {
+    LaunchedEffect(screenMode) {
+        gameViewModel.syncDailyDateIfNeeded()
+    }
+
+    if (screenMode == GameScreenMode.PLAYING && !settingsOpen && !hudEditorOpen) {
         BackHandler {
             when {
                 hud.levelCleared || hud.isDead -> gameViewModel.goHome()
@@ -98,40 +117,106 @@ fun GameScreen(
         }
     }
 
-    LaunchedEffect(screenMode) {
+    LaunchedEffect(screenMode, settings.graphics.targetFps) {
         withFrameNanos { }
         runCatching { focusRequester.requestFocus() }
-        if (screenMode == GameScreenMode.MODE_SELECT) return@LaunchedEffect
+        when (screenMode) {
+            GameScreenMode.STARTUP_BLACK,
+            GameScreenMode.STARTUP_HEAVEN,
+            GameScreenMode.STARTUP_BANNER,
+            GameScreenMode.STARTUP_MAIN_LOADING,
+            GameScreenMode.AUTH_SELECTION,
+            GameScreenMode.GUEST_ACCOUNT_CREATION,
+            GameScreenMode.LEVEL_LOADING,
+            GameScreenMode.MODE_SELECT,
+            GameScreenMode.EVENTS,
+            GameScreenMode.MAIL -> return@LaunchedEffect
+            GameScreenMode.HOME,
+            GameScreenMode.PROFILE,
+            GameScreenMode.CHARACTERS,
+            GameScreenMode.INVENTORY,
+            GameScreenMode.PLAYING -> Unit
+        }
         var lastNanos = 0L
+        val minStepNs = if (screenMode == GameScreenMode.PLAYING && settings.graphics.targetFps == TargetFps.FPS_30) {
+            31_000_000L
+        } else {
+            0L
+        }
         while (isActive) {
             withFrameNanos { frameNanos ->
-                val dt = if (lastNanos == 0L) {
-                    1f / 60f
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                    when (screenMode) {
+                        GameScreenMode.HOME,
+                        GameScreenMode.PROFILE,
+                        GameScreenMode.CHARACTERS,
+                        GameScreenMode.INVENTORY -> gameViewModel.tickLobbyPreview(1f / 60f)
+                        GameScreenMode.PLAYING -> gameViewModel.tick(1f / 60f)
+                        GameScreenMode.STARTUP_BLACK,
+                        GameScreenMode.STARTUP_HEAVEN,
+                        GameScreenMode.STARTUP_BANNER,
+                        GameScreenMode.STARTUP_MAIN_LOADING,
+                        GameScreenMode.AUTH_SELECTION,
+                        GameScreenMode.GUEST_ACCOUNT_CREATION,
+                        GameScreenMode.LEVEL_LOADING,
+                        GameScreenMode.MODE_SELECT,
+                        GameScreenMode.EVENTS,
+                        GameScreenMode.MAIL -> Unit
+                    }
+                    frameTick = frameNanos
                 } else {
-                    ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val elapsedNs = frameNanos - lastNanos
+                    if (elapsedNs >= minStepNs) {
+                        val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        lastNanos = frameNanos
+                        when (screenMode) {
+                            GameScreenMode.HOME,
+                            GameScreenMode.PROFILE,
+                            GameScreenMode.CHARACTERS,
+                            GameScreenMode.INVENTORY -> gameViewModel.tickLobbyPreview(dt)
+                            GameScreenMode.PLAYING -> gameViewModel.tick(dt)
+                            GameScreenMode.STARTUP_BLACK,
+                            GameScreenMode.STARTUP_HEAVEN,
+                            GameScreenMode.STARTUP_BANNER,
+                            GameScreenMode.STARTUP_MAIN_LOADING,
+                            GameScreenMode.AUTH_SELECTION,
+                            GameScreenMode.GUEST_ACCOUNT_CREATION,
+                            GameScreenMode.LEVEL_LOADING,
+                            GameScreenMode.MODE_SELECT,
+                            GameScreenMode.EVENTS,
+                            GameScreenMode.MAIL -> Unit
+                        }
+                        frameTick = frameNanos
+                    }
                 }
-                lastNanos = frameNanos
-                when (screenMode) {
-                    GameScreenMode.HOME, GameScreenMode.PROFILE -> gameViewModel.tickLobbyPreview(dt)
-                    GameScreenMode.PLAYING -> gameViewModel.tick(dt)
-                    GameScreenMode.MODE_SELECT -> Unit
-                }
-                frameTick = frameNanos
             }
         }
+    }
+
+    val rootBackgroundColor = if (
+        screenMode == GameScreenMode.STARTUP_BLACK ||
+        screenMode == GameScreenMode.STARTUP_HEAVEN
+    ) {
+        Color.Black
+    } else {
+        McObsidian
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(McObsidian)
+            .background(rootBackgroundColor)
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
-                if (screenMode == GameScreenMode.MODE_SELECT || screenMode == GameScreenMode.PROFILE) {
+                if (settingsOpen || hudEditorOpen) {
                     return@onPreviewKeyEvent false
                 }
-                if (screenMode != GameScreenMode.PLAYING) {
+                if (screenMode != GameScreenMode.HOME && screenMode != GameScreenMode.PLAYING) {
+                    return@onPreviewKeyEvent false
+                }
+                if (screenMode == GameScreenMode.HOME) {
                     if (activeLobbyPlaceholder == null &&
                         keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
                         (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
@@ -177,7 +262,11 @@ fun GameScreen(
                 }
             }
     ) {
-        if (screenMode != GameScreenMode.MODE_SELECT) {
+        val showsFullScreenStageCanvas = screenMode == GameScreenMode.HOME ||
+            screenMode == GameScreenMode.PROFILE ||
+            screenMode == GameScreenMode.CHARACTERS ||
+            screenMode == GameScreenMode.PLAYING
+        if (showsFullScreenStageCanvas) {
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
@@ -188,14 +277,23 @@ fun GameScreen(
                 val w = size.width.toInt().coerceAtLeast(1)
                 val h = size.height.toInt().coerceAtLeast(1)
                 drawIntoCanvas { canvas ->
-                    if (screenMode == GameScreenMode.HOME || screenMode == GameScreenMode.PROFILE) {
+                    if (screenMode == GameScreenMode.HOME ||
+                        screenMode == GameScreenMode.PROFILE ||
+                        screenMode == GameScreenMode.CHARACTERS
+                    ) {
+                        val stageCenterXRatio = when (screenMode) {
+                            GameScreenMode.PROFILE -> 0.345f
+                            GameScreenMode.CHARACTERS -> 0.44f
+                            else -> 0.5f
+                        }
                         gameViewModel.renderer.renderLobby(
                             engine = gameViewModel.engine,
                             targetCanvas = canvas.nativeCanvas,
                             targetWidth = w,
                             targetHeight = h,
                             dragonYawRad = gameViewModel.lobbyDragonYaw,
-                            stageCenterXRatio = if (screenMode == GameScreenMode.PROFILE) 0.345f else 0.5f
+                            stageCenterXRatio = stageCenterXRatio,
+                            cosmeticAuraId = progressionState.equippedCosmeticId
                         )
                     } else {
                         gameViewModel.renderer.render(
@@ -209,23 +307,76 @@ fun GameScreen(
             }
         }
 
-        if (screenMode == GameScreenMode.HOME) {
-            val allLevels = LevelRegistry.all
-            val levelIndex = allLevels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
-            val selectedLevel = allLevels.getOrNull(levelIndex) ?: LevelRegistry.defaultLevel
-            val bestStars = bestStarsByLevel[selectedLevel.config.id] ?: 0
-            MainLobbyOverlay(
-                selectedLevelNumber = levelIndex + 1,
-                stageName = selectedLevel.config.name,
-                bestStars = bestStars,
-                soundEnabled = soundEnabled,
+        when (screenMode) {
+            GameScreenMode.STARTUP_BLACK -> InitialBlackScreen()
+            GameScreenMode.STARTUP_HEAVEN -> HeavenSplashScreen(targetAlpha = heavenLogoAlpha)
+            GameScreenMode.STARTUP_BANNER -> DragonKingBannerScreen(
+                state = startupBannerState,
+                onRetry = { gameViewModel.retryStartupBanner() }
+            )
+            GameScreenMode.STARTUP_MAIN_LOADING -> MainGameLoadingScreen(
+                state = mainLoadingState,
+                onRetry = { gameViewModel.retryMainLoading() }
+            )
+            GameScreenMode.AUTH_SELECTION -> AuthSelectionScreen(
+                onContinueAsGuest = { gameViewModel.selectContinueAsGuest() }
+            )
+            GameScreenMode.GUEST_ACCOUNT_CREATION -> GuestAccountCreationScreen(
+                formState = guestFormState,
+                onUsernameChange = { gameViewModel.updateGuestUsernameInput(it) },
+                onAgeChange = { gameViewModel.updateGuestAgeInput(it) },
+                onSubmit = { gameViewModel.submitGuestAccountCreation() },
+                onBack = { gameViewModel.backToAuthSelection() }
+            )
+            GameScreenMode.LEVEL_LOADING -> LevelLoadingScreen(
+                state = levelLoadingState,
+                onRetry = { gameViewModel.retryLevelLoading() },
+                onBackToLobby = { gameViewModel.cancelLevelLoadingToLobby() }
+            )
+            GameScreenMode.HOME -> {
+                val allLevels = LevelRegistry.all
+                val levelIndex = allLevels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
+                val selectedLevel = allLevels.getOrNull(levelIndex) ?: LevelRegistry.defaultLevel
+                val bestStars = bestStarsByLevel[selectedLevel.config.id] ?: 0
+                MainLobbyOverlay(
+                    selectedLevelNumber = levelIndex + 1,
+                    stageName = selectedLevel.config.name,
+                    bestStars = bestStars,
+                    soundEnabled = soundEnabled,
+                    playerName = guestAccount.username,
+                    accountLevel = profileStats.accountLevel,
+                    walletCoins = progressionState.wallet.coins,
+                    walletGems = progressionState.wallet.gems,
+                unreadMailCount = gameViewModel.unreadMailCount(progressionState),
+                hasEventsNotification = gameViewModel.hasEventsNotification(progressionState),
                 activePlaceholder = activeLobbyPlaceholder,
                 onSelectPlaceholder = { activeLobbyPlaceholder = it },
                 onDismissPlaceholder = { activeLobbyPlaceholder = null },
                 onToggleSound = { gameViewModel.toggleSound() },
+                onOpenSettings = {
+                    activeLobbyPlaceholder = null
+                    gameViewModel.openSettings()
+                },
+                settingsOpen = settingsOpen,
                 onOpenProfile = {
                     activeLobbyPlaceholder = null
                     gameViewModel.openProfile()
+                },
+                onOpenCharacters = {
+                    activeLobbyPlaceholder = null
+                    gameViewModel.openCharacters()
+                },
+                onOpenInventory = {
+                    activeLobbyPlaceholder = null
+                    gameViewModel.openInventory()
+                },
+                onOpenEvents = {
+                    activeLobbyPlaceholder = null
+                    gameViewModel.openEvents()
+                },
+                onOpenMail = {
+                    activeLobbyPlaceholder = null
+                    gameViewModel.openMail()
                 },
                 onOpenModeSelection = {
                     activeLobbyPlaceholder = null
@@ -239,20 +390,62 @@ fun GameScreen(
                 onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
                 onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
             )
-        } else if (screenMode == GameScreenMode.PROFILE) {
-            PlayerProfilePage(
+            }
+            GameScreenMode.PROFILE -> PlayerProfilePage(
                 stats = profileStats,
                 levels = LevelRegistry.all,
                 unlockedLevelIds = unlockedLevelIds,
                 selectedLevelId = selectedLevelId,
                 bestStarsByLevel = bestStarsByLevel,
                 onClose = { gameViewModel.closeProfile() },
+                playerName = guestAccount.username,
+                walletCoins = progressionState.wallet.coins,
+                walletGems = progressionState.wallet.gems,
                 onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
                 onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
                 onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
             )
-        } else if (screenMode == GameScreenMode.MODE_SELECT) {
-            ModeSelectionPage(
+            GameScreenMode.CHARACTERS -> CharactersPage(
+                progression = progressionState,
+                onEquipCharacter = { gameViewModel.equipCharacter(it) },
+                onClose = { gameViewModel.closeCharacters() },
+                onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
+                onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
+                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
+            )
+            GameScreenMode.INVENTORY -> {
+                @Suppress("UNUSED_VARIABLE")
+                val tickRead = frameTick
+                InventoryPage(
+                    progression = progressionState,
+                    dragonModel = gameViewModel.engine.dragonModel,
+                    dragonYawRad = gameViewModel.lobbyDragonYaw,
+                    animTime = gameViewModel.engine.animTime,
+                    onEquipItem = { gameViewModel.equipInventoryItem(it) },
+                    onUnequipItem = { gameViewModel.unequipInventoryItem(it) },
+                    onClose = { gameViewModel.closeInventory() },
+                    onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
+                    onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
+                    onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
+                )
+            }
+            GameScreenMode.EVENTS -> EventsPage(
+                progression = progressionState,
+                dailyMissions = gameViewModel.dailyMissionsForState(progressionState),
+                dailyLoginState = gameViewModel.dailyLoginForState(progressionState),
+                onClaimDailyLogin = { gameViewModel.claimDailyLoginReward() },
+                onClaimDailyMission = { gameViewModel.claimDailyMission(it) },
+                onClose = { gameViewModel.closeEvents() }
+            )
+            GameScreenMode.MAIL -> MailPage(
+                mails = gameViewModel.mailsForState(progressionState),
+                onMarkRead = { gameViewModel.markMailRead(it) },
+                onClaimMail = { gameViewModel.claimMailReward(it) },
+                onClaimAllMails = { gameViewModel.claimAllMailRewards() },
+                onDeleteMail = { gameViewModel.deleteMail(it) },
+                onClose = { gameViewModel.closeMail() }
+            )
+            GameScreenMode.MODE_SELECT -> ModeSelectionPage(
                 levels = LevelRegistry.all,
                 unlockedLevelIds = unlockedLevelIds,
                 selectedLevelId = selectedLevelId,
@@ -260,9 +453,9 @@ fun GameScreen(
                 onSelectLevel = { gameViewModel.selectLevel(it) },
                 onClose = { gameViewModel.closeModeSelection() }
             )
-        } else {
+            GameScreenMode.PLAYING -> {
             // Top HUD sits snug near the top, left, and right safe-area screen edges
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -270,6 +463,9 @@ fun GameScreen(
             ) {
                 TopHudBar(
                     hud = hud,
+                    pauseTransform = settings.controls.hudLayout.pauseButton,
+                    pauseAreaWidth = maxWidth,
+                    pauseAreaHeight = maxHeight,
                     onPauseClick = {
                         if (!hud.isDead && !hud.levelCleared) {
                             gameViewModel.togglePause()
@@ -277,6 +473,41 @@ fun GameScreen(
                     },
                     modifier = Modifier.align(Alignment.TopCenter)
                 )
+
+                if (hud.checkpointActivatedRecently && !hud.isDead && !hud.levelCleared) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 50.dp)
+                            .dragonGlassPanel(
+                                cornerRadius = 0.dp,
+                                topColor = Color(0xE0132436),
+                                bottomColor = Color(0xE00C1522),
+                                borderColor = Color(0xFF8BE9FD),
+                                borderWidth = 1.dp
+                            )
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .testTag("checkpoint_saved_badge"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(Color(0xFF8BE9FD))
+                        )
+                        Text(
+                            text = stringResource(R.string.checkpoint_saved_banner),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                letterSpacing = 1.1.sp
+                            ),
+                            color = Color(0xFFE0FAFF)
+                        )
+                    }
+                }
             }
 
             // Bottom touch controls stay anchored cleanly with comfortable margin
@@ -291,11 +522,12 @@ fun GameScreen(
                     onRightChanged = { gameViewModel.touchRight = it },
                     onJumpChanged = { gameViewModel.touchJump = it },
                     onFireChanged = { gameViewModel.touchFire = it },
+                    controlsSettings = settings.controls,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
 
-            if (isPaused && !hud.isDead && !hud.levelCleared) {
+            if (isPaused && !hud.isDead && !hud.levelCleared && !settingsOpen && !hudEditorOpen) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -309,6 +541,7 @@ fun GameScreen(
                         onResume = { gameViewModel.resumeGame() },
                         onRestart = { gameViewModel.resetLevel() },
                         onToggleSound = { gameViewModel.toggleSound() },
+                        onOpenSettings = { gameViewModel.openSettings() },
                         onHome = { gameViewModel.goHome() }
                     )
                 }
@@ -342,11 +575,51 @@ fun GameScreen(
                 ) {
                     DefeatBannerOverlay(
                         hud = hud,
-                        onRetry = { gameViewModel.resetLevel() },
+                        onRetry = { gameViewModel.retryFromDefeat() },
                         onHome = { gameViewModel.goHome() }
                     )
                 }
             }
+            }
+        }
+
+        if (settingsOpen) {
+            SettingsWindowOverlay(
+                settings = settings,
+                activeCategory = activeSettingsCategory,
+                onSelectCategory = { gameViewModel.selectSettingsCategory(it) },
+                onClose = { gameViewModel.closeSettings() },
+                onOpenHudEditor = { gameViewModel.openHudEditor() },
+                onControlModeChange = { gameViewModel.setControlMode(it) },
+                onJoystickModeChange = { gameViewModel.setJoystickMode(it) },
+                onJumpInputModeChange = { gameViewModel.setJumpInputMode(it) },
+                onViewDistanceChange = { gameViewModel.setViewDistance(it) },
+                onResetControls = { gameViewModel.resetControls() },
+                onGraphicsQualityChange = { gameViewModel.setGraphicsQuality(it) },
+                onTargetFpsChange = { gameViewModel.setTargetFps(it) },
+                onShadowsEnabledChange = { gameViewModel.setShadowsEnabled(it) },
+                onMasterSoundChange = { gameViewModel.setMasterSoundEnabled(it) },
+                onMasterVolumeChange = { gameViewModel.setMasterVolume(it) },
+                onSoundChannelToggle = { ch, en -> gameViewModel.setSoundChannelEnabled(ch, en) },
+                onSoundChannelVolume = { ch, vol -> gameViewModel.setSoundChannelVolume(ch, vol) },
+                onMasterVibrationChange = { gameViewModel.setMasterVibrationEnabled(it) },
+                onVibrationIntensityChange = { gameViewModel.setVibrationIntensity(it) },
+                onVibrationEventToggle = { ev, en -> gameViewModel.setVibrationEventEnabled(ev, en) },
+                onMasterNotificationsChange = { gameViewModel.setMasterNotificationsEnabled(it) },
+                onNotificationTypeToggle = { t, en -> gameViewModel.setNotificationTypeEnabled(t, en) }
+            )
+        }
+
+        if (hudEditorOpen) {
+            CustomHudEditorOverlay(
+                initialLayout = settings.controls.hudLayout,
+                controlMode = settings.controls.controlMode,
+                onSave = { layout ->
+                    gameViewModel.updateHudLayout(layout)
+                    gameViewModel.closeHudEditor()
+                },
+                onCancel = { gameViewModel.closeHudEditor() }
+            )
         }
     }
 }
@@ -354,9 +627,13 @@ fun GameScreen(
 @Composable
 private fun TopHudBar(
     hud: HudSnapshot,
+    pauseTransform: HudElementTransform,
+    pauseAreaWidth: androidx.compose.ui.unit.Dp,
+    pauseAreaHeight: androidx.compose.ui.unit.Dp,
     onPauseClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val clampedPause = pauseTransform.clamped()
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -371,6 +648,15 @@ private fun TopHudBar(
             Box(
                 modifier = Modifier
                     .size(48.dp)
+                    .offset(
+                        x = pauseAreaWidth * clampedPause.offsetXFraction,
+                        y = pauseAreaHeight * clampedPause.offsetYFraction
+                    )
+                    .graphicsLayer {
+                        scaleX = clampedPause.scale
+                        scaleY = clampedPause.scale
+                        alpha = clampedPause.alpha
+                    }
                     .clickable(onClick = onPauseClick)
                     .testTag("pause_button")
                     .semantics { contentDescription = pauseLabel },
@@ -491,6 +777,7 @@ private fun PauseMenuOverlay(
     onResume: () -> Unit,
     onRestart: () -> Unit,
     onToggleSound: () -> Unit,
+    onOpenSettings: () -> Unit,
     onHome: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -561,6 +848,18 @@ private fun PauseMenuOverlay(
             cornerRadius = 0.dp,
             tag = "sound_toggle_button",
             onClick = onToggleSound,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        DragonTacticalButton(
+            label = stringResource(R.string.settings_title),
+            icon = PixelHudIconKind.SETTINGS,
+            iconTint = DragonGold,
+            borderColor = UiBorderGoldSoft,
+            fontSize = 13.sp,
+            cornerRadius = 0.dp,
+            tag = "pause_settings_button",
+            onClick = onOpenSettings,
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -866,7 +1165,7 @@ private fun DefeatBannerOverlay(
                 modifier = Modifier.weight(1f)
             )
             DragonTacticalButton(
-                label = stringResource(R.string.action_retry),
+                label = stringResource(if (hud.hasCheckpoint) R.string.action_respawn else R.string.action_retry),
                 icon = PixelHudIconKind.RESET,
                 iconTint = UiTextPrimary,
                 topColor = Color(0xEB6B222E),

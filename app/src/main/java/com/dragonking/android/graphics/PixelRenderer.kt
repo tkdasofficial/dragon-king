@@ -12,9 +12,14 @@ import android.graphics.RectF
 import android.graphics.Shader
 import com.dragonking.android.core.GameConstants
 import com.dragonking.android.core.GameEngine
+import com.dragonking.android.core.LevelBiome
 import com.dragonking.android.core.ParticleKind
 import com.dragonking.android.core.TileType
 import com.dragonking.android.entities.dragons.reddragon.VoxelDragonRasterizer
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
+import com.dragonking.android.entities.enemies.basicenemy.VoxelBasicEnemyRasterizer
+import com.dragonking.android.settings.GraphicsQuality
+import com.dragonking.android.settings.ViewDistance
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -30,7 +35,12 @@ import kotlin.math.sin
 class PixelRenderer {
     var virtualWidth: Int = 340
         private set
-    val virtualHeight: Int = GameConstants.VIRTUAL_HEIGHT
+    var virtualHeight: Int = GameConstants.VIRTUAL_HEIGHT
+        private set
+
+    @Volatile var viewDistance: ViewDistance = ViewDistance.NORMAL
+    @Volatile var graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH
+    @Volatile var shadowsEnabled: Boolean = true
 
     private var pixelBuffer = IntArray(virtualWidth * virtualHeight)
     private var bitmapA: Bitmap? = null
@@ -39,11 +49,13 @@ class PixelRenderer {
     private val srcRect by lazy { Rect(0, 0, virtualWidth, virtualHeight) }
     private val dstRect by lazy { Rect() }
     private val dragonRasterizer = VoxelDragonRasterizer()
+    private val basicEnemyRasterizer = VoxelBasicEnemyRasterizer()
     private val mouthOffsetScratch = FloatArray(2)
 
     // Preallocated 2.5D high-res Canvas objects (zero per-frame GC churn)
     private val blockSrcRect = Rect(0, 0, MinecraftBlockTextures.TEX_SIZE, MinecraftBlockTextures.TEX_SIZE)
     private val dragonHiSrcRect = Rect(0, 0, VoxelDragonRasterizer.HI_W, VoxelDragonRasterizer.HI_H)
+    private val enemyHiSrcRect = Rect(0, 0, VoxelBasicEnemyRasterizer.HI_W, VoxelBasicEnemyRasterizer.HI_H)
     private val dstRectF = RectF()
     private val shadowRectF = RectF()
     private val blockBitmapPaint by lazy {
@@ -74,6 +86,7 @@ class PixelRenderer {
     }
     private val skyPaint by lazy { Paint().apply { style = Paint.Style.FILL } }
     private var cachedSkyHeight = -1
+    private var cachedSkyBiome: LevelBiome? = null
     private val lobbySkyPaint by lazy { Paint().apply { isAntiAlias = true; isDither = true; style = Paint.Style.FILL } }
     private val lobbyFloorPaint by lazy { Paint().apply { isAntiAlias = true; isDither = true; style = Paint.Style.FILL } }
     private val lobbyAuraPaint by lazy { Paint().apply { isAntiAlias = true; isDither = true; style = Paint.Style.FILL } }
@@ -93,14 +106,28 @@ class PixelRenderer {
             Bitmap.Config.ARGB_8888
         )
     }
+    private val hiEnemyBitmap: Bitmap by lazy {
+        Bitmap.createBitmap(
+            VoxelBasicEnemyRasterizer.HI_W,
+            VoxelBasicEnemyRasterizer.HI_H,
+            Bitmap.Config.ARGB_8888
+        )
+    }
 
-    fun updateVirtualWidth(canvasWidth: Int, canvasHeight: Int, allocateBitmap: Boolean = true) {
+    fun updateVirtualWidth(
+        canvasWidth: Int,
+        canvasHeight: Int,
+        allocateBitmap: Boolean = true,
+        targetVirtualHeight: Int = GameConstants.VIRTUAL_HEIGHT
+    ) {
         if (canvasHeight <= 0 || canvasWidth <= 0) return
         val aspect = canvasWidth.toFloat() / canvasHeight.toFloat()
-        val desiredW = (virtualHeight * aspect).roundToInt()
-            .coerceIn(GameConstants.MIN_VIRTUAL_WIDTH, GameConstants.MAX_VIRTUAL_WIDTH)
-        if (desiredW != virtualWidth || (allocateBitmap && (bitmapA == null || bitmapB == null))) {
+        val maxW = if (targetVirtualHeight > GameConstants.VIRTUAL_HEIGHT) 580 else GameConstants.MAX_VIRTUAL_WIDTH
+        val minW = if (targetVirtualHeight < GameConstants.VIRTUAL_HEIGHT) 208 else GameConstants.MIN_VIRTUAL_WIDTH
+        val desiredW = (targetVirtualHeight * aspect).roundToInt().coerceIn(minW, maxW)
+        if (desiredW != virtualWidth || targetVirtualHeight != virtualHeight || (allocateBitmap && (bitmapA == null || bitmapB == null))) {
             virtualWidth = desiredW
+            virtualHeight = targetVirtualHeight
             if (pixelBuffer.size != virtualWidth * virtualHeight) {
                 pixelBuffer = IntArray(virtualWidth * virtualHeight)
             }
@@ -112,13 +139,36 @@ class PixelRenderer {
         }
     }
 
+    fun warmUpPipeline(engine: GameEngine) {
+        dragonRasterizer.rasterizeHighRes(
+            model = engine.dragonModel,
+            facingRight = true,
+            heroThreeQuarter = true,
+            customYawRad = VoxelDragonRasterizer.HERO_YAW
+        )
+        basicEnemyRasterizer.rasterizeHighRes(
+            pose = com.dragonking.android.entities.enemies.basicenemy.BasicEnemyPose(),
+            facingRight = true,
+            hitFlashAmount = 0f
+        )
+        runCatching {
+            hiDragonBitmap
+            hiEnemyBitmap
+        }
+    }
+
     // -------------------------------------------------------------------------
     // HIGH-RESOLUTION 2.5D MINECRAFT-STYLE HARDWARE CANVAS PIPELINE
     // -------------------------------------------------------------------------
 
     fun render(engine: GameEngine, targetCanvas: Canvas, targetWidth: Int, targetHeight: Int) {
         if (targetWidth <= 0 || targetHeight <= 0) return
-        updateVirtualWidth(targetWidth, targetHeight, allocateBitmap = false)
+        updateVirtualWidth(
+            canvasWidth = targetWidth,
+            canvasHeight = targetHeight,
+            allocateBitmap = false,
+            targetVirtualHeight = viewDistance.virtualHeight
+        )
 
         val scaleX = targetWidth.toFloat() / virtualWidth.toFloat()
         val scaleY = targetHeight.toFloat() / virtualHeight.toFloat()
@@ -128,60 +178,73 @@ class PixelRenderer {
         } else 0f
         val camX = engine.cameraX + shakeX
         val camY = engine.cameraY
+        val quality = graphicsQuality
+        val biome = engine.currentLevel.config.biome
 
-        // 1. Smooth Twilight Sky Gradient + Twinkling Stars + Glowing Block Sun
-        drawSkyAndSun25D(targetCanvas, targetWidth, targetHeight, scaleX, scaleY, camX, engine.animTime)
+        // 1. Smooth Biome Sky Gradient + Twinkling Stars + Glowing Block Sun
+        drawSkyAndSun25D(targetCanvas, targetWidth, targetHeight, scaleX, scaleY, camX, engine.animTime, biome)
 
         // 2. 2.5D Volumetric Clouds & Faceted Far Mountains (0.16x)
-        drawClouds25D(targetCanvas, scaleX, scaleY, camX, engine.animTime)
-        drawMountains25D(
-            canvas = targetCanvas,
-            scaleX = scaleX,
-            scaleY = scaleY,
-            scrollX = camX * 0.16f,
-            baseY = 152f,
-            period = 96f,
-            baseHeight = 58f,
-            litColor = PixelPalette.MTN_FAR_LIT,
-            shadeColor = PixelPalette.MTN_FAR_SHADE,
-            snowLit = PixelPalette.MTN_FAR_SNOW_LIT,
-            snowShade = PixelPalette.MTN_FAR_SNOW_SHADE,
-            snowRatio = 0.28f
-        )
+        if (quality != GraphicsQuality.LOW) {
+            drawClouds25D(targetCanvas, scaleX, scaleY, camX, engine.animTime, biome)
+            val isObsidian = biome == LevelBiome.OBSIDIAN_CRAGS
+            drawMountains25D(
+                canvas = targetCanvas,
+                scaleX = scaleX,
+                scaleY = scaleY,
+                scrollX = camX * 0.16f,
+                baseY = 152f - camY * 0.25f,
+                period = 96f,
+                baseHeight = 58f,
+                litColor = if (isObsidian) PixelPalette.OBSIDIAN_MTN_FAR_LIT else PixelPalette.MTN_FAR_LIT,
+                shadeColor = if (isObsidian) PixelPalette.OBSIDIAN_MTN_FAR_SHADE else PixelPalette.MTN_FAR_SHADE,
+                snowLit = if (isObsidian) PixelPalette.OBSIDIAN_MTN_FAR_RIM_LIT else PixelPalette.MTN_FAR_SNOW_LIT,
+                snowShade = if (isObsidian) PixelPalette.OBSIDIAN_MTN_FAR_RIM_SHADE else PixelPalette.MTN_FAR_SNOW_SHADE,
+                snowRatio = if (isObsidian) 0.18f else 0.28f
+            )
 
-        // 3. Midground 2.5D Faceted Peaks (0.34x)
-        drawMountains25D(
-            canvas = targetCanvas,
-            scaleX = scaleX,
-            scaleY = scaleY,
-            scrollX = camX * 0.34f,
-            baseY = 168f,
-            period = 72f,
-            baseHeight = 42f,
-            litColor = PixelPalette.MTN_MID_LIT,
-            shadeColor = PixelPalette.MTN_MID_SHADE,
-            snowLit = PixelPalette.MTN_MID_RIM,
-            snowShade = PixelPalette.MTN_MID_SHADE,
-            snowRatio = 0.08f
-        )
+            // 3. Midground 2.5D Faceted Peaks (0.34x)
+            drawMountains25D(
+                canvas = targetCanvas,
+                scaleX = scaleX,
+                scaleY = scaleY,
+                scrollX = camX * 0.34f,
+                baseY = 168f - camY * 0.45f,
+                period = 72f,
+                baseHeight = 42f,
+                litColor = if (isObsidian) PixelPalette.OBSIDIAN_MTN_MID_LIT else PixelPalette.MTN_MID_LIT,
+                shadeColor = if (isObsidian) PixelPalette.OBSIDIAN_MTN_MID_SHADE else PixelPalette.MTN_MID_SHADE,
+                snowLit = if (isObsidian) PixelPalette.OBSIDIAN_MTN_MID_RIM else PixelPalette.MTN_MID_RIM,
+                snowShade = if (isObsidian) PixelPalette.OBSIDIAN_MTN_MID_SHADE else PixelPalette.MTN_MID_SHADE,
+                snowRatio = 0.08f
+            )
+        }
 
-        // 4. Rolling Foreground Hills & 2.5D Blocky Minecraft Trees (0.60x)
-        drawHillsAndTrees25D(targetCanvas, scaleX, scaleY, camX * 0.60f)
+        // 4. Rolling Foreground Hills & 2.5D Biome Landmarks (Trees vs Basalt Spires) (0.60x)
+        drawHillsAndTrees25D(targetCanvas, scaleX, scaleY, camX * 0.60f, camY * 0.65f, biome)
 
         // 5. Ambient World Glows behind Tiles
-        drawWorldGlows25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
+        if (quality != GraphicsQuality.LOW) {
+            drawWorldGlows25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
+        }
 
-        // 6. 2.5D Extruded Minecraft World Blocks (Top/Right Extrusions + Drop Shadows + 32x32 Front Faces)
-        drawTiles25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
+        // 6. 2.5D Extruded Minecraft World Blocks & Circular Gold Coins
+        drawTiles25D(targetCanvas, engine, scaleX, scaleY, camX, camY, biome)
 
-        // 7. 2.5D Finish Line Beacon & Waving Flag
-        drawFinishLine25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
+        // 6b. Rail-Guided Moving Platforms (visible guide rails + 2.5D basalt/amber shuttles)
+        drawMovingPlatforms25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
 
-        // 8. 2.5D Extruded Shadow Slimes
-        drawSlimes25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
+        // 7a. 2.5D Silver & Golden Gate Back Jambs + Luminous Portal Curtains (behind entities)
+        drawGatesBack25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
+
+        // 8. High-Res 3D Articulated Basic Enemy Warriors (with separate sword attachment)
+        drawBasicEnemies25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
 
         // 9. High-Res 192x152 Articulated 3D Red Dragon + Soft Ground Shadow + Fire Glow
         drawDragonKing25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
+
+        // 9b. 2.5D Silver & Golden Gate Foreground Jambs + Overhead Arch Crowns (Dragon passes through opening)
+        drawGatesFront25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
 
         // 10. Smooth Glowing Fire Cubes, Embers & Soft Smoke Particles
         drawParticles25D(targetCanvas, engine, scaleX, scaleY, camX, camY)
@@ -193,10 +256,11 @@ class PixelRenderer {
         targetWidth: Int,
         targetHeight: Int,
         dragonYawRad: Float? = null,
-        stageCenterXRatio: Float = 0.5f
+        stageCenterXRatio: Float = 0.5f,
+        cosmeticAuraId: String? = null
     ) {
         if (targetWidth <= 0 || targetHeight <= 0) return
-        updateVirtualWidth(targetWidth, targetHeight, allocateBitmap = false)
+        updateVirtualWidth(targetWidth, targetHeight, allocateBitmap = false, targetVirtualHeight = GameConstants.VIRTUAL_HEIGHT)
 
         val scaleX = targetWidth.toFloat() / virtualWidth.toFloat()
         val scaleY = targetHeight.toFloat() / virtualHeight.toFloat()
@@ -217,8 +281,17 @@ class PixelRenderer {
             animTime = engine.animTime
         )
 
-        // 2. High-Res 192x152 3D Red Dragon with interactive 360° Yaw Rotation
-        drawLobbyDragon25D(targetCanvas, engine, scaleX, scaleY, centerX, daisTopY, dragonYawRad)
+        // 2. High-Res 192x152 3D Red Dragon with interactive 360° Yaw Rotation + Cosmetic Aura
+        drawLobbyDragon25D(
+            canvas = targetCanvas,
+            engine = engine,
+            scaleX = scaleX,
+            scaleY = scaleY,
+            centerX = centerX,
+            daisTopY = daisTopY,
+            dragonYawRad = dragonYawRad,
+            cosmeticAuraId = cosmeticAuraId
+        )
     }
 
     private fun drawSkyAndSun25D(
@@ -228,48 +301,60 @@ class PixelRenderer {
         scaleX: Float,
         scaleY: Float,
         camX: Float,
-        animTime: Float
+        animTime: Float,
+        biome: LevelBiome
     ) {
-        if (cachedSkyHeight != targetH) {
+        val isObsidian = biome == LevelBiome.OBSIDIAN_CRAGS
+        if (cachedSkyHeight != targetH || cachedSkyBiome != biome) {
             cachedSkyHeight = targetH
+            cachedSkyBiome = biome
             skyPaint.shader = LinearGradient(
                 0f, 0f, 0f, targetH.toFloat(),
-                PixelPalette.SKY_BANDS,
+                if (isObsidian) PixelPalette.OBSIDIAN_SKY_BANDS else PixelPalette.SKY_BANDS,
                 null,
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawRect(0f, 0f, targetW.toFloat(), targetH.toFloat(), skyPaint)
 
-        // Crisp twinkling block stars in upper twilight sky
-        val starScroll = camX * 0.03f
-        for (i in 0 until 20) {
-            val sx = (((i * 47f + 19f - starScroll) % virtualWidth + virtualWidth) % virtualWidth) * scaleX
-            val sy = ((i * 23 + 7) % 58) * scaleY
-            val twinkle = sin(animTime * 2.5f + i * 1.7f)
-            if (twinkle > 0.05f) {
-                val alpha = ((twinkle * 0.85f + 0.15f) * 220f).toInt().coerceIn(30, 235)
-                fillPaint.color = (alpha shl 24) or (PixelPalette.CLOUD_HIGHLIGHT and 0x00FFFFFF)
-                val sz = (if (twinkle > 0.65f) 1.3f else 0.9f) * scaleX
-                canvas.drawRect(sx - sz * 0.5f, sy - sz * 0.5f, sx + sz * 0.5f, sy + sz * 0.5f, fillPaint)
+        // Crisp twinkling block stars / rising ash embers in upper sky
+        if (graphicsQuality == GraphicsQuality.HIGH) {
+            val starScroll = camX * 0.03f
+            for (i in 0 until 20) {
+                val sx = (((i * 47f + 19f - starScroll) % virtualWidth + virtualWidth) % virtualWidth) * scaleX
+                val sy = ((i * 23 + 7) % 58) * scaleY
+                val twinkle = sin(animTime * 2.5f + i * 1.7f)
+                if (twinkle > 0.05f) {
+                    val alpha = ((twinkle * 0.85f + 0.15f) * 220f).toInt().coerceIn(30, 235)
+                    val tint = if (isObsidian && i % 3 == 0) PixelPalette.OBSIDIAN_SUN_INNER else PixelPalette.CLOUD_HIGHLIGHT
+                    fillPaint.color = (alpha shl 24) or (tint and 0x00FFFFFF)
+                    val sz = (if (twinkle > 0.65f) 1.3f else 0.9f) * scaleX
+                    canvas.drawRect(sx - sz * 0.5f, sy - sz * 0.5f, sx + sz * 0.5f, sy + sz * 0.5f, fillPaint)
+                }
             }
         }
 
         // Minecraft-style glowing square Sun with multi-layer atmospheric bloom
         val sunCx = (virtualWidth - 64f - ((camX * 0.04f) % 36f)) * scaleX
-        val sunCy = 32f * scaleY
-        val sunRadius = 11f * scaleX
+        val sunCy = (if (isObsidian) 40f else 32f) * scaleY
+        val sunRadius = (if (isObsidian) 13f else 11f) * scaleX
 
-        drawSoftGlow25D(canvas, sunCx, sunCy, sunRadius * 3.6f, PixelPalette.SUN_GLOW_WARM, 95)
-        drawSoftGlow25D(canvas, sunCx, sunCy, sunRadius * 2.1f, PixelPalette.SUN_INNER, 130)
+        val halo = if (isObsidian) PixelPalette.OBSIDIAN_SUN_HALO else PixelPalette.SUN_HALO
+        val inner = if (isObsidian) PixelPalette.OBSIDIAN_SUN_INNER else PixelPalette.SUN_INNER
+        val core = if (isObsidian) PixelPalette.OBSIDIAN_SUN_CORE else PixelPalette.SUN_CORE
+
+        if (graphicsQuality != GraphicsQuality.LOW) {
+            drawSoftGlow25D(canvas, sunCx, sunCy, sunRadius * 3.8f, halo, 110)
+            drawSoftGlow25D(canvas, sunCx, sunCy, sunRadius * 2.1f, inner, 135)
+        }
 
         // Outer sun halo square + inner bright sun square + core
-        fillPaint.color = PixelPalette.SUN_HALO
+        fillPaint.color = halo
         canvas.drawRect(sunCx - sunRadius, sunCy - sunRadius, sunCx + sunRadius, sunCy + sunRadius, fillPaint)
-        fillPaint.color = PixelPalette.SUN_INNER
+        fillPaint.color = inner
         val innerR = sunRadius * 0.78f
         canvas.drawRect(sunCx - innerR, sunCy - innerR, sunCx + innerR, sunCy + innerR, fillPaint)
-        fillPaint.color = PixelPalette.SUN_CORE
+        fillPaint.color = core
         val coreR = sunRadius * 0.52f
         canvas.drawRect(sunCx - coreR, sunCy - coreR, sunCx + coreR, sunCy + coreR, fillPaint)
     }
@@ -279,8 +364,15 @@ class PixelRenderer {
         scaleX: Float,
         scaleY: Float,
         camX: Float,
-        animTime: Float
+        animTime: Float,
+        biome: LevelBiome
     ) {
+        val isObsidian = biome == LevelBiome.OBSIDIAN_CRAGS
+        val cLight = if (isObsidian) PixelPalette.OBSIDIAN_CLOUD_LIGHT else PixelPalette.CLOUD_LIGHT
+        val cTop = if (isObsidian) PixelPalette.OBSIDIAN_CLOUD_TOP else PixelPalette.CLOUD_HIGHLIGHT
+        val cMid = if (isObsidian) PixelPalette.OBSIDIAN_CLOUD_MID else PixelPalette.CLOUD_MID
+        val cShadow = if (isObsidian) PixelPalette.OBSIDIAN_CLOUD_SHADOW else PixelPalette.CLOUD_SHADOW
+
         val drift = animTime * 5f
         val scroll = camX * 0.11f + drift
         val span = virtualWidth + 110f
@@ -309,21 +401,21 @@ class PixelRenderer {
                 canvas = canvas,
                 x = sx, y = sy, w = bw, h = bh,
                 dx = ex, dy = ey,
-                frontColor = PixelPalette.CLOUD_LIGHT,
-                topColor = PixelPalette.CLOUD_HIGHLIGHT,
-                sideColor = PixelPalette.CLOUD_MID
+                frontColor = cLight,
+                topColor = cTop,
+                sideColor = cMid
             )
             // Soft cloud underside shadow strip
-            fillPaint.color = PixelPalette.CLOUD_SHADOW
+            fillPaint.color = cShadow
             canvas.drawRect(sx, sy + bh - 2.2f * scaleY, sx + bw, sy + bh, fillPaint)
 
             drawExtrudedBox25D(
                 canvas = canvas,
                 x = cx, y = cy, w = cw, h = ch,
                 dx = ex, dy = ey,
-                frontColor = PixelPalette.CLOUD_LIGHT,
-                topColor = PixelPalette.CLOUD_HIGHLIGHT,
-                sideColor = PixelPalette.CLOUD_MID
+                frontColor = cLight,
+                topColor = cTop,
+                sideColor = cMid
             )
         }
     }
@@ -406,8 +498,11 @@ class PixelRenderer {
         canvas: Canvas,
         scaleX: Float,
         scaleY: Float,
-        scrollX: Float
+        scrollX: Float,
+        hillShiftY: Float = 0f,
+        biome: LevelBiome = LevelBiome.EMERALD_FOOTHILLS
     ) {
+        val isObsidian = biome == LevelBiome.OBSIDIAN_CRAGS
         val hillPeriod = 128f
         val startHill = kotlin.math.floor(scrollX / hillPeriod).toInt() - 1
         val endHill = kotlin.math.ceil((scrollX + virtualWidth) / hillPeriod).toInt() + 1
@@ -423,18 +518,18 @@ class PixelRenderer {
             val phase = ((wx % hillPeriod) + hillPeriod) % hillPeriod
             val norm = (phase - hillPeriod * 0.5f) / (hillPeriod * 0.5f)
             val amp = 18f + (Math.floorMod(hillIdx * 5, 3) * 4f)
-            val topY = (166f - (1f - norm * norm) * amp).coerceIn(128f, virtualHeight.toFloat())
+            val topY = (166f - hillShiftY - (1f - norm * norm) * amp).coerceIn(96f, virtualHeight.toFloat())
             workPath.lineTo(vx * scaleX, topY * scaleY)
             vx += 4f
         }
         workPath.lineTo((virtualWidth + 20f) * scaleX, virtualHeight * scaleY)
         workPath.close()
 
-        fillPaint.color = PixelPalette.HILL_BODY
+        fillPaint.color = if (isObsidian) PixelPalette.OBSIDIAN_HILL_BODY else PixelPalette.HILL_BODY
         canvas.drawPath(workPath, fillPaint)
 
-        // Bright sunlit rim along top of rolling hills
-        strokePaint.color = PixelPalette.HILL_HIGHLIGHT
+        // Bright sunlit rim along top of rolling hills / crags
+        strokePaint.color = if (isObsidian) PixelPalette.OBSIDIAN_HILL_HIGHLIGHT else PixelPalette.HILL_HIGHLIGHT
         strokePaint.strokeWidth = 2.4f * scaleY
         workPath.reset()
         var started = false
@@ -445,7 +540,7 @@ class PixelRenderer {
             val phase = ((wx % hillPeriod) + hillPeriod) % hillPeriod
             val norm = (phase - hillPeriod * 0.5f) / (hillPeriod * 0.5f)
             val amp = 18f + (Math.floorMod(hillIdx * 5, 3) * 4f)
-            val topY = (166f - (1f - norm * norm) * amp).coerceIn(128f, virtualHeight.toFloat())
+            val topY = (166f - hillShiftY - (1f - norm * norm) * amp).coerceIn(96f, virtualHeight.toFloat())
             if (!started) {
                 workPath.moveTo(vx * scaleX, topY * scaleY)
                 started = true
@@ -456,31 +551,77 @@ class PixelRenderer {
         }
         canvas.drawPath(workPath, strokePaint)
 
-        // 2.5D Minecraft-style Blocky Pine & Oak Trees anchored to hills
-        val treeStep = 68f
-        val firstTree = (kotlin.math.floor((scrollX - 28f) / treeStep).toInt()) * treeStep
-        val ex = 2.6f * scaleX
-        val ey = -2.0f * scaleY
-        var tx = firstTree
-        while (tx < scrollX + virtualWidth + 28f) {
-            val screenX = (tx - scrollX) * scaleX
-            val idx = kotlin.math.floor(tx / treeStep).toInt()
-            val cx = tx + 8f
-            val hillIdx = kotlin.math.floor(cx / hillPeriod).toInt()
-            val phase = ((cx % hillPeriod) + hillPeriod) % hillPeriod
-            val norm = (phase - hillPeriod * 0.5f) / (hillPeriod * 0.5f)
-            val amp = 18f + (Math.floorMod(hillIdx * 5, 3) * 4f)
-            val hillTopY = (166f - (1f - norm * norm) * amp).coerceIn(128f, virtualHeight.toFloat()) * scaleY
+        // 2.5D Minecraft-style Landmarks (Trees in Foothills vs Basalt Spires & Ember Columns in Obsidian Crags)
+        if (graphicsQuality != GraphicsQuality.LOW) {
+            val treeStep = 68f
+            val firstTree = (kotlin.math.floor((scrollX - 28f) / treeStep).toInt()) * treeStep
+            val ex = 2.6f * scaleX
+            val ey = -2.0f * scaleY
+            var tx = firstTree
+            while (tx < scrollX + virtualWidth + 28f) {
+                val screenX = (tx - scrollX) * scaleX
+                val idx = kotlin.math.floor(tx / treeStep).toInt()
+                val cx = tx + 8f
+                val hillIdx = kotlin.math.floor(cx / hillPeriod).toInt()
+                val phase = ((cx % hillPeriod) + hillPeriod) % hillPeriod
+                val norm = (phase - hillPeriod * 0.5f) / (hillPeriod * 0.5f)
+                val amp = 18f + (Math.floorMod(hillIdx * 5, 3) * 4f)
+                val hillTopY = (166f - hillShiftY - (1f - norm * norm) * amp).coerceIn(96f, virtualHeight.toFloat()) * scaleY
 
-            when (Math.floorMod(idx, 4)) {
-                0, 3 -> drawBlockTreePine25D(canvas, screenX, hillTopY, scaleX, scaleY, ex, ey)
-                1 -> drawBlockTreeOak25D(canvas, screenX, hillTopY, scaleX, scaleY, ex, ey)
-                else -> drawBlockBush25D(canvas, screenX, hillTopY, scaleX, scaleY, ex, ey)
+                if (isObsidian) {
+                    drawBasaltSpire25D(canvas, screenX, hillTopY, Math.floorMod(idx, 3), scaleX, scaleY, ex, ey)
+                } else {
+                    when (Math.floorMod(idx, 4)) {
+                        0, 3 -> drawBlockTreePine25D(canvas, screenX, hillTopY, scaleX, scaleY, ex, ey)
+                        1 -> drawBlockTreeOak25D(canvas, screenX, hillTopY, scaleX, scaleY, ex, ey)
+                        else -> drawBlockBush25D(canvas, screenX, hillTopY, scaleX, scaleY, ex, ey)
+                    }
+                }
+                tx += treeStep
             }
-            tx += treeStep
         }
         @Suppress("UNUSED_VARIABLE")
         val unused = startHill + endHill
+    }
+
+    private fun drawBasaltSpire25D(
+        canvas: Canvas,
+        baseX: Float,
+        groundY: Float,
+        variant: Int,
+        scaleX: Float,
+        scaleY: Float,
+        ex: Float,
+        ey: Float
+    ) {
+        val h1 = when (variant) {
+            0 -> 20f
+            1 -> 14f
+            else -> 25f
+        }
+        drawExtrudedBox25D(
+            canvas,
+            baseX + 2.5f * scaleX, groundY - h1 * scaleY, 9.5f * scaleX, h1 * scaleY,
+            ex, ey,
+            PixelPalette.OBSIDIAN_BASALT_MID, PixelPalette.OBSIDIAN_BASALT_LIGHT, PixelPalette.OBSIDIAN_BASALT_DARK
+        )
+        drawExtrudedBox25D(
+            canvas,
+            baseX + 4.4f * scaleX, groundY - (h1 + 5.5f) * scaleY, 5.6f * scaleX, 5.5f * scaleY,
+            ex * 0.75f, ey * 0.75f,
+            PixelPalette.OBSIDIAN_BASALT_LIGHT, PixelPalette.OBSIDIAN_MTN_MID_RIM, PixelPalette.OBSIDIAN_BASALT_DARK
+        )
+        // Small ember fissure crystal on basalt spire
+        if (variant != 1) {
+            fillPaint.color = PixelPalette.ASH_RIM
+            canvas.drawRect(
+                baseX + 5.8f * scaleX,
+                groundY - (h1 * 0.55f) * scaleY,
+                baseX + 8.4f * scaleX,
+                groundY - (h1 * 0.55f - 3.2f) * scaleY,
+                fillPaint
+            )
+        }
     }
 
     private fun drawBlockTreePine25D(
@@ -591,15 +732,19 @@ class PixelRenderer {
                 when (tile) {
                     TileType.GEM -> {
                         val pulse = 0.78f + 0.22f * sin(engine.animTime * 4.5f + c * 0.9f)
-                        drawSoftGlow25D(canvas, cx, cy - 2f * scaleY, 13f * scaleX, PixelPalette.GEM_LIGHT, (82 * pulse).toInt())
+                        drawSoftGlow25D(canvas, cx, cy - 1f * scaleY, 12f * scaleX, PixelPalette.DRAGON_GOLD_LIGHT, (78 * pulse).toInt())
                     }
                     TileType.BRAZIER_ON -> {
                         val flicker = 0.8f + 0.2f * sin(engine.animTime * 16f + c)
                         drawSoftGlow25D(canvas, cx, cy - 5f * scaleY, 22f * scaleX, PixelPalette.FIRE_ORANGE, (112 * flicker).toInt())
                     }
+                    TileType.CHECKPOINT_ON -> {
+                        val pulse = 0.76f + 0.24f * sin(engine.animTime * 4.2f + c)
+                        drawSoftGlow25D(canvas, cx, cy - 6f * scaleY, 20f * scaleX, PixelPalette.SHRINE_GLOW, (92 * pulse).toInt())
+                    }
                     TileType.GOAL -> {
                         val pulse = 0.75f + 0.25f * sin(engine.animTime * 3.5f)
-                        drawSoftGlow25D(canvas, cx, cy - 3f * scaleY, 24f * scaleX, PixelPalette.SHRINE_GLOW, (105 * pulse).toInt())
+                        drawSoftGlow25D(canvas, cx, cy - 10f * scaleY, 30f * scaleX, PixelPalette.DRAGON_GOLD_LIGHT, (115 * pulse).toInt())
                     }
                     else -> {}
                 }
@@ -613,11 +758,13 @@ class PixelRenderer {
         scaleX: Float,
         scaleY: Float,
         camX: Float,
-        camY: Float
+        camY: Float,
+        biome: LevelBiome
     ) {
         val ts = GameConstants.TILE_SIZE
         val startCol = (camX / ts - 2f).toInt().coerceAtLeast(0)
         val endCol = ((camX + virtualWidth) / ts + 2f).toInt().coerceAtMost(engine.levelCols - 1)
+        val isObsidian = biome == LevelBiome.OBSIDIAN_CRAGS
 
         val ex = 4.2f * scaleX
         val ey = -3.4f * scaleY
@@ -629,17 +776,17 @@ class PixelRenderer {
             return engine.grid[r][c].solid
         }
 
-        // Pass 1: 2.5D Oblique Top & Right Extrusion Faces + Contact Drop Shadows behind Blocks
+        // Pass 1: 2.5D Oblique Top & Right Extrusion Faces + Contact Drop Shadows behind Solid Blocks
         for (r in 0 until engine.levelRows) {
             val sy = (r * ts - camY) * scaleY
             for (c in startCol..endCol) {
                 val tile = engine.grid[r][c]
-                if (!tile.solid && tile != TileType.GOAL) continue
-                val faceColors = MinecraftBlockTextures.faceColorsFor(tile) ?: continue
+                if (!tile.solid) continue
+                val faceColors = MinecraftBlockTextures.faceColorsFor(tile, biome) ?: continue
                 val sx = (c * ts - camX) * scaleX
 
                 // Ambient drop shadow below floating blocks
-                if (tile.solid && !isSolid(r + 1, c)) {
+                if (shadowsEnabled && !isSolid(r + 1, c)) {
                     fillPaint.color = 0x45140C1C
                     canvas.drawRect(sx + 1.5f * scaleX, sy + tileH, sx + tileW + ex * 0.55f, sy + tileH + 2.8f * scaleY, fillPaint)
                 }
@@ -656,46 +803,58 @@ class PixelRenderer {
             }
         }
 
-        // Pass 2: High-detail 32x32 Minecraft Block Front Faces & Non-solid Props
+        // Pass 2: High-detail 32x32 Minecraft Block Front Faces, Non-solid Props, & Circular Coins
         val frameTick = (engine.animTime * 7f).toInt()
         for (r in 0 until engine.levelRows) {
             val sy = (r * ts - camY) * scaleY
             for (c in startCol..endCol) {
                 val tile = engine.grid[r][c]
-                if (tile == TileType.EMPTY) continue
+                if (tile == TileType.EMPTY ||
+                    tile == TileType.CHECKPOINT_OFF ||
+                    tile == TileType.CHECKPOINT_ON ||
+                    tile == TileType.GOAL
+                ) {
+                    continue
+                }
                 val sx = (c * ts - camX) * scaleX
 
-                val bobY = if (tile == TileType.GEM) {
-                    sin(engine.animTime * 4.2f + c * 0.8f) * 1.6f * scaleY
-                } else 0f
+                if (tile == TileType.GEM) {
+                    val bobY = sin(engine.animTime * 4.2f + c * 0.8f) * 1.5f * scaleY
+                    drawCoin25D(
+                        canvas = canvas,
+                        sx = sx,
+                        sy = sy + bobY,
+                        tileW = tileW,
+                        tileH = tileH,
+                        animTime = engine.animTime,
+                        colIndex = c
+                    )
+                    continue
+                }
 
                 val bmp = when (tile) {
-                    TileType.GRASS_TOP -> MinecraftBlockTextures.grassTop
-                    TileType.DIRT -> MinecraftBlockTextures.dirt
-                    TileType.STONE -> MinecraftBlockTextures.stone
-                    TileType.MOSS_STONE -> MinecraftBlockTextures.mossStone
+                    TileType.GRASS_TOP -> if (isObsidian) MinecraftBlockTextures.obsidianGrassTop else MinecraftBlockTextures.grassTop
+                    TileType.DIRT -> if (isObsidian) MinecraftBlockTextures.obsidianDirt else MinecraftBlockTextures.dirt
+                    TileType.STONE -> if (isObsidian) MinecraftBlockTextures.obsidianStone else MinecraftBlockTextures.stone
+                    TileType.MOSS_STONE -> if (isObsidian) MinecraftBlockTextures.obsidianEmberStone else MinecraftBlockTextures.mossStone
                     TileType.CRATE -> MinecraftBlockTextures.crate
                     TileType.SPIKE -> MinecraftBlockTextures.spike
                     TileType.BRAZIER_OFF -> MinecraftBlockTextures.brazierOff
                     TileType.BRAZIER_ON -> if ((frameTick + c) % 2 == 0) MinecraftBlockTextures.brazierOn1 else MinecraftBlockTextures.brazierOn2
-                    TileType.GEM -> if ((frameTick + c) % 4 == 0) MinecraftBlockTextures.gem2 else MinecraftBlockTextures.gem1
-                    TileType.CHECKPOINT_OFF -> MinecraftBlockTextures.checkpointOff
-                    TileType.CHECKPOINT_ON -> MinecraftBlockTextures.checkpointOn
-                    TileType.GOAL -> MinecraftBlockTextures.goalShrine
-                    TileType.EMPTY -> null
+                    else -> null
                 }
 
                 if (bmp != null) {
                     // Add tiny 0.5px overlap on solid tiles to prevent subpixel hairline seams on scrolling
                     val pad = if (tile.solid) 0.5f else 0f
-                    dstRectF.set(sx - pad, sy + bobY - pad, sx + tileW + pad, sy + bobY + tileH + pad)
+                    dstRectF.set(sx - pad, sy - pad, sx + tileW + pad, sy + tileH + pad)
                     canvas.drawBitmap(bmp, blockSrcRect, dstRectF, blockBitmapPaint)
                 }
             }
         }
     }
 
-    private fun drawFinishLine25D(
+    private fun drawMovingPlatforms25D(
         canvas: Canvas,
         engine: GameEngine,
         scaleX: Float,
@@ -703,84 +862,135 @@ class PixelRenderer {
         camX: Float,
         camY: Float
     ) {
-        val lineVx = engine.finishLineX - camX
-        if (lineVx < -24f || lineVx > virtualWidth + 24f) return
+        if (engine.movingPlatforms.isEmpty()) return
+        val ex = 4.0f * scaleX
+        val ey = -3.2f * scaleY
 
-        val topY = (18f - camY) * scaleY
-        val bottomY = ((engine.levelRows - 2) * GameConstants.TILE_SIZE - camY) * scaleY
-        val sx = lineVx * scaleX
-        val poleW = 3.5f * scaleX
-        val ex = 2.5f * scaleX
-        val ey = -2.0f * scaleY
-        val pulse = 0.72f + 0.28f * sin(engine.animTime * 4.5f)
+        for (mp in engine.movingPlatforms) {
+            // Visible guide rail track across full travel span so motion is always predictable
+            val trackLeft = (mp.minX + mp.width * 0.5f - camX) * scaleX
+            val trackRight = (mp.maxX + mp.width * 0.5f - camX) * scaleX
+            val trackTop = (mp.minY + mp.height * 0.5f - camY) * scaleY
+            val trackBot = (mp.maxY + mp.height * 0.5f - camY) * scaleY
 
-        // Glowing Minecraft Beacon vertical light beam behind the checkered pole
-        fillPaint.color = ((76 * pulse).toInt() shl 24) or (PixelPalette.SHRINE_GLOW and 0x00FFFFFF)
-        canvas.drawRect(sx - 4f * scaleX, 0f, sx + poleW + 4f * scaleX, bottomY, fillPaint)
-        fillPaint.color = ((125 * pulse).toInt() shl 24) or (PixelPalette.DRAGON_GOLD_HIGHLIGHT and 0x00FFFFFF)
-        canvas.drawRect(sx - 1.2f * scaleX, 0f, sx + poleW + 1.2f * scaleX, bottomY, fillPaint)
+            strokePaint.color = 0x993D3856.toInt()
+            strokePaint.strokeWidth = 2.0f * scaleX
+            canvas.drawLine(trackLeft + ex * 0.5f, trackTop + ey * 0.5f, trackRight + ex * 0.5f, trackBot + ey * 0.5f, strokePaint)
 
-        // 2.5D Checkered Finish Pole
-        val segH = 4f * scaleY
-        var y = topY
-        var idx = 0
-        while (y < bottomY) {
-            val h = minOf(segH, bottomY - y)
-            val isLight = (idx and 1) == 0
+            // Endpoint rail anchor rivets
+            fillPaint.color = PixelPalette.OBSIDIAN_MTN_MID_RIM
+            val capR = 2.1f * scaleX
+            canvas.drawRect(trackLeft + ex * 0.5f - capR, trackTop + ey * 0.5f - capR, trackLeft + ex * 0.5f + capR, trackTop + ey * 0.5f + capR, fillPaint)
+            canvas.drawRect(trackRight + ex * 0.5f - capR, trackBot + ey * 0.5f - capR, trackRight + ex * 0.5f + capR, trackBot + ey * 0.5f + capR, fillPaint)
+
+            val sx = (mp.x - camX) * scaleX
+            val sy = (mp.y - camY) * scaleY
+            val pw = mp.width * scaleX
+            val ph = mp.height * scaleY
+
+            // Soft underside shadow
+            if (shadowsEnabled) {
+                fillPaint.color = 0x55140C1C
+                canvas.drawRect(sx + 1f * scaleX, sy + ph, sx + pw + ex * 0.5f, sy + ph + 2.4f * scaleY, fillPaint)
+            }
+
+            // 2.5D Extruded basalt-bronze moving shuttle block
             drawExtrudedBox25D(
                 canvas = canvas,
-                x = sx, y = y, w = poleW, h = h,
-                dx = ex * 0.6f, dy = ey * 0.6f,
-                frontColor = if (isLight) PixelPalette.CLOUD_HIGHLIGHT else PixelPalette.OUTLINE,
+                x = sx,
+                y = sy,
+                w = pw,
+                h = ph,
+                dx = ex,
+                dy = ey,
+                frontColor = PixelPalette.OBSIDIAN_STONE_MID,
                 topColor = PixelPalette.DRAGON_GOLD_LIGHT,
-                sideColor = if (isLight) PixelPalette.STEEL_MID else PixelPalette.OUTLINE
+                sideColor = PixelPalette.OBSIDIAN_STONE_DARK
             )
-            y += segH
-            idx++
+
+            // Luminous amber energy stripe & brass corner rivets
+            fillPaint.color = PixelPalette.ASH_RIM
+            canvas.drawRect(sx + 1.5f * scaleX, sy + ph * 0.38f, sx + pw - 1.5f * scaleX, sy + ph * 0.58f, fillPaint)
+            fillPaint.color = PixelPalette.DRAGON_GOLD_HIGHLIGHT
+            val rSz = 1.6f * scaleX
+            canvas.drawRect(sx + 1.5f * scaleX, sy + 1.4f * scaleY, sx + 1.5f * scaleX + rSz, sy + 1.4f * scaleY + rSz, fillPaint)
+            canvas.drawRect(sx + pw - 1.5f * scaleX - rSz, sy + 1.4f * scaleY, sx + pw - 1.5f * scaleX, sy + 1.4f * scaleY + rSz, fillPaint)
         }
+    }
 
-        // Golden Cube Finial on top with radial glow
-        drawSoftGlow25D(canvas, sx + poleW * 0.5f, topY, 16f * scaleX, PixelPalette.DRAGON_GOLD_LIGHT, (115 * pulse).toInt())
-        drawExtrudedBox25D(
-            canvas = canvas,
-            x = sx - 1.5f * scaleX, y = topY - 4f * scaleY, w = 6.5f * scaleX, h = 5f * scaleY,
-            dx = ex * 0.8f, dy = ey * 0.8f,
-            frontColor = PixelPalette.DRAGON_GOLD_LIGHT,
-            topColor = PixelPalette.DRAGON_GOLD_HIGHLIGHT,
-            sideColor = PixelPalette.DRAGON_GOLD_DARK
-        )
+    private fun drawCoin25D(
+        canvas: Canvas,
+        sx: Float,
+        sy: Float,
+        tileW: Float,
+        tileH: Float,
+        animTime: Float,
+        colIndex: Int
+    ) {
+        val cx = sx + tileW * 0.5f
+        val cy = sy + tileH * 0.48f
+        val radius = minOf(tileW, tileH) * 0.36f
+        val rimOffset = radius * 0.14f
 
-        // Waving 2.5D Crimson & Gold Finish Pennant Flag
-        val wave = sin(engine.animTime * 6f) * 1.1f * scaleY
-        val fx = sx + poleW
-        val fy = topY + 2f * scaleY
-        val fw = 15f * scaleX
-        val fh = 9f * scaleY
+        // 3D lower gold edge shadow (matching Lobby PixelHudIconKind.COIN)
+        fillPaint.color = 0xFF8C5600.toInt()
+        canvas.drawCircle(cx, cy + rimOffset, radius, fillPaint)
 
-        // Dark outline frame + crimson/gold body
-        fillPaint.color = PixelPalette.OUTLINE
-        canvas.drawRect(fx - 1f, fy - 1f, fx + fw + 1f, fy + fh + 1f + abs(wave * 0.5f), fillPaint)
+        // Bright gold coin disc
+        fillPaint.color = 0xFFFFD54F.toInt()
+        canvas.drawCircle(cx, cy, radius * 0.98f, fillPaint)
 
-        // Checkered hoist stripe + crimson field + gold stripe
-        for (col in 0 until 5) {
-            val segX = fx + col * (fw / 5f)
-            val segW = fw / 5f + 0.5f
-            val yWave = if (col >= 2) wave * ((col - 1) / 3f) else 0f
-            if (col == 0) {
-                fillPaint.color = PixelPalette.CLOUD_HIGHLIGHT
-                canvas.drawRect(segX, fy, segX + segW, fy + fh * 0.5f, fillPaint)
-                fillPaint.color = PixelPalette.OUTLINE
-                canvas.drawRect(segX, fy + fh * 0.5f, segX + segW, fy + fh, fillPaint)
-            } else {
-                fillPaint.color = PixelPalette.DRAGON_SCALE_MID
-                canvas.drawRect(segX, fy + yWave, segX + segW, fy + fh + yWave, fillPaint)
-                fillPaint.color = PixelPalette.DRAGON_GOLD_LIGHT
-                canvas.drawRect(segX, fy + fh * 0.34f + yWave, segX + segW, fy + fh * 0.66f + yWave, fillPaint)
+        // Dark outer crisp outline
+        strokePaint.color = PixelPalette.OUTLINE
+        strokePaint.strokeWidth = maxOf(1f, radius * 0.14f)
+        canvas.drawCircle(cx, cy, radius, strokePaint)
+
+        // Inner recessed bright gold ring
+        strokePaint.color = 0xFFFFF3B0.toInt()
+        strokePaint.strokeWidth = maxOf(1f, radius * 0.13f)
+        canvas.drawCircle(cx, cy, radius * 0.72f, strokePaint)
+
+        // Center vertical rounded bar emblem
+        val barW = radius * 0.28f
+        val barH = radius * 0.82f
+        fillPaint.color = 0xFFB36B00.toInt()
+        shadowRectF.set(cx - barW * 0.5f, cy - barH * 0.5f, cx + barW * 0.5f, cy + barH * 0.5f)
+        canvas.drawRoundRect(shadowRectF, barW * 0.4f, barW * 0.4f, fillPaint)
+
+        // Subtle periodic specular glint on upper-left rim
+        val glint = sin(animTime * 4.8f + colIndex * 1.1f)
+        if (glint > 0.35f) {
+            val alpha = ((glint - 0.35f) / 0.65f * 200f).toInt().coerceIn(0, 200)
+            fillPaint.color = (alpha shl 24) or 0x00FFFFFF
+            canvas.drawCircle(cx - radius * 0.38f, cy - radius * 0.38f, radius * 0.16f, fillPaint)
+        }
+    }
+
+    private fun drawGatesBack25D(
+        canvas: Canvas,
+        engine: GameEngine,
+        scaleX: Float,
+        scaleY: Float,
+        camX: Float,
+        camY: Float
+    ) {
+        forEachVisibleGate(engine, camX) { tile, r, c ->
+            when (tile) {
+                TileType.CHECKPOINT_OFF -> drawSilverGateBack25D(
+                    canvas, r, c, activated = false, engine.animTime, scaleX, scaleY, camX, camY
+                )
+                TileType.CHECKPOINT_ON -> drawSilverGateBack25D(
+                    canvas, r, c, activated = true, engine.animTime, scaleX, scaleY, camX, camY
+                )
+                TileType.GOAL -> drawGoldenGateBack25D(
+                    canvas, r, c, engine.animTime, scaleX, scaleY, camX, camY
+                )
+                else -> {}
             }
         }
     }
 
-    private fun drawSlimes25D(
+    private fun drawGatesFront25D(
         canvas: Canvas,
         engine: GameEngine,
         scaleX: Float,
@@ -788,58 +998,397 @@ class PixelRenderer {
         camX: Float,
         camY: Float
     ) {
-        val ex = 3.2f * scaleX
-        val ey = -2.4f * scaleY
-        for (slime in engine.slimes) {
-            if (!slime.alive) continue
-            val bounce = abs(sin(engine.animTime * 5.2f + slime.id))
-            val squashY = 1f - bounce * 0.14f
-            val stretchX = 1f + bounce * 0.10f
+        forEachVisibleGate(engine, camX) { tile, r, c ->
+            when (tile) {
+                TileType.CHECKPOINT_OFF -> drawSilverGateFront25D(
+                    canvas, r, c, activated = false, engine.animTime, scaleX, scaleY, camX, camY
+                )
+                TileType.CHECKPOINT_ON -> drawSilverGateFront25D(
+                    canvas, r, c, activated = true, engine.animTime, scaleX, scaleY, camX, camY
+                )
+                TileType.GOAL -> drawGoldenGateFront25D(
+                    canvas, r, c, engine.animTime, scaleX, scaleY, camX, camY
+                )
+                else -> {}
+            }
+        }
+    }
 
-            val baseW = 14f * stretchX * scaleX
-            val baseH = 10.5f * squashY * scaleY
-            val sx = (slime.x - camX + 7f - 7f * stretchX) * scaleX
-            val sy = (slime.y - camY + 10.5f * (1f - squashY)) * scaleY
+    private inline fun forEachVisibleGate(
+        engine: GameEngine,
+        camX: Float,
+        onGate: (TileType, Int, Int) -> Unit
+    ) {
+        val ts = GameConstants.TILE_SIZE
+        val startCol = (camX / ts - 3f).toInt().coerceAtLeast(0)
+        val endCol = ((camX + virtualWidth) / ts + 3f).toInt().coerceAtMost(engine.levelCols - 1)
+        var drewGoalGate = false
 
-            // Soft contact shadow
-            fillPaint.color = 0x55140C1C
-            shadowRectF.set(sx + 1f * scaleX, sy + baseH - 1f * scaleY, sx + baseW + ex * 0.7f, sy + baseH + 2f * scaleY)
-            canvas.drawOval(shadowRectF, fillPaint)
+        for (r in 0 until engine.levelRows) {
+            for (c in startCol..endCol) {
+                val tile = engine.grid[r][c]
+                if (tile == TileType.CHECKPOINT_OFF || tile == TileType.CHECKPOINT_ON) {
+                    onGate(tile, r, c)
+                } else if (tile == TileType.GOAL) {
+                    drewGoalGate = true
+                    onGate(tile, r, c)
+                }
+            }
+        }
+        if (!drewGoalGate && engine.finishLineCol in startCol..endCol) {
+            onGate(TileType.GOAL, engine.levelRows - 3, engine.finishLineCol)
+        }
+    }
 
-            // 2.5D Minecraft-style Shadow Slime Cube (outer jelly + inner darker core + glowing eyes)
-            drawExtrudedBox25D(
-                canvas = canvas,
-                x = sx, y = sy, w = baseW, h = baseH,
-                dx = ex, dy = ey,
-                frontColor = PixelPalette.SLIME_LIGHT,
-                topColor = PixelPalette.SLIME_HIGHLIGHT,
-                sideColor = PixelPalette.SLIME_MID
+    private fun drawSilverGateBack25D(
+        canvas: Canvas,
+        gateRow: Int,
+        gateCol: Int,
+        activated: Boolean,
+        animTime: Float,
+        scaleX: Float,
+        scaleY: Float,
+        camX: Float,
+        camY: Float
+    ) {
+        val ts = GameConstants.TILE_SIZE
+        val tileLeftX = (gateCol * ts - camX) * scaleX
+        val groundY = ((gateRow + 1) * ts - camY) * scaleY
+        val gateH = 38f * scaleY
+        val pillarW = 3.8f * scaleX
+        val lintelH = 5.0f * scaleY
+        val ex = 2.6f * scaleX
+        val ey = -2.0f * scaleY
+
+        // Z-depth span across the pathway so Dragon passes BETWEEN Back Jamb and Front Jamb
+        val backX = tileLeftX + 10.6f * scaleX
+        val backGroundY = groundY - 3.6f * scaleY
+        val backTopY = backGroundY - gateH
+        val frontX = tileLeftX + 1.2f * scaleX
+        val frontGroundY = groundY + 1.8f * scaleY
+        val frontTopY = frontGroundY - gateH
+
+        // Threshold stone sill across pathway floor
+        workPath.reset()
+        workPath.moveTo(frontX, frontGroundY)
+        workPath.lineTo(backX + pillarW, backGroundY)
+        workPath.lineTo(backX + pillarW + ex * 0.6f, backGroundY - 1.8f * scaleY)
+        workPath.lineTo(frontX + ex * 0.6f, frontGroundY - 1.8f * scaleY)
+        workPath.close()
+        fillPaint.color = PixelPalette.STONE_MID
+        canvas.drawPath(workPath, fillPaint)
+
+        // Rear 2.5D Plinth + Silver Pillar (drawn behind the Dragon)
+        val pillarFront = if (activated) PixelPalette.STEEL_BRIGHT else PixelPalette.STEEL_LIGHT
+        val pillarSide = if (activated) PixelPalette.STEEL_MID else PixelPalette.STEEL_DARK
+        drawExtrudedBox25D(
+            canvas, backX - 0.8f * scaleX, backGroundY - 3.6f * scaleY, pillarW + 1.8f * scaleX, 3.6f * scaleY,
+            ex * 0.8f, ey * 0.8f, PixelPalette.STONE_MID, PixelPalette.STONE_HIGHLIGHT, PixelPalette.STONE_DARK
+        )
+        drawExtrudedBox25D(
+            canvas, backX, backTopY + lintelH, pillarW, gateH - lintelH - 3.6f * scaleY,
+            ex, ey, pillarFront, PixelPalette.STEEL_BRIGHT, pillarSide
+        )
+
+        // Luminous Portal Curtain spanning the Z-depth archway opening (Dragon walks in front of back half)
+        workPath.reset()
+        workPath.moveTo(frontX + pillarW * 0.5f, frontTopY + lintelH)
+        workPath.lineTo(backX + pillarW * 0.4f, backTopY + lintelH)
+        workPath.lineTo(backX + pillarW * 0.4f, backGroundY - 1.5f * scaleY)
+        workPath.lineTo(frontX + pillarW * 0.5f, frontGroundY - 1.5f * scaleY)
+        workPath.close()
+        if (activated) {
+            val pulse = 0.72f + 0.28f * sin(animTime * 5.2f + gateCol)
+            val portalAlpha = (128 * pulse).toInt().coerceIn(55, 148)
+            fillPaint.color = (portalAlpha shl 24) or (PixelPalette.SHRINE_GLOW and 0x00FFFFFF)
+            canvas.drawPath(workPath, fillPaint)
+
+            // Skyward beacon shimmer above the activated Silver Gate
+            fillPaint.color = ((52 * pulse).toInt() shl 24) or (PixelPalette.SHRINE_GLOW and 0x00FFFFFF)
+            canvas.drawRect(backX - 2f * scaleX, backTopY - 26f * scaleY, backX + pillarW + 2f * scaleX, backTopY, fillPaint)
+        } else {
+            fillPaint.color = 0x2A929EB8
+            canvas.drawPath(workPath, fillPaint)
+        }
+    }
+
+    private fun drawSilverGateFront25D(
+        canvas: Canvas,
+        gateRow: Int,
+        gateCol: Int,
+        activated: Boolean,
+        animTime: Float,
+        scaleX: Float,
+        scaleY: Float,
+        camX: Float,
+        camY: Float
+    ) {
+        val ts = GameConstants.TILE_SIZE
+        val tileLeftX = (gateCol * ts - camX) * scaleX
+        val groundY = ((gateRow + 1) * ts - camY) * scaleY
+        val gateH = 38f * scaleY
+        val pillarW = 3.8f * scaleX
+        val lintelH = 5.0f * scaleY
+        val ex = 2.6f * scaleX
+        val ey = -2.0f * scaleY
+
+        val backX = tileLeftX + 10.6f * scaleX
+        val backGroundY = groundY - 3.6f * scaleY
+        val backTopY = backGroundY - gateH
+        val frontX = tileLeftX + 1.2f * scaleX
+        val frontGroundY = groundY + 1.8f * scaleY
+        val frontTopY = frontGroundY - gateH
+
+        val pillarFront = if (activated) PixelPalette.STEEL_BRIGHT else PixelPalette.STEEL_LIGHT
+        val pillarSide = if (activated) PixelPalette.STEEL_MID else PixelPalette.STEEL_DARK
+
+        // Foreground 2.5D Plinth + Silver Pillar (rendered in front of Dragon as it enters)
+        drawExtrudedBox25D(
+            canvas, frontX - 0.9f * scaleX, frontGroundY - 3.6f * scaleY, pillarW + 1.8f * scaleX, 3.6f * scaleY,
+            ex * 0.8f, ey * 0.8f, PixelPalette.STONE_MID, PixelPalette.STONE_HIGHLIGHT, PixelPalette.STONE_DARK
+        )
+        drawExtrudedBox25D(
+            canvas, frontX, frontTopY + lintelH, pillarW, gateH - lintelH - 3.6f * scaleY,
+            ex, ey, pillarFront, PixelPalette.STEEL_BRIGHT, pillarSide
+        )
+
+        // Overhead 2.5D Archway Lintel spanning from Front Pillar up-right to Back Pillar
+        // Top sunlit face
+        workPath.reset()
+        workPath.moveTo(frontX - 1.2f * scaleX, frontTopY)
+        workPath.lineTo(backX + pillarW + 1.2f * scaleX, backTopY)
+        workPath.lineTo(backX + pillarW + 1.2f * scaleX + ex, backTopY + ey)
+        workPath.lineTo(frontX - 1.2f * scaleX + ex, frontTopY + ey)
+        workPath.close()
+        fillPaint.color = PixelPalette.STEEL_BRIGHT
+        canvas.drawPath(workPath, fillPaint)
+
+        // Front sloped lintel beam
+        workPath.reset()
+        workPath.moveTo(frontX - 1.2f * scaleX, frontTopY)
+        workPath.lineTo(backX + pillarW + 1.2f * scaleX, backTopY)
+        workPath.lineTo(backX + pillarW + 1.2f * scaleX, backTopY + lintelH)
+        workPath.lineTo(frontX - 1.2f * scaleX, frontTopY + lintelH)
+        workPath.close()
+        fillPaint.color = if (activated) PixelPalette.STEEL_LIGHT else PixelPalette.STEEL_MID
+        canvas.drawPath(workPath, fillPaint)
+
+        // Crown Checkpoint Crystal centered over archway
+        val gemW = 4.6f * scaleX
+        val gemH = 4.4f * scaleY
+        val gemX = (frontX + backX + pillarW) * 0.5f - gemW * 0.5f
+        val gemY = (frontTopY + backTopY) * 0.5f - gemH * 0.85f
+        drawExtrudedBox25D(
+            canvas, gemX, gemY, gemW, gemH,
+            ex * 0.7f, ey * 0.7f,
+            if (activated) PixelPalette.SHRINE_GLOW else PixelPalette.STEEL_MID,
+            if (activated) PixelPalette.GEM_WHITE else PixelPalette.STEEL_LIGHT,
+            if (activated) PixelPalette.DRAGON_GOLD_LIGHT else PixelPalette.STONE_DARK
+        )
+        if (activated) {
+            val pulse = 0.75f + 0.25f * sin(animTime * 5.2f + gateCol)
+            drawSoftGlow25D(
+                canvas,
+                gemX + gemW * 0.5f,
+                gemY + gemH * 0.5f,
+                12f * scaleX,
+                PixelPalette.SHRINE_GLOW,
+                (140 * pulse).toInt()
             )
-            // Dark inner core cube (authentic Minecraft slime core look!)
-            fillPaint.color = PixelPalette.SLIME_DARK
-            canvas.drawRect(
-                sx + baseW * 0.18f,
-                sy + baseH * 0.22f,
-                sx + baseW * 0.82f,
-                sy + baseH * 0.84f,
-                fillPaint
-            )
-            // Crisp dark border around slime front
-            strokePaint.color = PixelPalette.OUTLINE
-            strokePaint.strokeWidth = 1.1f * scaleX
-            canvas.drawRect(sx, sy, sx + baseW, sy + baseH, strokePaint)
+        }
+    }
 
-            // Facing-directional glowing crimson Minecraft eyes
-            val lookDir = if (slime.vx >= 0f) 1f else -1f
-            val eyeSize = 2.2f * scaleX
-            val eyeY = sy + baseH * 0.34f
-            val centerX = sx + baseW * 0.5f + lookDir * baseW * 0.10f
-            fillPaint.color = PixelPalette.RUBY_GLOW
-            canvas.drawRect(centerX - eyeSize * 1.45f, eyeY, centerX - eyeSize * 0.45f, eyeY + eyeSize, fillPaint)
-            canvas.drawRect(centerX + eyeSize * 0.45f, eyeY, centerX + eyeSize * 1.45f, eyeY + eyeSize, fillPaint)
-            fillPaint.color = PixelPalette.FIRE_WHITE
-            canvas.drawRect(centerX - eyeSize * 1.35f, eyeY + 0.3f * scaleY, centerX - eyeSize * 0.9f, eyeY + eyeSize * 0.5f, fillPaint)
-            canvas.drawRect(centerX + eyeSize * 0.55f, eyeY + 0.3f * scaleY, centerX + eyeSize * 1.0f, eyeY + eyeSize * 0.5f, fillPaint)
+    private fun drawGoldenGateBack25D(
+        canvas: Canvas,
+        gateRow: Int,
+        gateCol: Int,
+        animTime: Float,
+        scaleX: Float,
+        scaleY: Float,
+        camX: Float,
+        camY: Float
+    ) {
+        val ts = GameConstants.TILE_SIZE
+        val tileLeftX = (gateCol * ts - camX) * scaleX
+        val groundY = ((gateRow + 1) * ts - camY) * scaleY
+        val gateH = 50f * scaleY
+        val pillarW = 4.4f * scaleX
+        val crownH = 6.2f * scaleY
+        val ex = 3.4f * scaleX
+        val ey = -2.6f * scaleY
+        val pulse = 0.74f + 0.26f * sin(animTime * 4.2f)
+
+        val backX = tileLeftX + 11.4f * scaleX
+        val backGroundY = groundY - 4.0f * scaleY
+        val backTopY = backGroundY - gateH
+        val frontX = tileLeftX + 0.4f * scaleX
+        val frontGroundY = groundY + 2.0f * scaleY
+        val frontTopY = frontGroundY - gateH
+
+        // Skyward Golden Victory Beacon Beam
+        fillPaint.color = ((55 * pulse).toInt() shl 24) or (PixelPalette.DRAGON_GOLD_LIGHT and 0x00FFFFFF)
+        canvas.drawRect(frontX - 1f * scaleX, 0f, backX + pillarW + 3f * scaleX, groundY, fillPaint)
+
+        // Carved Golden Threshold Sill
+        workPath.reset()
+        workPath.moveTo(frontX, frontGroundY)
+        workPath.lineTo(backX + pillarW, backGroundY)
+        workPath.lineTo(backX + pillarW + ex * 0.7f, backGroundY - 2.2f * scaleY)
+        workPath.lineTo(frontX + ex * 0.7f, frontGroundY - 2.2f * scaleY)
+        workPath.close()
+        fillPaint.color = PixelPalette.DRAGON_GOLD_DARK
+        canvas.drawPath(workPath, fillPaint)
+
+        // Rear Golden Pedestal + Rear Pillar (behind Dragon)
+        drawExtrudedBox25D(
+            canvas, backX - 1.0f * scaleX, backGroundY - 4.5f * scaleY, pillarW + 2.2f * scaleX, 4.5f * scaleY,
+            ex * 0.9f, ey * 0.9f, PixelPalette.DRAGON_GOLD_DARK, PixelPalette.DRAGON_GOLD_LIGHT, PixelPalette.OUTLINE
+        )
+        drawExtrudedBox25D(
+            canvas, backX, backTopY + crownH, pillarW, gateH - crownH - 4.5f * scaleY,
+            ex, ey, PixelPalette.DRAGON_GOLD_LIGHT, PixelPalette.DRAGON_GOLD_HIGHLIGHT, PixelPalette.DRAGON_GOLD_DARK
+        )
+
+        // Luminous Golden-Cyan Portal Curtain inside the Golden Gate
+        workPath.reset()
+        workPath.moveTo(frontX + pillarW * 0.5f, frontTopY + crownH)
+        workPath.lineTo(backX + pillarW * 0.4f, backTopY + crownH)
+        workPath.lineTo(backX + pillarW * 0.4f, backGroundY - 1.5f * scaleY)
+        workPath.lineTo(frontX + pillarW * 0.5f, frontGroundY - 1.5f * scaleY)
+        workPath.close()
+        fillPaint.color = ((140 * pulse).toInt() shl 24) or (PixelPalette.SHRINE_GLOW and 0x00FFFFFF)
+        canvas.drawPath(workPath, fillPaint)
+
+        fillPaint.color = ((125 * pulse).toInt() shl 24) or (PixelPalette.DRAGON_GOLD_HIGHLIGHT and 0x00FFFFFF)
+        canvas.drawRect(frontX + pillarW * 0.8f, backTopY + crownH + 2f * scaleY, backX, backGroundY, fillPaint)
+    }
+
+    private fun drawGoldenGateFront25D(
+        canvas: Canvas,
+        gateRow: Int,
+        gateCol: Int,
+        animTime: Float,
+        scaleX: Float,
+        scaleY: Float,
+        camX: Float,
+        camY: Float
+    ) {
+        val ts = GameConstants.TILE_SIZE
+        val tileLeftX = (gateCol * ts - camX) * scaleX
+        val groundY = ((gateRow + 1) * ts - camY) * scaleY
+        val gateH = 50f * scaleY
+        val pillarW = 4.4f * scaleX
+        val crownH = 6.2f * scaleY
+        val ex = 3.4f * scaleX
+        val ey = -2.6f * scaleY
+        val pulse = 0.74f + 0.26f * sin(animTime * 4.2f)
+
+        val backX = tileLeftX + 11.4f * scaleX
+        val backGroundY = groundY - 4.0f * scaleY
+        val backTopY = backGroundY - gateH
+        val frontX = tileLeftX + 0.4f * scaleX
+        val frontGroundY = groundY + 2.0f * scaleY
+        val frontTopY = frontGroundY - gateH
+
+        // Foreground Golden Pedestal + Foreground Pillar (in front of Dragon as it crosses)
+        drawExtrudedBox25D(
+            canvas, frontX - 1.0f * scaleX, frontGroundY - 4.5f * scaleY, pillarW + 2.2f * scaleX, 4.5f * scaleY,
+            ex * 0.9f, ey * 0.9f, PixelPalette.DRAGON_GOLD_DARK, PixelPalette.DRAGON_GOLD_LIGHT, PixelPalette.OUTLINE
+        )
+        drawExtrudedBox25D(
+            canvas, frontX, frontTopY + crownH, pillarW, gateH - crownH - 4.5f * scaleY,
+            ex, ey, PixelPalette.DRAGON_GOLD_LIGHT, PixelPalette.DRAGON_GOLD_HIGHLIGHT, PixelPalette.DRAGON_GOLD_DARK
+        )
+
+        // Grand Stepped Golden Crown Archway connecting Front & Back Pillars overhead
+        workPath.reset()
+        workPath.moveTo(frontX - 1.6f * scaleX, frontTopY)
+        workPath.lineTo(backX + pillarW + 1.6f * scaleX, backTopY)
+        workPath.lineTo(backX + pillarW + 1.6f * scaleX + ex, backTopY + ey)
+        workPath.lineTo(frontX - 1.6f * scaleX + ex, frontTopY + ey)
+        workPath.close()
+        fillPaint.color = PixelPalette.DRAGON_GOLD_HIGHLIGHT
+        canvas.drawPath(workPath, fillPaint)
+
+        workPath.reset()
+        workPath.moveTo(frontX - 1.6f * scaleX, frontTopY)
+        workPath.lineTo(backX + pillarW + 1.6f * scaleX, backTopY)
+        workPath.lineTo(backX + pillarW + 1.6f * scaleX, backTopY + crownH)
+        workPath.lineTo(frontX - 1.6f * scaleX, frontTopY + crownH)
+        workPath.close()
+        fillPaint.color = PixelPalette.DRAGON_GOLD_LIGHT
+        canvas.drawPath(workPath, fillPaint)
+
+        // Radiant Dragon Crest Core atop the Golden Gate
+        val crestW = 5.6f * scaleX
+        val crestH = 5.6f * scaleY
+        val crestCx = (frontX + backX + pillarW) * 0.5f
+        val crestCy = (frontTopY + backTopY) * 0.5f - 4.4f * scaleY
+        drawSoftGlow25D(canvas, crestCx, crestCy, 18f * scaleX, PixelPalette.DRAGON_GOLD_LIGHT, (130 * pulse).toInt())
+        drawExtrudedBox25D(
+            canvas, crestCx - crestW * 0.5f, crestCy - crestH * 0.5f, crestW, crestH,
+            ex * 0.7f, ey * 0.7f, PixelPalette.SHRINE_GLOW, PixelPalette.GEM_WHITE, PixelPalette.DRAGON_GOLD_DARK
+        )
+    }
+
+    private fun drawBasicEnemies25D(
+        canvas: Canvas,
+        engine: GameEngine,
+        scaleX: Float,
+        scaleY: Float,
+        camX: Float,
+        camY: Float
+    ) {
+        for (enemy in engine.enemies) {
+            if (enemy.x + 48f < camX || enemy.x - 48f > camX + virtualWidth) continue
+
+            // Soft ground contact shadow beneath the armored warrior
+            if (shadowsEnabled) {
+                val cx = (enemy.x + enemy.width * 0.5f - camX) * scaleX
+                val cy = (enemy.y + enemy.height - camY) * scaleY
+                val rx = (if (enemy.alive) 8.5f else 13f) * scaleX
+                fillPaint.color = 0x6A140C1C
+                shadowRectF.set(cx - rx, cy - 1.5f * scaleY, cx + rx, cy + 2.2f * scaleY)
+                canvas.drawOval(shadowRectF, fillPaint)
+            }
+
+            val hitFlash = (enemy.hitFlashTimer / 0.18f).coerceIn(0f, 1f)
+            val hiPixels = basicEnemyRasterizer.rasterizeHighRes(
+                pose = enemy.animPlayer.pose,
+                facingRight = enemy.facingRight,
+                hitFlashAmount = hitFlash
+            )
+            hiEnemyBitmap.setPixels(
+                hiPixels, 0, VoxelBasicEnemyRasterizer.HI_W, 0, 0,
+                VoxelBasicEnemyRasterizer.HI_W, VoxelBasicEnemyRasterizer.HI_H
+            )
+
+            val vx = enemy.x + enemy.width * 0.5f - VoxelBasicEnemyRasterizer.ANCHOR_X
+            val vy = enemy.y + enemy.height - VoxelBasicEnemyRasterizer.ANCHOR_Y
+            dstRectF.set(
+                vx = vx,
+                vy = vy,
+                vw = VoxelBasicEnemyRasterizer.SCRATCH_W.toFloat(),
+                vh = VoxelBasicEnemyRasterizer.SCRATCH_H.toFloat(),
+                camX = camX,
+                camY = camY,
+                scaleX = scaleX,
+                scaleY = scaleY
+            )
+            canvas.drawBitmap(hiEnemyBitmap, enemyHiSrcRect, dstRectF, dragonBitmapPaint)
+
+            // Subtle compact HP indicator above injured living warriors
+            if (enemy.alive && enemy.hp < enemy.maxHp) {
+                val barW = 14f * scaleX
+                val barH = 2.0f * scaleY
+                val bx = (enemy.x + enemy.width * 0.5f - camX) * scaleX - barW * 0.5f
+                val by = (enemy.y - 5f - camY) * scaleY
+                fillPaint.color = 0xAA140C1C.toInt()
+                canvas.drawRect(bx - 0.8f * scaleX, by - 0.8f * scaleY, bx + barW + 0.8f * scaleX, by + barH + 0.8f * scaleY, fillPaint)
+                fillPaint.color = PixelPalette.FIRE_RED
+                val fillW = barW * (enemy.hp.toFloat() / enemy.maxHp.toFloat()).coerceIn(0f, 1f)
+                canvas.drawRect(bx, by, bx + fillW, by + barH, fillPaint)
+            }
         }
     }
 
@@ -854,7 +1403,7 @@ class PixelRenderer {
         if (engine.isDead) return
 
         // Soft elliptical ground shadow when grounded
-        if (engine.onGround) {
+        if (shadowsEnabled && engine.onGround) {
             val cx = (engine.dragonX + GameConstants.DRAGON_WIDTH * 0.5f - camX) * scaleX
             val cy = (engine.dragonY + GameConstants.DRAGON_HEIGHT - camY) * scaleY
             fillPaint.color = 0x6A140C1C
@@ -872,10 +1421,12 @@ class PixelRenderer {
         val mouthScreenX = (engine.dragonX + mouthOffsetScratch[0] - camX) * scaleX
         val mouthScreenY = (engine.dragonY + mouthOffsetScratch[1] - camY) * scaleY
 
-        if (isFireBlast) {
-            drawSoftGlow25D(canvas, mouthScreenX, mouthScreenY, 19f * scaleX, PixelPalette.FIRE_ORANGE, 128)
-        } else if (isMouthOpen) {
-            drawSoftGlow25D(canvas, mouthScreenX, mouthScreenY, 9f * scaleX, PixelPalette.FIRE_YELLOW, 64)
+        if (graphicsQuality != GraphicsQuality.LOW) {
+            if (isFireBlast) {
+                drawSoftGlow25D(canvas, mouthScreenX, mouthScreenY, 19f * scaleX, PixelPalette.FIRE_ORANGE, 128)
+            } else if (isMouthOpen) {
+                drawSoftGlow25D(canvas, mouthScreenX, mouthScreenY, 9f * scaleX, PixelPalette.FIRE_YELLOW, 64)
+            }
         }
 
         // Rasterize crisp 4x high-resolution 192x152 3D voxel Red Dragon and blit smoothly
@@ -903,34 +1454,36 @@ class PixelRenderer {
         camY: Float
     ) {
         // Pass 1: Smooth radial glows behind flames & sparks
-        for (i in engine.particles.indices) {
-            val p = engine.particles[i]
-            if (!p.active) continue
-            if (p.kind == ParticleKind.FLAME && (i and 1) == 0) {
-                val progress = (p.life / p.maxLife).coerceIn(0f, 1f)
-                val alpha = ((1f - progress) * 76f).toInt().coerceIn(0, 76)
-                if (alpha > 8) {
-                    drawSoftGlow25D(
-                        canvas,
-                        (p.x + p.size * 0.5f - camX) * scaleX,
-                        (p.y + p.size * 0.5f - camY) * scaleY,
-                        9f * scaleX,
-                        PixelPalette.FIRE_ORANGE,
-                        alpha
-                    )
-                }
-            } else if (p.kind == ParticleKind.AMBIENT_SPARK) {
-                val progress = (p.life / p.maxLife).coerceIn(0f, 1f)
-                val alpha = ((1f - progress) * 56f).toInt().coerceIn(0, 56)
-                if (alpha > 6) {
-                    drawSoftGlow25D(
-                        canvas,
-                        (p.x - camX) * scaleX,
-                        (p.y - camY) * scaleY,
-                        6f * scaleX,
-                        PixelPalette.FIRE_YELLOW,
-                        alpha
-                    )
+        if (graphicsQuality == GraphicsQuality.HIGH) {
+            for (i in engine.particles.indices) {
+                val p = engine.particles[i]
+                if (!p.active) continue
+                if (p.kind == ParticleKind.FLAME && (i and 1) == 0) {
+                    val progress = (p.life / p.maxLife).coerceIn(0f, 1f)
+                    val alpha = ((1f - progress) * 76f).toInt().coerceIn(0, 76)
+                    if (alpha > 8) {
+                        drawSoftGlow25D(
+                            canvas,
+                            (p.x + p.size * 0.5f - camX) * scaleX,
+                            (p.y + p.size * 0.5f - camY) * scaleY,
+                            9f * scaleX,
+                            PixelPalette.FIRE_ORANGE,
+                            alpha
+                        )
+                    }
+                } else if (p.kind == ParticleKind.AMBIENT_SPARK) {
+                    val progress = (p.life / p.maxLife).coerceIn(0f, 1f)
+                    val alpha = ((1f - progress) * 56f).toInt().coerceIn(0, 56)
+                    if (alpha > 6) {
+                        drawSoftGlow25D(
+                            canvas,
+                            (p.x - camX) * scaleX,
+                            (p.y - camY) * scaleY,
+                            6f * scaleX,
+                            PixelPalette.FIRE_YELLOW,
+                            alpha
+                        )
+                    }
                 }
             }
         }
@@ -1126,17 +1679,30 @@ class PixelRenderer {
         scaleY: Float,
         centerX: Float,
         daisTopY: Float,
-        dragonYawRad: Float? = null
+        dragonYawRad: Float? = null,
+        cosmeticAuraId: String? = null
     ) {
-        // Multi-layer realistic ground contact shadow on top of the 2.5D hero podium
+        val hasEmberAura = cosmeticAuraId == "cosmetic_ember_aura"
         val cx = centerX * scaleX
-        val cy = (daisTopY - 3f) * scaleY
-        fillPaint.color = 0x550C0A12
-        shadowRectF.set(cx - 34f * scaleX, cy - 5.5f * scaleY, cx + 34f * scaleX, cy + 6.5f * scaleY)
-        canvas.drawOval(shadowRectF, fillPaint)
-        fillPaint.color = 0x990A0810.toInt()
-        shadowRectF.set(cx - 22f * scaleX, cy - 3.2f * scaleY, cx + 22f * scaleX, cy + 3.8f * scaleY)
-        canvas.drawOval(shadowRectF, fillPaint)
+
+        // Optional Ember Flare Aura halo & orbiting embers behind the 3D Red Dragon
+        if (hasEmberAura) {
+            val auraCy = (daisTopY - 54f) * scaleY
+            val pulse = 0.92f + 0.08f * sin(engine.animTime * 4.0f)
+            drawSoftGlow25D(canvas, cx, auraCy, 66f * scaleX * pulse, PixelPalette.FIRE_ORANGE, 120)
+            drawSoftGlow25D(canvas, cx, auraCy, 42f * scaleX * pulse, PixelPalette.FIRE_YELLOW, 105)
+        }
+
+        // Multi-layer realistic ground contact shadow on top of the 2.5D hero podium
+        if (shadowsEnabled) {
+            val cy = (daisTopY - 3f) * scaleY
+            fillPaint.color = 0x550C0A12
+            shadowRectF.set(cx - 34f * scaleX, cy - 5.5f * scaleY, cx + 34f * scaleX, cy + 6.5f * scaleY)
+            canvas.drawOval(shadowRectF, fillPaint)
+            fillPaint.color = 0x990A0810.toInt()
+            shadowRectF.set(cx - 22f * scaleX, cy - 3.2f * scaleY, cx + 22f * scaleX, cy + 3.8f * scaleY)
+            canvas.drawOval(shadowRectF, fillPaint)
+        }
 
         // Subtle warm fire shimmer at mouth during idle breathing cycle, rotated with dragon yaw
         val effectiveYaw = dragonYawRad ?: VoxelDragonRasterizer.HERO_YAW
@@ -1170,6 +1736,20 @@ class PixelRenderer {
             camX = 0f, camY = 0f, scaleX = scaleX, scaleY = scaleY
         )
         canvas.drawBitmap(hiDragonBitmap, dragonHiSrcRect, dstRectF, dragonBitmapPaint)
+
+        // Rising golden ember cubes in foreground when Ember Flare Aura cosmetic is active
+        if (hasEmberAura) {
+            for (i in 0 until 8) {
+                val phase = (engine.animTime * 0.55f + i * 0.125f) % 1f
+                val angle = i * 0.92f + engine.animTime * 1.4f
+                val ex = (centerX + cos(angle) * (24f + (i % 3) * 10f)) * scaleX
+                val ey = (daisTopY - 12f - phase * 92f) * scaleY
+                val sz = (2.8f - phase * 1.6f).coerceAtLeast(1.1f) * scaleX
+                val alpha = ((1f - phase) * 230f).toInt().coerceIn(0, 230)
+                fillPaint.color = (alpha shl 24) or ((if (i % 2 == 0) PixelPalette.FIRE_YELLOW else PixelPalette.FIRE_ORANGE) and 0x00FFFFFF)
+                canvas.drawRect(ex - sz, ey - sz, ex + sz, ey + sz, fillPaint)
+            }
+        }
     }
 
     private fun drawParallelogramTop(
@@ -1321,7 +1901,7 @@ class PixelRenderer {
     // -------------------------------------------------------------------------
 
     fun renderToBuffer(engine: GameEngine, targetWidth: Int, targetHeight: Int, allocateBitmap: Boolean = false): IntArray {
-        updateVirtualWidth(targetWidth, targetHeight, allocateBitmap = allocateBitmap)
+        updateVirtualWidth(targetWidth, targetHeight, allocateBitmap = allocateBitmap, targetVirtualHeight = GameConstants.VIRTUAL_HEIGHT)
 
         val shakeX = if (engine.screenShakeTimer > 0f) {
             ((engine.animTime * 90f).toInt() % 3) - 1
@@ -1329,17 +1909,19 @@ class PixelRenderer {
         val camX = engine.cameraX.roundToInt() + shakeX
         val camY = engine.cameraY.roundToInt()
 
-        drawSkyAndSun(camX, engine.animTime)
+        val biome = engine.currentLevel.config.biome
+        val isObsidian = biome == LevelBiome.OBSIDIAN_CRAGS
+        drawSkyAndSun(camX, engine.animTime, biome)
         drawClouds(camX, engine.animTime)
         drawJaggedMountains(
             scrollX = (camX * 0.16f).roundToInt(),
             baseY = 150,
             period = 96,
             baseHeight = 56,
-            litColor = PixelPalette.MTN_FAR_LIT,
-            shadeColor = PixelPalette.MTN_FAR_SHADE,
-            snowLit = PixelPalette.MTN_FAR_SNOW_LIT,
-            snowShade = PixelPalette.MTN_FAR_SNOW_SHADE,
+            litColor = if (isObsidian) PixelPalette.OBSIDIAN_MTN_FAR_LIT else PixelPalette.MTN_FAR_LIT,
+            shadeColor = if (isObsidian) PixelPalette.OBSIDIAN_MTN_FAR_SHADE else PixelPalette.MTN_FAR_SHADE,
+            snowLit = if (isObsidian) PixelPalette.OBSIDIAN_MTN_FAR_RIM_LIT else PixelPalette.MTN_FAR_SNOW_LIT,
+            snowShade = if (isObsidian) PixelPalette.OBSIDIAN_MTN_FAR_RIM_SHADE else PixelPalette.MTN_FAR_SNOW_SHADE,
             snowThreshold = 15,
             rimHighlight = false
         )
@@ -1348,18 +1930,19 @@ class PixelRenderer {
             baseY = 166,
             period = 72,
             baseHeight = 40,
-            litColor = PixelPalette.MTN_MID_LIT,
-            shadeColor = PixelPalette.MTN_MID_SHADE,
-            snowLit = PixelPalette.MTN_MID_RIM,
-            snowShade = PixelPalette.MTN_MID_SHADE,
+            litColor = if (isObsidian) PixelPalette.OBSIDIAN_MTN_MID_LIT else PixelPalette.MTN_MID_LIT,
+            shadeColor = if (isObsidian) PixelPalette.OBSIDIAN_MTN_MID_SHADE else PixelPalette.MTN_MID_SHADE,
+            snowLit = if (isObsidian) PixelPalette.OBSIDIAN_MTN_MID_RIM else PixelPalette.MTN_MID_RIM,
+            snowShade = if (isObsidian) PixelPalette.OBSIDIAN_MTN_MID_SHADE else PixelPalette.MTN_MID_SHADE,
             snowThreshold = 3,
             rimHighlight = true
         )
         drawHillsAndTrees(scrollX = (camX * 0.60f).roundToInt())
         drawWorldGlows(engine, camX, camY)
         drawTiles(engine, camX, camY)
+        drawMovingPlatforms(engine, camX, camY)
         drawFinishLine(engine, camX, camY)
-        drawSlimes(engine, camX, camY)
+        drawBasicEnemies(engine, camX, camY)
         drawDragonKing(engine, camX, camY)
         drawParticles(engine, camX, camY)
 
@@ -1367,7 +1950,7 @@ class PixelRenderer {
     }
 
     fun renderLobbyToBuffer(engine: GameEngine, targetWidth: Int, targetHeight: Int, allocateBitmap: Boolean = false): IntArray {
-        updateVirtualWidth(targetWidth, targetHeight, allocateBitmap = allocateBitmap)
+        updateVirtualWidth(targetWidth, targetHeight, allocateBitmap = allocateBitmap, targetVirtualHeight = GameConstants.VIRTUAL_HEIGHT)
 
         val centerX = virtualWidth / 2
         val daisTopY = 144
@@ -1441,8 +2024,8 @@ class PixelRenderer {
         }
     }
 
-    private fun drawSkyAndSun(camX: Int, animTime: Float) {
-        val bands = PixelPalette.SKY_BANDS
+    private fun drawSkyAndSun(camX: Int, animTime: Float, biome: LevelBiome = LevelBiome.EMERALD_FOOTHILLS) {
+        val bands = if (biome == LevelBiome.OBSIDIAN_CRAGS) PixelPalette.OBSIDIAN_SKY_BANDS else PixelPalette.SKY_BANDS
         val bandH = (virtualHeight / bands.size).coerceAtLeast(1)
         for (y in 0 until virtualHeight) {
             val idx = (y / bandH).coerceAtMost(bands.lastIndex)
@@ -1648,66 +2231,49 @@ class PixelRenderer {
         }
     }
 
+    private fun drawMovingPlatforms(engine: GameEngine, camX: Int, camY: Int) {
+        for (mp in engine.movingPlatforms) {
+            val sx = mp.x.roundToInt() - camX
+            val sy = mp.y.roundToInt() - camY
+            val pw = mp.width.roundToInt()
+            val ph = mp.height.roundToInt()
+            fillRect(sx, sy, pw, 2, PixelPalette.DRAGON_GOLD_LIGHT)
+            fillRect(sx, sy + 2, pw, (ph - 2).coerceAtLeast(1), PixelPalette.OBSIDIAN_STONE_MID)
+            fillRect(sx + 2, sy + 4, (pw - 4).coerceAtLeast(1), 2, PixelPalette.ASH_RIM)
+        }
+    }
+
     private fun drawFinishLine(engine: GameEngine, camX: Int, camY: Int) {
         val lineX = engine.finishLineX.roundToInt() - camX
         if (lineX < -24 || lineX > virtualWidth + 24) return
 
         val topY = 18 - camY
         val bottomY = (engine.levelRows - 2) * GameConstants.TILE_SIZE - camY
-        val pulse = 0.72f + 0.28f * sin(engine.animTime * 4.5f)
+        val pulse = 0.74f + 0.26f * sin(engine.animTime * 4.2f)
 
-        drawRadialPixelGlow(lineX, topY + 6, 14, PixelPalette.DRAGON_GOLD_LIGHT, (96 * pulse).toInt())
+        drawRadialPixelGlow(lineX + 4, topY + 10, 18, PixelPalette.DRAGON_GOLD_LIGHT, (96 * pulse).toInt())
         for (y in topY until bottomY) {
-            val checker = ((y / 4) and 1) == 0
-            val beamColor = if (checker) PixelPalette.DRAGON_GOLD_HIGHLIGHT else PixelPalette.SHRINE_GLOW
-            blendPixel(lineX - 1, y, beamColor, if (checker) 165 else 95)
-            setPixel(lineX, y, PixelPalette.OUTLINE)
-            setPixel(lineX + 1, y, if (checker) PixelPalette.CLOUD_HIGHLIGHT else PixelPalette.OUTLINE)
-            setPixel(lineX + 2, y, if (checker) PixelPalette.OUTLINE else PixelPalette.DRAGON_GOLD_LIGHT)
-            setPixel(lineX + 3, y, PixelPalette.OUTLINE)
-        }
-
-        for (dy in -3..2) {
-            for (dx in -1..4) {
-                val edge = dy == -3 || dy == 2 || dx == -1 || dx == 4
-                val c = when {
-                    edge -> PixelPalette.OUTLINE
-                    dy <= -1 && dx <= 1 -> PixelPalette.DRAGON_GOLD_HIGHLIGHT
-                    else -> PixelPalette.DRAGON_GOLD_LIGHT
-                }
-                setPixel(lineX + dx, topY + dy, c)
-            }
-        }
-
-        val wave = if (((engine.animTime * 6f).toInt() and 1) == 0) 0 else 1
-        val flagW = 14
-        val flagH = 9
-        for (fy in 0 until flagH) {
-            val rowLen = flagW - (fy / 3)
-            for (fx in 0 until rowLen) {
-                val wy = topY + 3 + fy + (if (fx > 6) wave else 0)
-                val wx = lineX + 3 + fx
-                val isBorder = fy == 0 || fy == flagH - 1 || fx == rowLen - 1
-                val isCheck = ((fx / 3) + (fy / 3)) and 1 == 0
-                val c = when {
-                    isBorder -> PixelPalette.OUTLINE
-                    fx < 4 -> if (isCheck) PixelPalette.CLOUD_HIGHLIGHT else PixelPalette.OUTLINE
-                    fy in 3..5 -> PixelPalette.DRAGON_GOLD_LIGHT
-                    else -> PixelPalette.DRAGON_SCALE_MID
-                }
-                setPixel(wx, wy, c)
-            }
+            blendPixel(lineX + 2, y, PixelPalette.DRAGON_GOLD_HIGHLIGHT, 90)
+            blendPixel(lineX + 3, y, PixelPalette.SHRINE_GLOW, 110)
+            blendPixel(lineX + 4, y, PixelPalette.DRAGON_GOLD_HIGHLIGHT, 90)
         }
     }
 
-    private fun drawSlimes(engine: GameEngine, camX: Int, camY: Int) {
-        val frame = ((engine.animTime * 5f).toInt() % 2)
-        val sprite = if (frame == 0) SpriteAtlas.slime1 else SpriteAtlas.slime2
-        for (slime in engine.slimes) {
-            if (!slime.alive) continue
-            val sx = slime.x.roundToInt() - camX - 1
-            val sy = slime.y.roundToInt() - camY
-            blitSprite(sprite, sx, sy, flipX = slime.vx < 0f)
+    private fun drawBasicEnemies(engine: GameEngine, camX: Int, camY: Int) {
+        for (enemy in engine.enemies) {
+            val hitFlash = (enemy.hitFlashTimer / 0.18f).coerceIn(0f, 1f)
+            basicEnemyRasterizer.renderEnemy(
+                pose = enemy.animPlayer.pose,
+                facingRight = enemy.facingRight,
+                hitFlashAmount = hitFlash,
+                hitboxScreenX = enemy.x.roundToInt() - camX,
+                hitboxScreenY = enemy.y.roundToInt() - camY,
+                hitboxWidth = BasicEnemy.WIDTH.roundToInt(),
+                hitboxHeight = BasicEnemy.HEIGHT.roundToInt(),
+                destBuffer = pixelBuffer,
+                destWidth = virtualWidth,
+                destHeight = virtualHeight
+            )
         }
     }
 

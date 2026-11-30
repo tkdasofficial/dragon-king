@@ -1,7 +1,7 @@
 package com.dragonking.android.world
 
-import com.dragonking.android.core.SlimeEnemy
 import com.dragonking.android.core.TileType
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 
 /**
  * Compatibility facade delegating to [LevelRegistry.defaultLevel] (`levels/level-1/`).
@@ -12,5 +12,5 @@ object LevelData {
 
     fun createGrid(): Array<Array<TileType>> = LevelRegistry.defaultLevel.createGrid()
 
-    fun createSlimes(): MutableList<SlimeEnemy> = LevelRegistry.defaultLevel.createSlimes()
+    fun createEnemies(): MutableList<BasicEnemy> = LevelRegistry.defaultLevel.createEnemies()
 }

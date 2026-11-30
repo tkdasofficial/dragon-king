@@ -1,8 +1,11 @@
 package com.dragonking.android.world
 
-import com.dragonking.android.core.SlimeEnemy
+import com.dragonking.android.core.LevelBiome
+import com.dragonking.android.core.MovingPlatform
 import com.dragonking.android.core.TileType
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.world.level1.Level1
+import com.dragonking.android.world.level2.Level2
 
 /**
  * Shared configuration & contract for levels organized under `levels/level-<n>/`.
@@ -20,7 +23,8 @@ data class LevelConfig(
     val floatingPlatformMinRow: Int,
     val floatingPlatformMaxRow: Int,
     val defaultDragonId: String = "red-dragon",
-    val parTimeSeconds: Int = 60
+    val parTimeSeconds: Int = 60,
+    val biome: LevelBiome = LevelBiome.EMERALD_FOOTHILLS
 )
 
 interface GameLevel {
@@ -28,14 +32,17 @@ interface GameLevel {
     val rows: List<String>
 
     fun createGrid(): Array<Array<TileType>>
-    fun createSlimes(): MutableList<SlimeEnemy>
+    fun createEnemies(): MutableList<BasicEnemy>
+    fun createMovingPlatforms(): MutableList<MovingPlatform> = mutableListOf()
 }
 
 object LevelRegistry {
     val LEVEL_1: GameLevel = Level1
+    val LEVEL_2: GameLevel = Level2
 
     val all: List<GameLevel> = listOf(
-        LEVEL_1
+        LEVEL_1,
+        LEVEL_2
     )
 
     val defaultLevel: GameLevel = LEVEL_1

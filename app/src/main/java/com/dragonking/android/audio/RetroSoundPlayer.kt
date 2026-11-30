@@ -3,44 +3,177 @@ package com.dragonking.android.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import com.dragonking.android.settings.SoundChannelId
+import com.dragonking.android.settings.SoundSettingsState
 import java.util.concurrent.Executors
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
-enum class SoundCue {
-    JUMP,
-    DOUBLE_JUMP,
-    COIN,
-    FIRE,
-    HURT,
-    VICTORY
+enum class SoundCue(val channel: SoundChannelId) {
+    JUMP(SoundChannelId.JUMP_SOUNDS),
+    DOUBLE_JUMP(SoundChannelId.JUMP_SOUNDS),
+    LANDING(SoundChannelId.LANDING_SOUNDS),
+    COIN(SoundChannelId.REWARD_SOUNDS),
+    FIRE(SoundChannelId.COMBAT_SOUNDS),
+    CRATE_BURN(SoundChannelId.COMBAT_SOUNDS),
+    HURT(SoundChannelId.CHARACTER_SOUNDS),
+    DEATH(SoundChannelId.CHARACTER_SOUNDS),
+    ENEMY_DEFEAT(SoundChannelId.ENEMY_SOUNDS),
+    ENVIRONMENT(SoundChannelId.ENVIRONMENT_SOUNDS),
+    UI_CLICK(SoundChannelId.UI_SOUNDS),
+    VICTORY(SoundChannelId.REWARD_SOUNDS)
 }
 
 /**
- * Lightweight, allocation-minimal 8-bit chiptune PCM sound synthesizer.
- * Safe against headless/emulator audio failures and toggled via the Pause menu.
+ * Lightweight, allocation-minimal 8-bit chiptune PCM sound & music synthesizer.
+ * Honors master volume, master toggle, and individual channel volumes/toggles.
+ * Safe against headless/emulator audio failures.
  */
 class RetroSoundPlayer {
     @Volatile
     var enabled: Boolean = true
 
+    @Volatile
+    var soundSettings: SoundSettingsState = SoundSettingsState()
+
+    @Volatile
+    private var musicShouldPlay: Boolean = false
+
+    @Volatile
+    private var musicGain: Float = 0f
+
+    private var musicThread: Thread? = null
+    private val musicLock = Any()
+
     private val executor by lazy { Executors.newSingleThreadExecutor() }
     private val clips: Map<SoundCue, ShortArray> by lazy { buildClips() }
+    private val musicLoopSamples: ShortArray by lazy { buildMusicLoop() }
 
-    fun play(cue: SoundCue) {
-        if (!enabled) return
-        runCatching {
-            val samples = clips[cue] ?: return
-            executor.execute {
-                playSamples(samples)
+    fun applySettings(settings: SoundSettingsState, allowMusicPlayback: Boolean) {
+        soundSettings = settings
+        enabled = settings.masterEnabled
+        val targetMusicGain = if (allowMusicPlayback) {
+            settings.effectiveGain(SoundChannelId.BACKGROUND_MUSIC)
+        } else {
+            0f
+        }
+        musicGain = targetMusicGain
+        val wantMusic = targetMusicGain > 0.01f
+        if (wantMusic != musicShouldPlay) {
+            musicShouldPlay = wantMusic
+            if (wantMusic) {
+                startMusicLoopIfNeeded()
             }
         }
     }
 
-    private fun playSamples(samples: ShortArray) {
+    fun stopMusic() {
+        musicShouldPlay = false
+    }
+
+    fun warmUpAudio(): Int {
+        // Materializes synthesized chiptune PCM clips and the background music buffer up front
+        val clipCount = clips.size
+        val loopLen = musicLoopSamples.size
+        return clipCount + if (loopLen > 0) 1 else 0
+    }
+
+    fun play(cue: SoundCue) {
+        if (!enabled) return
+        val gain = soundSettings.effectiveGain(cue.channel)
+        if (gain <= 0.01f) return
+        runCatching {
+            val samples = clips[cue] ?: return
+            executor.execute {
+                playSamples(samples, gain)
+            }
+        }
+    }
+
+    private fun startMusicLoopIfNeeded() {
+        synchronized(musicLock) {
+            if (musicThread?.isAlive == true) return
+            val t = Thread({
+                runCatching {
+                    val sampleRate = 22050
+                    val chunkSamples = 2205 // 100ms chunks for responsive mute/volume changes
+                    val minBufBytes = AudioTrack.getMinBufferSize(
+                        sampleRate,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT
+                    ).coerceAtLeast(chunkSamples * 4)
+
+                    val track = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_GAME)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(minBufBytes)
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+
+                    val loop = musicLoopSamples
+                    val scaledBuf = ShortArray(chunkSamples)
+                    var cursor = 0
+                    track.play()
+
+                    try {
+                        while (musicShouldPlay && enabled) {
+                            val g = musicGain
+                            if (g <= 0.01f) {
+                                Thread.sleep(80L)
+                                continue
+                            }
+                            for (i in 0 until chunkSamples) {
+                                val raw = loop[cursor]
+                                scaledBuf[i] = (raw * g).roundToInt()
+                                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                                    .toShort()
+                                cursor++
+                                if (cursor >= loop.size) cursor = 0
+                            }
+                            track.write(scaledBuf, 0, chunkSamples)
+                        }
+                    } finally {
+                        runCatching {
+                            track.pause()
+                            track.flush()
+                            track.stop()
+                            track.release()
+                        }
+                    }
+                }
+            }, "DragonKingBgmThread").apply {
+                isDaemon = true
+            }
+            musicThread = t
+            t.start()
+        }
+    }
+
+    private fun playSamples(baseSamples: ShortArray, gain: Float) {
         runCatching {
             val sampleRate = 22050
+            val samples = if (gain >= 0.99f) {
+                baseSamples
+            } else {
+                ShortArray(baseSamples.size) { i ->
+                    (baseSamples[i] * gain).roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                }
+            }
             val minBufBytes = AudioTrack.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_MONO,
@@ -77,11 +210,50 @@ class RetroSoundPlayer {
     private fun buildClips(): Map<SoundCue, ShortArray> = mapOf(
         SoundCue.JUMP to synthSweep(startHz = 280f, endHz = 560f, durationSec = 0.09f, amp = 0.25f),
         SoundCue.DOUBLE_JUMP to synthSweep(startHz = 420f, endHz = 820f, durationSec = 0.11f, amp = 0.26f),
+        SoundCue.LANDING to synthSweep(startHz = 150f, endHz = 72f, durationSec = 0.06f, amp = 0.20f),
         SoundCue.COIN to synthTwoTone(hz1 = 880f, hz2 = 1318f, durationSec = 0.12f, amp = 0.24f),
         SoundCue.FIRE to synthNoiseBurst(durationSec = 0.09f, amp = 0.20f),
+        SoundCue.CRATE_BURN to synthNoiseBurst(durationSec = 0.12f, amp = 0.22f),
         SoundCue.HURT to synthSweep(startHz = 260f, endHz = 110f, durationSec = 0.18f, amp = 0.30f),
+        SoundCue.DEATH to synthSweep(startHz = 220f, endHz = 68f, durationSec = 0.34f, amp = 0.32f),
+        SoundCue.ENEMY_DEFEAT to synthTwoTone(hz1 = 330f, hz2 = 660f, durationSec = 0.12f, amp = 0.25f),
+        SoundCue.ENVIRONMENT to synthTwoTone(hz1 = 523f, hz2 = 784f, durationSec = 0.13f, amp = 0.20f),
+        SoundCue.UI_CLICK to synthSweep(startHz = 660f, endHz = 880f, durationSec = 0.035f, amp = 0.14f),
         SoundCue.VICTORY to synthTwoTone(hz1 = 587f, hz2 = 1175f, durationSec = 0.28f, amp = 0.26f)
     )
+
+    private fun buildMusicLoop(): ShortArray {
+        val sr = 22050
+        // 16-step gentle fantasy adventure chiptune arpeggio (D minor / F major heroic progression)
+        val notes = floatArrayOf(
+            293.66f, 349.23f, 440.00f, 523.25f,
+            440.00f, 349.23f, 293.66f, 329.63f,
+            261.63f, 329.63f, 392.00f, 523.25f,
+            392.00f, 329.63f, 293.66f, 220.00f
+        )
+        val noteSamples = (sr * 0.22f).toInt()
+        val total = notes.size * noteSamples
+        val out = ShortArray(total)
+        var phase = 0.0
+        var bassPhase = 0.0
+        for (nIdx in notes.indices) {
+            val freq = notes[nIdx]
+            val bassFreq = if (nIdx < 8) 146.83f else 130.81f
+            for (i in 0 until noteSamples) {
+                val localT = i.toFloat() / noteSamples.toFloat()
+                phase += 2.0 * PI * freq / sr
+                bassPhase += 2.0 * PI * bassFreq / sr
+                val lead = (sin(phase) * 0.65 + sin(phase * 2.0) * 0.20).toFloat()
+                val bass = (if (sin(bassPhase) >= 0.0) 0.28f else -0.28f)
+                val env = (1f - localT * 0.65f) * (localT * 12f).coerceAtMost(1f)
+                val sample = (lead * 0.09f * env) + (bass * 0.05f * (1f - localT * 0.4f))
+                out[nIdx * noteSamples + i] = (sample * 32767f).toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+            }
+        }
+        return out
+    }
 
     private fun synthSweep(startHz: Float, endHz: Float, durationSec: Float, amp: Float): ShortArray {
         val sr = 22050

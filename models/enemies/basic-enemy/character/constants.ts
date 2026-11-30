@@ -1,0 +1,9 @@
+export const u = 1 / 8; // one Minecraft "pixel"
+export const SHOULDER_Y = 11 * u; // hips-space
+export const UPPER_ARM = 5.5 * u;
+export const FOREARM = 5.5 * u;
+export const REACH = UPPER_ARM + FOREARM;
+export const GRIP_TOP = 1.8 * u; // sword hand, in sword space
+export const GRIP_LOW = -2.2 * u; // off hand, in sword space
+export const HEAD_PIVOT_Y = 12 * u;
+export const THIGH = 6 * u; // hip pivot -> knee pivot

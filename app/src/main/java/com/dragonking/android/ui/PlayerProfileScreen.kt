@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +107,9 @@ fun PlayerProfilePage(
     selectedLevelId: String,
     bestStarsByLevel: Map<String, Int>,
     onClose: () -> Unit,
+    playerName: String = "",
+    walletCoins: Int = 0,
+    walletGems: Int = 0,
     onDragonDragStart: () -> Unit = {},
     onDragonDrag: (Float) -> Unit = {},
     onDragonDragEnd: () -> Unit = {},
@@ -251,6 +256,8 @@ fun PlayerProfilePage(
                         when (section) {
                             ProfileSection.OVERVIEW -> ProfileOverviewContent(
                                 stats = stats,
+                                playerName = playerName,
+                                walletCoins = walletCoins,
                                 completedLevels = completedLevelsCount,
                                 totalLevels = totalLevels,
                                 selectedLevelNumber = selectedLevelNumber,
@@ -476,6 +483,8 @@ private fun ProfileNavButton(
 @Composable
 private fun ProfileOverviewContent(
     stats: PlayerProfileStats,
+    playerName: String,
+    walletCoins: Int,
     completedLevels: Int,
     totalLevels: Int,
     selectedLevelNumber: Int,
@@ -486,7 +495,7 @@ private fun ProfileOverviewContent(
         val compactMode = maxHeight < 260.dp
         val bodyContent: @Composable () -> Unit = {
             // B. PLAYER IDENTITY SECTION
-            PlayerIdentityRow(stats = stats)
+            PlayerIdentityRow(stats = stats, playerName = playerName, walletCoins = walletCoins)
 
             // C. ACCOUNT XP SECTION
             AccountXpSection(stats = stats)
@@ -575,7 +584,11 @@ private fun ProfileOverviewContent(
 }
 
 @Composable
-private fun PlayerIdentityRow(stats: PlayerProfileStats) {
+private fun PlayerIdentityRow(
+    stats: PlayerProfileStats,
+    playerName: String,
+    walletCoins: Int
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -599,7 +612,7 @@ private fun PlayerIdentityRow(stats: PlayerProfileStats) {
             )
         }
 
-        // Right: Player Name, Player ID, and Account Level Pill
+        // Right: Player Name, Player ID, Coin Balance Pill, and Account Level Pill
         Row(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -610,7 +623,7 @@ private fun PlayerIdentityRow(stats: PlayerProfileStats) {
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.lobby_player_name),
+                    text = playerName.ifBlank { stringResource(R.string.lobby_player_name) },
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
@@ -621,7 +634,8 @@ private fun PlayerIdentityRow(stats: PlayerProfileStats) {
                     ),
                     color = UiTextPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("profile_player_name_text")
                 )
                 Text(
                     text = stringResource(R.string.profile_uid_format, stats.playerId),
@@ -638,26 +652,63 @@ private fun PlayerIdentityRow(stats: PlayerProfileStats) {
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(DragonCompactShape)
-                    .background(Color(0xD90E1A14))
-                    .border(0.9.dp, McXpGreen.copy(alpha = 0.65f), DragonCompactShape)
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "LV. ${stats.accountLevel}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.5.sp,
-                        letterSpacing = 0.4.sp,
-                        shadow = null
-                    ),
-                    color = McXpGreen,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                val coinBalanceLabel = stringResource(R.string.profile_coin_balance)
+                Row(
+                    modifier = Modifier
+                        .clip(DragonCompactShape)
+                        .background(Color(0xD91A160B))
+                        .border(0.9.dp, DragonGold.copy(alpha = 0.65f), DragonCompactShape)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .semantics { contentDescription = "$coinBalanceLabel: $walletCoins" }
+                        .testTag("profile_wallet_coins"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    PixelHudIcon(
+                        kind = PixelHudIconKind.COIN,
+                        tint = DragonGold,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = walletCoins.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 0.3.sp,
+                            shadow = null
+                        ),
+                        color = DragonGold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(DragonCompactShape)
+                        .background(Color(0xD90E1A14))
+                        .border(0.9.dp, McXpGreen.copy(alpha = 0.65f), DragonCompactShape)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "LV. ${stats.accountLevel}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 0.4.sp,
+                            shadow = null
+                        ),
+                        color = McXpGreen,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
