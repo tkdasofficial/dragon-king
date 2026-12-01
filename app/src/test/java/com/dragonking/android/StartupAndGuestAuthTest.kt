@@ -473,4 +473,74 @@ class StartupAndGuestAuthTest {
         vm.cancelLevelLoadingToLobby()
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)
     }
+
+    @Test
+    fun `LocalDbMapper round-trips full PersistedPlayerBundle without data loss`() {
+        val today = "2026-11-29"
+        val original = PersistedPlayerBundle(
+            progression = PlayerProgressionState(
+                wallet = PlayerWallet(coins = 1280, gems = 75),
+                equippedCharacterId = "red-dragon",
+                ownedItemIds = setOf(
+                    com.dragonking.android.progression.PlayerCatalog.CHAR_RED_DRAGON_ITEM_ID,
+                    com.dragonking.android.progression.PlayerCatalog.COSMETIC_CLASSIC_SCALES,
+                    com.dragonking.android.progression.PlayerCatalog.COSMETIC_EMBER_AURA
+                ),
+                equippedCosmeticId = com.dragonking.android.progression.PlayerCatalog.COSMETIC_EMBER_AURA,
+                dailyDateKey = today,
+                dailyLoginStreak = 5,
+                dailyLoginLastClaimedDate = today,
+                dailyMissionProgress = mapOf("mission_coins" to 42, "mission_clears" to 2),
+                dailyMissionClaimed = setOf("mission_clears"),
+                activityCoinsCollected = 420,
+                activityEnemiesDefeated = 19,
+                activityLevelClears = 4,
+                readMailIds = setOf("mail_1"),
+                claimedMailIds = setOf("mail_welcome_starter"),
+                deletedMailIds = setOf("mail_old"),
+                seenEventsTabToday = true
+            ),
+            profileStats = PlayerProfileStats(
+                playerId = "DK-LOCAL99",
+                accountLevel = 6,
+                currentXp = 140,
+                nextLevelXp = 400,
+                totalPlayTimeSeconds = 321.5f,
+                totalCoinsCollected = 1280,
+                totalEnemiesDefeated = 44,
+                totalCratesBurned = 15,
+                totalBraziersLit = 9,
+                totalLevelClears = 7
+            ),
+            bestStarsByLevel = mapOf("level-1" to 3, "level-2" to 2),
+            unlockedLevelIds = setOf("level-1", "level-2"),
+            account = LocalPlayerAccount(
+                playerId = "DK-LOCAL99",
+                username = "DragonLocal88",
+                age = 24,
+                accountCreated = true,
+                authProvider = AuthProvider.GUEST,
+                createdAtEpochMillis = 1764400000000L
+            ),
+            knownLocalUsernames = setOf("dragonlocal88", "altking")
+        )
+
+        val entities = com.dragonking.android.progression.localdb.LocalDbMapper.toEntities(original, nowMillis = 1764400001000L)
+        val restored = com.dragonking.android.progression.localdb.LocalDbMapper.fromEntities(
+            accountEntity = entities.account,
+            progressionEntity = entities.progression,
+            statsEntity = entities.stats,
+            levelEntities = entities.levels,
+            usernameEntities = entities.usernames,
+            todayDateKey = today,
+            normalizeForDate = PlayerDataRepository.Companion::normalizeForDate
+        )
+
+        assertEquals(original.account, restored.account)
+        assertEquals(original.progression, restored.progression)
+        assertEquals(original.profileStats, restored.profileStats)
+        assertEquals(original.bestStarsByLevel, restored.bestStarsByLevel)
+        assertEquals(original.unlockedLevelIds, restored.unlockedLevelIds)
+        assertEquals(original.knownLocalUsernames, restored.knownLocalUsernames)
+    }
 }

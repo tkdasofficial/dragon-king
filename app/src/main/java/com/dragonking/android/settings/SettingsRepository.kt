@@ -94,7 +94,9 @@ class SettingsRepository(context: Context? = null) {
         private val GFX_SHADOWS = booleanPreferencesKey("gfx_shadows")
         private val GFX_DYN_RES = booleanPreferencesKey("gfx_dyn_res")
         private val GFX_AUTO_FPS_FALLBACK = booleanPreferencesKey("gfx_auto_fps_fallback")
+        private val GFX_PREFS_VERSION = intPreferencesKey("gfx_prefs_version")
         private val GFX_SHOW_PERF_HUD = booleanPreferencesKey("gfx_show_perf_hud")
+        private const val CURRENT_GFX_PREFS_VERSION = 2
 
         private val GFX_ADV_TEX = stringPreferencesKey("gfx_adv_tex")
         private val GFX_ADV_SHADOW = stringPreferencesKey("gfx_adv_shadow")
@@ -226,7 +228,12 @@ class SettingsRepository(context: Context? = null) {
             )
             val gfxShadows = resolvedShadowTier != ShadowTier.NONE
             val gfxDynRes = prefs[GFX_DYN_RES] ?: defaults.graphics.dynamicResolutionEnabled
-            val gfxAutoFallback = prefs[GFX_AUTO_FPS_FALLBACK] ?: defaults.graphics.autoFpsFallbackEnabled
+            val prefsVersion = prefs[GFX_PREFS_VERSION] ?: 1
+            val gfxAutoFallback = if (prefsVersion < CURRENT_GFX_PREFS_VERSION) {
+                false
+            } else {
+                prefs[GFX_AUTO_FPS_FALLBACK] ?: defaults.graphics.autoFpsFallbackEnabled
+            }
             val gfxShowPerf = prefs[GFX_SHOW_PERF_HUD] ?: defaults.graphics.showPerformanceOverlay
 
             var sound = SoundSettingsState(
@@ -322,6 +329,7 @@ class SettingsRepository(context: Context? = null) {
             prefs[GFX_SHADOWS] = settings.graphics.shadowsEnabled
             prefs[GFX_DYN_RES] = settings.graphics.dynamicResolutionEnabled
             prefs[GFX_AUTO_FPS_FALLBACK] = settings.graphics.autoFpsFallbackEnabled
+            prefs[GFX_PREFS_VERSION] = CURRENT_GFX_PREFS_VERSION
             prefs[GFX_SHOW_PERF_HUD] = settings.graphics.showPerformanceOverlay
 
             val adv = settings.graphics.advanced

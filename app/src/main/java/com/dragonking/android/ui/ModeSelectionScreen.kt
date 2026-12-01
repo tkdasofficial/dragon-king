@@ -253,6 +253,7 @@ fun ModeSelectionPage(
 
 @Composable
 private fun WarmYellowBlockyBackdrop(modifier: Modifier = Modifier) {
+    val profile = LocalGraphicsSettings.current.toUiVisualQualityProfile()
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -270,17 +271,20 @@ private fun WarmYellowBlockyBackdrop(modifier: Modifier = Modifier) {
             size = size
         )
 
-        // Subtle overhead sun bloom
-        val sunCenter = Offset(w * 0.50f, h * 0.14f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x70FFFFFF), Color(0x00FFFFFF)),
-                center = sunCenter,
-                radius = w * 0.36f
-            ),
-            radius = w * 0.36f,
-            center = sunCenter
-        )
+        if (profile.tierRank >= 1) {
+            val bloomAlpha = (0.35f + profile.bloomIntensity * 0.45f).coerceIn(0.2f, 0.82f)
+            val sunCenter = Offset(w * 0.50f, h * 0.14f)
+            val sunRadius = w * 0.36f * profile.ambientGlowScale.coerceAtLeast(0.8f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = bloomAlpha), Color(0x00FFFFFF)),
+                    center = sunCenter,
+                    radius = sunRadius
+                ),
+                radius = sunRadius,
+                center = sunCenter
+            )
+        }
     }
 }
 
@@ -494,9 +498,9 @@ private fun CompactHexagonNode(
                     }
                 }
 
-                // Soft ambient halo around selected or unlocked node
+                // Soft ambient halo around selected or unlocked node (scaled by GraphicsQuality)
                 if (isSelected && isUnlocked) {
-                    val glowR = radius * (1.28f + 0.06f * pulse)
+                    val glowR = radius * (1.20f + 0.14f * pulse)
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(

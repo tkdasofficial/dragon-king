@@ -18,20 +18,9 @@ import kotlin.math.sign
  *   `recover`, `look`, `lowered`, `sheath`, `hit`, `death`) with speed-matched locomotion.
  */
 object BasicEnemyAi {
-    private const val PATROL_SPEED = 28f
-    private const val CHASE_SPEED = 78f
-    private const val SEARCH_SPEED = 42f
-    private const val ACCEL_GROUND = 420f
-    private const val DECEL_GROUND = 520f
-
-    private const val MELEE_ATTACK_RANGE_X = 25f
-    private const val MELEE_ATTACK_RANGE_Y = 22f
-    private const val ATTACK_COOLDOWN = 0.65f
-    private const val SEARCH_LOOK_DURATION = 2.4f
-    private const val PATROL_EDGE_PAUSE = 0.7f
-    private const val TURN_DEADBAND_PX = 6f
-
     private val SLASH_CYCLE = arrayOf("slash1", "slash2", "slash3")
+    private const val FAR_LOS_THROTTLE_PX = 145f
+    private const val FAR_LOS_INTERVAL = 0.08f
 
     fun update(
         enemy: BasicEnemy,
@@ -49,8 +38,31 @@ object BasicEnemyAi {
         cameraY: Float,
         virtualWidth: Int,
         virtualHeight: Int,
-        onHitPlayer: () -> Unit
+        onHitPlayer: () -> Unit,
+        gridRevision: Int = 0,
+        dragonAttacking: Boolean = false
     ) {
+        // 1. Dead state: terminal sink — zero movement, AI, detection, attacks, or revival permanently.
+        if (enemy.isPermanentlyDead) {
+            enemy.alive = false
+            enemy.hp = 0
+            enemy.vx = 0f
+            enemy.vy = 0f
+            enemy.hitInvulnTimer = 0f
+            enemy.attackCooldownTimer = 0f
+            enemy.defendCooldownTimer = 0f
+            enemy.hasHitPlayerThisSwing = true
+            enemy.hasLastSeen = false
+            enemy.trackedHeadRx = 0f
+            enemy.trackedHeadRy = 0f
+            enemy.aiState = BasicEnemyAiState.DEAD
+            if (enemy.animPlayer.clip.id != "death") {
+                enemy.animPlayer.forcePlay("death")
+            }
+            enemy.animPlayer.update(dt)
+            return
+        }
+
         if (enemy.hitFlashTimer > 0f) {
             enemy.hitFlashTimer = max(0f, enemy.hitFlashTimer - dt)
         }
@@ -60,51 +72,88 @@ object BasicEnemyAi {
         if (enemy.attackCooldownTimer > 0f) {
             enemy.attackCooldownTimer = max(0f, enemy.attackCooldownTimer - dt)
         }
-
-        // 1. Dead state: finish death animation and permanently stay inactive
-        if (!enemy.alive || enemy.aiState == BasicEnemyAiState.DEAD) {
-            enemy.vx = 0f
-            enemy.aiState = BasicEnemyAiState.DEAD
-            if (enemy.animPlayer.clip.id != "death") {
-                enemy.animPlayer.forcePlay("death")
-            }
-            enemy.animPlayer.update(dt)
-            return
+        if (enemy.defendCooldownTimer > 0f) {
+            enemy.defendCooldownTimer = max(0f, enemy.defendCooldownTimer - dt)
+        }
+        if (enemy.losCheckCooldownTimer > 0f) {
+            enemy.losCheckCooldownTimer = max(0f, enemy.losCheckCooldownTimer - dt)
         }
 
-        // 2. Compute safe walkable ground span on current platform (NO JUMPING!)
-        val span = BasicEnemyPlatformNav.computeWalkableSpan(
-            grid = grid,
-            levelCols = levelCols,
-            levelRows = levelRows,
-            enemyX = enemy.x,
-            enemyY = enemy.y,
-            enemyWidth = enemy.width,
-            enemyHeight = enemy.height
-        )
-        enemy.currentSpan = span
+        val cfg = enemy.config
 
-        // 3. Evaluate true mutual visibility (camera frustum + solid tile occlusion)
-        val seesPlayer = BasicEnemyVisibility.canMutuallySeePlayer(
-            enemy = enemy,
-            dragonX = dragonX,
-            dragonY = dragonY,
-            dragonWidth = dragonWidth,
-            dragonHeight = dragonHeight,
-            dragonDead = dragonDead,
-            cameraX = cameraX,
-            cameraY = cameraY,
-            virtualWidth = virtualWidth,
-            virtualHeight = virtualHeight,
-            grid = grid,
-            levelCols = levelCols,
-            levelRows = levelRows
-        )
+        // 2. Cached platform walkable span on current platform (NO JUMPING!)
+        val ts = GameConstants.TILE_SIZE
+        val centerCol = ((enemy.x + enemy.width * 0.5f) / ts).toInt().coerceIn(0, levelCols - 1)
+        val floorRow = ((enemy.y + enemy.height + 0.5f) / ts).toInt().coerceIn(1, levelRows - 1)
+        val cachedSpan = enemy.currentSpan
+        val span = if (
+            cachedSpan != null &&
+            enemy.cachedSpanFloorRow == floorRow &&
+            enemy.cachedSpanCenterCol == centerCol &&
+            enemy.cachedSpanGridRevision == gridRevision
+        ) {
+            cachedSpan
+        } else {
+            BasicEnemyPlatformNav.computeWalkableSpan(
+                grid = grid,
+                levelCols = levelCols,
+                levelRows = levelRows,
+                enemyX = enemy.x,
+                enemyY = enemy.y,
+                enemyWidth = enemy.width,
+                enemyHeight = enemy.height
+            ).also {
+                enemy.currentSpan = it
+                enemy.cachedSpanFloorRow = floorRow
+                enemy.cachedSpanCenterCol = centerCol
+                enemy.cachedSpanGridRevision = gridRevision
+            }
+        }
 
         val enemyCenterX = enemy.x + enemy.width * 0.5f
         val enemyEyeY = enemy.y + 5f
         val dragonCenterX = dragonX + dragonWidth * 0.5f
         val dragonCenterY = dragonY + dragonHeight * 0.5f
+        val dxToPlayer = dragonCenterX - enemyCenterX
+        val dyToPlayer = dragonCenterY - (enemy.y + enemy.height * 0.5f)
+
+        // 3. Evaluate mutual visibility (camera frustum + solid tile occlusion, throttled only when distant & passive)
+        val inFrustum = !dragonDead && BasicEnemyVisibility.isWithinCameraFrustum(
+            enemyX = enemy.x,
+            enemyY = enemy.y,
+            enemyWidth = enemy.width,
+            enemyHeight = enemy.height,
+            cameraX = cameraX,
+            cameraY = cameraY,
+            virtualWidth = virtualWidth,
+            virtualHeight = virtualHeight
+        )
+        val seesPlayer: Boolean = if (!inFrustum) {
+            enemy.cachedSeesPlayer = false
+            false
+        } else {
+            val isPassive = enemy.aiState == BasicEnemyAiState.PATROL || enemy.aiState == BasicEnemyAiState.IDLE
+            if (isPassive && abs(dxToPlayer) > FAR_LOS_THROTTLE_PX && enemy.losCheckCooldownTimer > 0f) {
+                enemy.cachedSeesPlayer
+            } else {
+                enemy.losCheckCooldownTimer = FAR_LOS_INTERVAL
+                BasicEnemyVisibility.canMutuallySeePlayer(
+                    enemy = enemy,
+                    dragonX = dragonX,
+                    dragonY = dragonY,
+                    dragonWidth = dragonWidth,
+                    dragonHeight = dragonHeight,
+                    dragonDead = dragonDead,
+                    cameraX = cameraX,
+                    cameraY = cameraY,
+                    virtualWidth = virtualWidth,
+                    virtualHeight = virtualHeight,
+                    grid = grid,
+                    levelCols = levelCols,
+                    levelRows = levelRows
+                ).also { enemy.cachedSeesPlayer = it }
+            }
+        }
 
         if (seesPlayer) {
             enemy.lastSeenPlayerX = dragonCenterX
@@ -125,28 +174,105 @@ object BasicEnemyAi {
             false
         }
 
-        val dxToPlayer = dragonCenterX - enemyCenterX
-        val dyToPlayer = dragonCenterY - (enemy.y + enemy.height * 0.5f)
-        val inAttackRange = seesPlayer &&
-            abs(dxToPlayer) <= MELEE_ATTACK_RANGE_X &&
-            abs(dyToPlayer) <= MELEE_ATTACK_RANGE_Y &&
-            (samePlatform || !dragonOnGround && abs(dxToPlayer) <= MELEE_ATTACK_RANGE_X && enemy.x in span.minX..span.maxX)
+        val enemySpanCheck = enemy.x in (span.minX - 0.5f)..(span.maxX + 0.5f)
+        val inGroundAttackRange = seesPlayer &&
+            abs(dxToPlayer) <= cfg.meleeAttackRangeX &&
+            abs(dyToPlayer) <= cfg.meleeAttackRangeY &&
+            (samePlatform || (!dragonOnGround && enemySpanCheck))
+
+        // Anti-air jump-punish window when Dragon leaps near or overhead within sword arc
+        val inAntiAirRange = seesPlayer &&
+            !dragonOnGround &&
+            enemySpanCheck &&
+            abs(dxToPlayer) <= cfg.meleeAttackRangeX * 1.25f &&
+            dyToPlayer in -cfg.antiAirRangeY..cfg.meleeAttackRangeY
+
+        val inAttackRange = inGroundAttackRange || inAntiAirRange
 
         // 4. State Transitions & Desired Velocity
         var targetVx = 0f
         var animSpeedScale = 1f
 
         when (enemy.aiState) {
+            BasicEnemyAiState.STUNNED -> {
+                targetVx = 0f
+                enemy.animPlayer.play("stunned")
+                enemy.stateTimer -= dt
+                if (enemy.stateTimer <= 0f) {
+                    enemy.guardHitsBlocked = 0
+                    enemy.stunnedVulnerableBonus = false
+                    enemy.defendCooldownTimer = cfg.defendCooldown
+                    enemy.aiState = when {
+                        seesPlayer && inAttackRange && enemy.attackCooldownTimer <= 0f -> {
+                            startSlash(enemy, dxToPlayer, resetCombo = true)
+                            BasicEnemyAiState.ATTACK_SLASH
+                        }
+                        seesPlayer -> BasicEnemyAiState.CHASE
+                        else -> BasicEnemyAiState.SEARCH.also { enemy.stateTimer = cfg.searchLookDuration }
+                    }
+                }
+            }
+
             BasicEnemyAiState.HIT -> {
                 targetVx = 0f
                 enemy.animPlayer.play("hit")
+                animSpeedScale = 1.45f
                 if (enemy.animPlayer.finished) {
-                    enemy.aiState = if (seesPlayer) {
-                        if (enemy.hasDrawnSword) BasicEnemyAiState.CHASE else BasicEnemyAiState.DRAW_SWORD
+                    if (seesPlayer) {
+                        faceToward(enemy, dxToPlayer)
+                        val shouldDefendAfterHit =
+                            cfg.canDefend &&
+                            enemy.hasDrawnSword &&
+                            dragonAttacking &&
+                            enemy.defendCooldownTimer <= 0f &&
+                            abs(dxToPlayer) <= 96f
+                        if (shouldDefendAfterHit) {
+                            enterDefend(enemy, cfg)
+                        } else if (enemy.hasDrawnSword && inAttackRange && enemy.attackCooldownTimer <= 0f) {
+                            startSlash(enemy, dxToPlayer, resetCombo = true)
+                            enemy.aiState = BasicEnemyAiState.ATTACK_SLASH
+                        } else {
+                            enemy.aiState = if (enemy.hasDrawnSword) {
+                                BasicEnemyAiState.CHASE
+                            } else {
+                                enemy.animPlayer.play("draw", restartIfSame = true)
+                                BasicEnemyAiState.DRAW_SWORD
+                            }
+                        }
                     } else {
+                        enemy.aiState = BasicEnemyAiState.SEARCH
+                        enemy.stateTimer = cfg.searchLookDuration
+                    }
+                }
+            }
+
+            BasicEnemyAiState.DEFEND -> {
+                targetVx = 0f
+                enemy.animPlayer.play("defend")
+                enemy.stateTimer -= dt
+                if (seesPlayer) {
+                    faceToward(enemy, dxToPlayer)
+                }
+                if (seesPlayer && inAttackRange && enemy.attackCooldownTimer <= 0f && !dragonAttacking) {
+                    // Counter-slash punish as soon as player steps in without active fire stream
+                    enemy.guardHitsBlocked = 0
+                    enemy.defendCooldownTimer = cfg.defendCooldown
+                    startSlash(enemy, dxToPlayer, resetCombo = true)
+                    enemy.aiState = BasicEnemyAiState.ATTACK_SLASH
+                } else if (enemy.stateTimer <= 0f || !seesPlayer) {
+                    enemy.guardHitsBlocked = 0
+                    enemy.defendCooldownTimer = cfg.defendCooldown
+                    enemy.aiState = if (seesPlayer) {
+                        if (inAttackRange && enemy.attackCooldownTimer <= 0f) {
+                            startSlash(enemy, dxToPlayer, resetCombo = true)
+                            BasicEnemyAiState.ATTACK_SLASH
+                        } else {
+                            BasicEnemyAiState.CHASE
+                        }
+                    } else {
+                        enemy.stateTimer = cfg.searchLookDuration
                         BasicEnemyAiState.SEARCH
                     }
-                    enemy.stateTimer = SEARCH_LOOK_DURATION
                 }
             }
 
@@ -155,11 +281,13 @@ object BasicEnemyAi {
                 if (seesPlayer) {
                     faceToward(enemy, dxToPlayer)
                     enemy.aiState = BasicEnemyAiState.ALERT_LOOK
-                    enemy.stateTimer = 0.14f
+                    enemy.stateTimer = cfg.alertLookDuration
                     enemy.animPlayer.play("look")
+                    animSpeedScale = 2.0f
                     targetVx = 0f
                 } else {
                     enemy.hasDrawnSword = false
+                    enemy.guardHitsBlocked = 0
                     val pMin = max(span.minX, enemy.patrolMinX).coerceAtMost(span.maxX)
                     val pMax = min(span.maxX, enemy.patrolMaxX).coerceAtLeast(pMin)
                     if (pMax - pMin < 4f) {
@@ -175,10 +303,10 @@ object BasicEnemyAi {
                         enemy.aiState = BasicEnemyAiState.PATROL
                         if (enemy.x <= pMin + 0.5f && enemy.patrolDir < 0f) {
                             enemy.patrolDir = 1f
-                            enemy.patrolPauseTimer = PATROL_EDGE_PAUSE
+                            enemy.patrolPauseTimer = cfg.patrolEdgePause
                         } else if (enemy.x >= pMax - 0.5f && enemy.patrolDir > 0f) {
                             enemy.patrolDir = -1f
-                            enemy.patrolPauseTimer = PATROL_EDGE_PAUSE
+                            enemy.patrolPauseTimer = cfg.patrolEdgePause
                         }
                         if (enemy.patrolPauseTimer > 0f) {
                             enemy.aiState = BasicEnemyAiState.IDLE
@@ -186,9 +314,9 @@ object BasicEnemyAi {
                             targetVx = 0f
                         } else {
                             enemy.facingRight = enemy.patrolDir > 0f
-                            targetVx = enemy.patrolDir * PATROL_SPEED
+                            targetVx = enemy.patrolDir * cfg.patrolSpeed
                             enemy.animPlayer.play("walk")
-                            animSpeedScale = (abs(enemy.vx) / PATROL_SPEED).coerceIn(0.6f, 1.15f)
+                            animSpeedScale = (abs(enemy.vx) / max(1f, cfg.patrolSpeed)).coerceIn(0.65f, 1.25f)
                         }
                     }
                 }
@@ -198,12 +326,13 @@ object BasicEnemyAi {
                 targetVx = 0f
                 if (!seesPlayer) {
                     enemy.aiState = BasicEnemyAiState.SEARCH
-                    enemy.stateTimer = SEARCH_LOOK_DURATION
+                    enemy.stateTimer = cfg.searchLookDuration
                     enemy.animPlayer.play("look")
                 } else {
                     faceToward(enemy, dxToPlayer)
                     enemy.stateTimer -= dt
                     enemy.animPlayer.play("look")
+                    animSpeedScale = 2.0f
                     if (enemy.stateTimer <= 0f) {
                         if (enemy.hasDrawnSword) {
                             enemy.aiState = BasicEnemyAiState.CHASE
@@ -216,23 +345,30 @@ object BasicEnemyAi {
             }
 
             BasicEnemyAiState.DRAW_SWORD -> {
-                targetVx = 0f
+                animSpeedScale = cfg.drawSpeedScale
                 if (seesPlayer) {
                     faceToward(enemy, dxToPlayer)
                 }
                 enemy.animPlayer.play("draw")
-                if (enemy.animPlayer.progress >= 0.38f) {
+                if (enemy.animPlayer.progress >= 0.36f) {
                     enemy.hasDrawnSword = true
                 }
+                // Advance aggressively as soon as blade clears scabbard
+                targetVx = if (seesPlayer && enemy.hasDrawnSword && samePlatform && !inAttackRange) {
+                    val desiredX = (dragonCenterX - enemy.width * 0.5f).coerceIn(span.minX, span.maxX)
+                    val deltaX = desiredX - enemy.x
+                    if (abs(deltaX) > 3f) sign(deltaX) * (cfg.chaseSpeed * 0.65f) else 0f
+                } else {
+                    0f
+                }
+
                 if (enemy.animPlayer.finished) {
                     enemy.hasDrawnSword = true
                     enemy.aiState = if (!seesPlayer) {
-                        BasicEnemyAiState.SEARCH.also { enemy.stateTimer = SEARCH_LOOK_DURATION }
+                        BasicEnemyAiState.SEARCH.also { enemy.stateTimer = cfg.searchLookDuration }
                     } else if (inAttackRange && enemy.attackCooldownTimer <= 0f) {
-                        startSlash(enemy, dxToPlayer)
+                        startSlash(enemy, dxToPlayer, resetCombo = true)
                         BasicEnemyAiState.ATTACK_SLASH
-                    } else if (samePlatform) {
-                        BasicEnemyAiState.CHASE
                     } else {
                         BasicEnemyAiState.CHASE
                     }
@@ -242,12 +378,21 @@ object BasicEnemyAi {
             BasicEnemyAiState.CHASE -> {
                 if (!seesPlayer) {
                     enemy.aiState = BasicEnemyAiState.SEARCH
-                    enemy.stateTimer = SEARCH_LOOK_DURATION
+                    enemy.stateTimer = cfg.searchLookDuration
                 } else if (!enemy.hasDrawnSword) {
                     enemy.aiState = BasicEnemyAiState.DRAW_SWORD
                     enemy.animPlayer.play("draw", restartIfSame = true)
+                } else if (
+                    cfg.canDefend &&
+                    dragonAttacking &&
+                    enemy.defendCooldownTimer <= 0f &&
+                    abs(dxToPlayer) in 22f..104f &&
+                    abs(dyToPlayer) <= 32f
+                ) {
+                    faceToward(enemy, dxToPlayer)
+                    enterDefend(enemy, cfg)
                 } else if (inAttackRange && enemy.attackCooldownTimer <= 0f) {
-                    startSlash(enemy, dxToPlayer)
+                    startSlash(enemy, dxToPlayer, resetCombo = true)
                     enemy.aiState = BasicEnemyAiState.ATTACK_SLASH
                 } else if (inAttackRange && enemy.attackCooldownTimer > 0f) {
                     faceToward(enemy, dxToPlayer)
@@ -255,18 +400,17 @@ object BasicEnemyAi {
                     enemy.animPlayer.play("lowered")
                     targetVx = 0f
                 } else {
-                    // Desired X is Player's center X clamped strictly inside safe walkable span
                     val desiredX = (dragonCenterX - enemy.width * 0.5f).coerceIn(span.minX, span.maxX)
                     val deltaToTargetX = desiredX - enemy.x
 
                     if (abs(deltaToTargetX) > 2.5f) {
                         val moveDir = sign(deltaToTargetX)
                         enemy.facingRight = moveDir > 0f
-                        targetVx = moveDir * CHASE_SPEED
+                        val arrivalScale = (abs(deltaToTargetX) / 12f).coerceIn(0.28f, 1f)
+                        targetVx = moveDir * cfg.chaseSpeed * arrivalScale
                         enemy.animPlayer.play("run")
-                        animSpeedScale = (abs(enemy.vx) / CHASE_SPEED).coerceIn(0.65f, 1.2f)
+                        animSpeedScale = (abs(enemy.vx) / max(1f, cfg.chaseSpeed)).coerceIn(0.75f, 1.35f)
                     } else {
-                        // Reached safe platform edge or standing directly beneath airborne player
                         faceToward(enemy, dxToPlayer)
                         targetVx = 0f
                         enemy.aiState = if (!samePlatform) {
@@ -284,19 +428,26 @@ object BasicEnemyAi {
                 targetVx = 0f
                 if (!seesPlayer) {
                     enemy.aiState = BasicEnemyAiState.SEARCH
-                    enemy.stateTimer = SEARCH_LOOK_DURATION
+                    enemy.stateTimer = cfg.searchLookDuration
                 } else {
                     faceToward(enemy, dxToPlayer)
-                    if (inAttackRange && enemy.attackCooldownTimer <= 0f) {
-                        startSlash(enemy, dxToPlayer)
+                    if (
+                        cfg.canDefend &&
+                        dragonAttacking &&
+                        enemy.defendCooldownTimer <= 0f &&
+                        abs(dxToPlayer) <= 98f &&
+                        abs(dyToPlayer) <= 32f
+                    ) {
+                        enterDefend(enemy, cfg)
+                    } else if (inAttackRange && enemy.attackCooldownTimer <= 0f) {
+                        startSlash(enemy, dxToPlayer, resetCombo = true)
                         enemy.aiState = BasicEnemyAiState.ATTACK_SLASH
                     } else {
                         val desiredX = (dragonCenterX - enemy.width * 0.5f).coerceIn(span.minX, span.maxX)
-                        if (samePlatform && abs(desiredX - enemy.x) > 4f && abs(dxToPlayer) > MELEE_ATTACK_RANGE_X) {
+                        if (samePlatform && abs(desiredX - enemy.x) > 7f && abs(dxToPlayer) > cfg.meleeAttackRangeX) {
                             enemy.aiState = BasicEnemyAiState.CHASE
                             enemy.animPlayer.play("run")
-                        } else if (!samePlatform && abs(desiredX - enemy.x) > 4f) {
-                            // Player moved to opposite side of gap -> run across platform toward that edge
+                        } else if (!samePlatform && abs(desiredX - enemy.x) > 8f) {
                             enemy.aiState = BasicEnemyAiState.CHASE
                             enemy.animPlayer.play("run")
                         } else {
@@ -307,34 +458,56 @@ object BasicEnemyAi {
             }
 
             BasicEnemyAiState.ATTACK_SLASH -> {
-                targetVx = 0f
+                animSpeedScale = cfg.slashSpeedScale
                 val clip = enemy.animPlayer.clip
                 val p = enemy.animPlayer.progress
-                val strikeStart = if (clip.id == "slash3") 0.52f else 0.50f
-                val strikeEnd = if (clip.id == "slash3") 0.80f else 0.76f
+                val strikeStart = if (clip.id == "slash3") 0.50f else 0.46f
+                val strikeEnd = if (clip.id == "slash3") 0.82f else 0.78f
+
+                // Forward combat lunge during windup-to-impact so enemy closes distance dynamically
+                targetVx = if (p in 0.24f..0.68f && abs(dxToPlayer) > 10f && (samePlatform || !dragonOnGround)) {
+                    val lungeDir = if (enemy.facingRight) 1f else -1f
+                    lungeDir * cfg.lungeSpeed
+                } else {
+                    0f
+                }
 
                 if (!enemy.hasHitPlayerThisSwing && p in strikeStart..strikeEnd) {
-                    if (checkSlashHitbox(enemy, dragonX, dragonY, dragonWidth, dragonHeight, dragonDead)) {
+                    if (checkSlashHitbox(enemy, cfg.meleeReachX, dragonX, dragonY, dragonWidth, dragonHeight, dragonDead)) {
                         enemy.hasHitPlayerThisSwing = true
                         onHitPlayer()
                     }
                 }
 
                 if (enemy.animPlayer.finished) {
-                    enemy.aiState = BasicEnemyAiState.ATTACK_RECOVER
-                    enemy.attackCooldownTimer = ATTACK_COOLDOWN
-                    enemy.animPlayer.play("recover", restartIfSame = true)
+                    val canFollowCombo = seesPlayer &&
+                        enemy.comboChainRemaining > 0 &&
+                        abs(dxToPlayer) <= cfg.meleeAttackRangeX * 1.35f &&
+                        abs(dyToPlayer) <= cfg.antiAirRangeY
+                    if (canFollowCombo) {
+                        enemy.comboChainRemaining--
+                        startSlash(enemy, dxToPlayer, resetCombo = false)
+                    } else {
+                        enemy.aiState = BasicEnemyAiState.ATTACK_RECOVER
+                        enemy.attackCooldownTimer = cfg.attackCooldown
+                        enemy.animPlayer.play("recover", restartIfSame = true)
+                    }
                 }
             }
 
             BasicEnemyAiState.ATTACK_RECOVER -> {
                 targetVx = 0f
+                animSpeedScale = cfg.recoverSpeedScale
                 enemy.animPlayer.play("recover")
                 if (enemy.animPlayer.finished) {
                     enemy.aiState = when {
                         !seesPlayer -> {
-                            enemy.stateTimer = SEARCH_LOOK_DURATION
+                            enemy.stateTimer = cfg.searchLookDuration
                             BasicEnemyAiState.SEARCH
+                        }
+                        inAttackRange && enemy.attackCooldownTimer <= 0f -> {
+                            startSlash(enemy, dxToPlayer, resetCombo = true)
+                            BasicEnemyAiState.ATTACK_SLASH
                         }
                         inAttackRange -> BasicEnemyAiState.LOWERED_TRACK
                         else -> BasicEnemyAiState.CHASE
@@ -354,16 +527,17 @@ object BasicEnemyAi {
                         enemy.x
                     }
                     val deltaLast = lastX - enemy.x
-                    if (abs(deltaLast) > 3f && enemy.stateTimer > SEARCH_LOOK_DURATION * 0.55f) {
+                    if (abs(deltaLast) > 3f && enemy.stateTimer > cfg.searchLookDuration * 0.45f) {
                         val moveDir = sign(deltaLast)
                         enemy.facingRight = moveDir > 0f
-                        targetVx = moveDir * SEARCH_SPEED
+                        targetVx = moveDir * cfg.searchSpeed
                         enemy.animPlayer.play("walk")
-                        animSpeedScale = (abs(enemy.vx) / PATROL_SPEED).coerceIn(0.6f, 1.3f)
+                        animSpeedScale = (abs(enemy.vx) / max(1f, cfg.patrolSpeed)).coerceIn(0.75f, 1.4f)
                     } else {
                         targetVx = 0f
                         enemy.stateTimer -= dt
                         enemy.animPlayer.play("look")
+                        animSpeedScale = 1.4f
                         if (enemy.stateTimer <= 0f) {
                             if (enemy.hasDrawnSword) {
                                 enemy.aiState = BasicEnemyAiState.RETURN_SHEATH
@@ -378,6 +552,7 @@ object BasicEnemyAi {
 
             BasicEnemyAiState.RETURN_SHEATH -> {
                 targetVx = 0f
+                animSpeedScale = 1.35f
                 if (seesPlayer && !enemy.animPlayer.clip.isLocked(enemy.animPlayer.progress)) {
                     faceToward(enemy, dxToPlayer)
                     enemy.aiState = BasicEnemyAiState.DRAW_SWORD
@@ -404,10 +579,10 @@ object BasicEnemyAi {
         // 5. Smooth horizontal acceleration / deceleration + strict platform edge clamping
         if (abs(targetVx) > 0.1f) {
             val deltaV = targetVx - enemy.vx
-            val maxChange = ACCEL_GROUND * dt
+            val maxChange = cfg.accelGround * dt
             enemy.vx = if (abs(deltaV) <= maxChange) targetVx else enemy.vx + sign(deltaV) * maxChange
         } else {
-            val maxDecel = DECEL_GROUND * dt
+            val maxDecel = cfg.decelGround * dt
             enemy.vx = if (abs(enemy.vx) <= maxDecel) 0f else enemy.vx - sign(enemy.vx) * maxDecel
         }
 
@@ -417,7 +592,7 @@ object BasicEnemyAi {
         enemy.x = nextX
 
         // Snap feet cleanly onto floor row surface
-        enemy.y = span.floorRow * GameConstants.TILE_SIZE.toFloat() - enemy.height
+        enemy.y = span.floorRow * ts.toFloat() - enemy.height
 
         // 6. Step Animation Player
         val pose = enemy.animPlayer.update(dt, animSpeedScale)
@@ -431,23 +606,65 @@ object BasicEnemyAi {
         } else {
             targetHeadRx = pose.headRx
         }
-        enemy.trackedHeadRx += (targetHeadRx - enemy.trackedHeadRx) * min(1f, dt * 10f)
+        enemy.trackedHeadRx += (targetHeadRx - enemy.trackedHeadRx) * min(1f, dt * 12f)
         if (seesPlayer && enemy.aiState in TRACKING_STATES) {
             pose.headRx = enemy.trackedHeadRx
         }
     }
 
     fun applyDamage(enemy: BasicEnemy, amount: Int, knockbackDir: Float): Boolean {
-        if (!enemy.alive || enemy.aiState == BasicEnemyAiState.DEAD) return false
+        if (enemy.isPermanentlyDead) return false
         if (enemy.hitInvulnTimer > 0f) return false
 
-        enemy.hp = max(0, enemy.hp - amount)
-        enemy.hitInvulnTimer = 0.30f
-        enemy.hitFlashTimer = 0.18f
+        val cfg = enemy.config
+
+        // Frontal guard blocks incoming flame from facing side until guard meter breaks into STUNNED
+        val isFrontalAttack = (enemy.facingRight && knockbackDir < 0f) || (!enemy.facingRight && knockbackDir > 0f)
+        if (enemy.aiState == BasicEnemyAiState.DEFEND && isFrontalAttack) {
+            enemy.guardHitsBlocked++
+            enemy.hitFlashTimer = 0.08f
+            enemy.hitInvulnTimer = 0.14f
+            if (enemy.guardHitsBlocked >= cfg.maxGuardHits) {
+                enemy.guardHitsBlocked = 0
+                enemy.aiState = BasicEnemyAiState.STUNNED
+                enemy.stateTimer = cfg.stunDuration
+                enemy.stunnedVulnerableBonus = true
+                enemy.vx = knockbackDir * (cfg.knockbackSpeed * 0.85f)
+                enemy.animPlayer.forcePlay("stunned")
+            } else {
+                enemy.vx = knockbackDir * (cfg.knockbackSpeed * 0.35f)
+            }
+            val span = enemy.currentSpan
+            if (span != null) {
+                enemy.x = enemy.x.coerceIn(span.minX, span.maxX)
+            }
+            return false
+        }
+
+        val effectiveDamage = if (enemy.aiState == BasicEnemyAiState.STUNNED && enemy.stunnedVulnerableBonus) {
+            (amount + 1).coerceAtLeast(amount)
+        } else {
+            amount
+        }
+
+        enemy.hp = max(0, enemy.hp - effectiveDamage)
+        enemy.hitInvulnTimer = cfg.hitInvulnDuration
+        enemy.hitFlashTimer = cfg.hitFlashDuration
+        enemy.stunnedVulnerableBonus = false
+        enemy.guardHitsBlocked = 0
 
         if (enemy.hp <= 0) {
+            enemy.hp = 0
             enemy.alive = false
             enemy.vx = 0f
+            enemy.vy = 0f
+            enemy.hitInvulnTimer = 0f
+            enemy.attackCooldownTimer = 0f
+            enemy.defendCooldownTimer = 0f
+            enemy.hasHitPlayerThisSwing = true
+            enemy.hasLastSeen = false
+            enemy.trackedHeadRx = 0f
+            enemy.trackedHeadRy = 0f
             enemy.aiState = BasicEnemyAiState.DEAD
             enemy.animPlayer.forcePlay("death")
             return true // killed
@@ -455,7 +672,7 @@ object BasicEnemyAi {
 
         // Non-lethal hit reaction
         enemy.aiState = BasicEnemyAiState.HIT
-        enemy.vx = knockbackDir * 42f
+        enemy.vx = knockbackDir * cfg.knockbackSpeed
         val span = enemy.currentSpan
         if (span != null) {
             enemy.x = enemy.x.coerceIn(span.minX, span.maxX)
@@ -464,8 +681,19 @@ object BasicEnemyAi {
         return false
     }
 
-    private fun startSlash(enemy: BasicEnemy, dxToPlayer: Float) {
+    private fun enterDefend(enemy: BasicEnemy, cfg: EnemyConfig) {
+        enemy.aiState = BasicEnemyAiState.DEFEND
+        enemy.stateTimer = cfg.defendDuration
+        enemy.guardHitsBlocked = 0
+        enemy.hasDrawnSword = true
+        enemy.animPlayer.play("defend", restartIfSame = true)
+    }
+
+    private fun startSlash(enemy: BasicEnemy, dxToPlayer: Float, resetCombo: Boolean) {
         faceToward(enemy, dxToPlayer)
+        if (resetCombo) {
+            enemy.comboChainRemaining = (enemy.config.maxComboHits - 1).coerceAtLeast(0)
+        }
         val clipId = SLASH_CYCLE[enemy.slashComboIndex % SLASH_CYCLE.size]
         enemy.slashComboIndex++
         enemy.activeSlashId = clipId
@@ -475,13 +703,14 @@ object BasicEnemyAi {
     }
 
     private fun faceToward(enemy: BasicEnemy, dx: Float) {
-        if (abs(dx) >= TURN_DEADBAND_PX) {
+        if (abs(dx) >= enemy.config.turnDeadbandPx) {
             enemy.facingRight = dx > 0f
         }
     }
 
     private fun checkSlashHitbox(
         enemy: BasicEnemy,
+        reachX: Float,
         dragonX: Float,
         dragonY: Float,
         dragonWidth: Float,
@@ -490,10 +719,10 @@ object BasicEnemyAi {
     ): Boolean {
         if (dragonDead) return false
         val cx = enemy.x + enemy.width * 0.5f
-        val reach = 26f
+        val reach = max(22f, reachX)
         val strikeLeft = if (enemy.facingRight) cx - 2f else cx - reach
         val strikeRight = if (enemy.facingRight) cx + reach else cx + 2f
-        val strikeTop = enemy.y - 4f
+        val strikeTop = enemy.y - 6f
         val strikeBottom = enemy.y + enemy.height + 2f
 
         return dragonX + dragonWidth > strikeLeft &&
@@ -507,6 +736,7 @@ object BasicEnemyAi {
         BasicEnemyAiState.DRAW_SWORD,
         BasicEnemyAiState.CHASE,
         BasicEnemyAiState.WAIT_AT_EDGE,
-        BasicEnemyAiState.LOWERED_TRACK
+        BasicEnemyAiState.LOWERED_TRACK,
+        BasicEnemyAiState.DEFEND
     )
 }

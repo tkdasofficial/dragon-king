@@ -516,6 +516,7 @@ internal fun AtmosphericEmberBackdrop(
     primaryGlow: Color = DragonCrimson,
     secondaryGlow: Color = DragonAmber
 ) {
+    val profile = LocalGraphicsSettings.current.toUiVisualQualityProfile()
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -523,29 +524,34 @@ internal fun AtmosphericEmberBackdrop(
             brush = Brush.verticalGradient(
                 colors = listOf(
                     Color(0xFF0A0708),
-                    Color(0xFF140B0C),
+                    if (profile.tierRank >= 2) Color(0xFF170C0E) else Color(0xFF120A0B),
                     Color(0xFF09080C)
                 )
             ),
             size = size
         )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primaryGlow.copy(alpha = 0.22f), Color.Transparent),
+        if (profile.tierRank >= 1) {
+            val primaryAlpha = (0.14f + profile.bloomIntensity * 0.16f).coerceIn(0.10f, 0.34f)
+            val secondaryAlpha = (0.08f + profile.bloomIntensity * 0.12f).coerceIn(0.06f, 0.24f)
+            val radiusScale = profile.ambientGlowScale.coerceAtLeast(0.75f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(primaryGlow.copy(alpha = primaryAlpha), Color.Transparent),
+                    center = Offset(w * 0.5f, h * 0.42f),
+                    radius = w * 0.42f * radiusScale
+                ),
                 center = Offset(w * 0.5f, h * 0.42f),
-                radius = w * 0.42f
-            ),
-            center = Offset(w * 0.5f, h * 0.42f),
-            radius = w * 0.42f
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(secondaryGlow.copy(alpha = 0.14f), Color.Transparent),
+                radius = w * 0.42f * radiusScale
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(secondaryGlow.copy(alpha = secondaryAlpha), Color.Transparent),
+                    center = Offset(w * 0.5f, h * 0.88f),
+                    radius = w * 0.48f * radiusScale
+                ),
                 center = Offset(w * 0.5f, h * 0.88f),
-                radius = w * 0.48f
-            ),
-            center = Offset(w * 0.5f, h * 0.88f),
-            radius = w * 0.48f
-        )
+                radius = w * 0.48f * radiusScale
+            )
+        }
     }
 }

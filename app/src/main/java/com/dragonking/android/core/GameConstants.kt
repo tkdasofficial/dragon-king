@@ -29,8 +29,8 @@ object GameConstants {
     const val GRAVITY_UP = 580f
     const val GRAVITY_DOWN = 880f
     const val MAX_FALL_SPEED = 255f
-    const val JUMP_VELOCITY = -338f
-    const val DOUBLE_JUMP_VELOCITY = -312f
+    const val JUMP_VELOCITY = -263f
+    const val DOUBLE_JUMP_VELOCITY = -263f
     const val MAX_JUMPS = 2
     const val DOUBLE_JUMP_WING_BOOST_TIME = 0.42f
     const val JUMP_CUT_MULTIPLIER = 0.45f

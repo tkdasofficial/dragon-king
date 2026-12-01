@@ -126,12 +126,15 @@ fun MainLobbyOverlay(
         onDismissPlaceholder()
     }
 
+    val uiQuality = LocalGraphicsSettings.current.toUiVisualQualityProfile()
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .testTag("home_lobby_screen")
     ) {
         // Subtle top & bottom gradient scrims for crisp HUD contrast without obscuring the 3D dragon
+        val scrimAlpha = if (uiQuality.isHdrVisual) 0.54f else if (uiQuality.tierRank >= 2) 0.49f else 0.44f
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -139,7 +142,7 @@ fun MainLobbyOverlay(
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0x78070910), Color.Transparent)
+                        colors = listOf(Color(0xFF070910).copy(alpha = scrimAlpha), Color.Transparent)
                     )
                 )
         )
@@ -150,7 +153,7 @@ fun MainLobbyOverlay(
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color(0x78070910))
+                        colors = listOf(Color.Transparent, Color(0xFF070910).copy(alpha = scrimAlpha))
                     )
                 )
         )

@@ -151,6 +151,13 @@ data class BasicEnemyClip(
     }
 }
 
+enum class BasicEnemyArchetype {
+    GUARD,
+    SKIRMISHER,
+    BRUTE,
+    SENTINEL
+}
+
 enum class BasicEnemyAiState {
     IDLE,
     PATROL,
@@ -159,6 +166,8 @@ enum class BasicEnemyAiState {
     CHASE,
     WAIT_AT_EDGE,
     LOWERED_TRACK,
+    DEFEND,
+    STUNNED,
     ATTACK_SLASH,
     ATTACK_RECOVER,
     SEARCH,

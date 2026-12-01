@@ -13,15 +13,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +39,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.settings.ControlMode
@@ -71,7 +72,6 @@ import com.dragonking.android.ui.theme.UiBorderGold
 import com.dragonking.android.ui.theme.UiBorderSubtle
 import com.dragonking.android.ui.theme.UiGlassInset
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /**
  * 2.5D Minecraft-style beveled block touch controls & optional tactical joystick.
@@ -84,22 +84,23 @@ fun GameTouchControls(
     onJumpChanged: (Boolean) -> Unit,
     onFireChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    controlsSettings: ControlsSettingsState = ControlsSettingsState()
+    controlsSettings: ControlsSettingsState = ControlsSettingsState(),
+    enabled: Boolean = true
 ) {
     val hud = controlsSettings.hudLayout
+    val density = LocalDensity.current
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val areaW = maxWidth
-        val areaH = maxHeight
+        val areaWPx = with(density) { maxWidth.toPx() }
+        val areaHPx = with(density) { maxHeight.toPx() }
+        val fireBaseOffsetPx = with(density) { (-84).dp.toPx() }
 
         val moveT = hud.moveControl.clamped()
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .offset(
-                    x = areaW * moveT.offsetXFraction,
-                    y = areaH * moveT.offsetYFraction
-                )
                 .graphicsLayer {
+                    translationX = areaWPx * moveT.offsetXFraction
+                    translationY = areaHPx * moveT.offsetYFraction
                     scaleX = moveT.scale
                     scaleY = moveT.scale
                     alpha = moveT.alpha
@@ -107,12 +108,14 @@ fun GameTouchControls(
         ) {
             if (controlsSettings.controlMode == ControlMode.BUTTONS) {
                 HorizontalDPad(
+                    enabled = enabled,
                     onLeftChanged = onLeftChanged,
                     onRightChanged = onRightChanged
                 )
             } else {
                 TacticalJoystickControl(
                     mode = controlsSettings.joystickMode,
+                    enabled = enabled,
                     onLeftChanged = onLeftChanged,
                     onRightChanged = onRightChanged
                 )
@@ -123,11 +126,9 @@ fun GameTouchControls(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .offset(
-                    x = (-84).dp + (areaW * fireT.offsetXFraction),
-                    y = areaH * fireT.offsetYFraction
-                )
                 .graphicsLayer {
+                    translationX = fireBaseOffsetPx + (areaWPx * fireT.offsetXFraction)
+                    translationY = areaHPx * fireT.offsetYFraction
                     scaleX = fireT.scale
                     scaleY = fireT.scale
                     alpha = fireT.alpha
@@ -144,6 +145,7 @@ fun GameTouchControls(
                 accentBorder = DragonAmber,
                 contentDesc = "Breathe Fire",
                 tag = "fire_button",
+                enabled = enabled,
                 onPressedChange = onFireChanged
             )
         }
@@ -152,11 +154,9 @@ fun GameTouchControls(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .offset(
-                    x = areaW * jumpT.offsetXFraction,
-                    y = areaH * jumpT.offsetYFraction
-                )
                 .graphicsLayer {
+                    translationX = areaWPx * jumpT.offsetXFraction
+                    translationY = areaHPx * jumpT.offsetYFraction
                     scaleX = jumpT.scale
                     scaleY = jumpT.scale
                     alpha = jumpT.alpha
@@ -173,6 +173,7 @@ fun GameTouchControls(
                 accentBorder = McEmeraldInner,
                 contentDesc = "Jump",
                 tag = "jump_button",
+                enabled = enabled,
                 onPressedChange = onJumpChanged
             )
         }
@@ -245,6 +246,7 @@ internal fun HudJumpPreviewBadge() {
 @Composable
 private fun TacticalJoystickControl(
     mode: JoystickMode,
+    enabled: Boolean,
     onLeftChanged: (Boolean) -> Unit,
     onRightChanged: (Boolean) -> Unit
 ) {
@@ -253,6 +255,9 @@ private fun TacticalJoystickControl(
     val zoneWidth = if (mode == JoystickMode.DYNAMIC) 172.dp else baseSize
     val zoneHeight = if (mode == JoystickMode.DYNAMIC) 136.dp else baseSize
     val baseRadiusPx = with(density) { (baseSize / 2f).toPx() }
+    val baseSizePx = with(density) { baseSize.toPx() }
+    val zoneWidthPx = with(density) { zoneWidth.toPx() }
+    val zoneHeightPx = with(density) { zoneHeight.toPx() }
     val maxTravelPx = baseRadiusPx * 0.56f
     val deadzonePx = baseRadiusPx * 0.16f
 
@@ -263,6 +268,34 @@ private fun TacticalJoystickControl(
     var knobDy by remember { mutableFloatStateOf(0f) }
     var leftActive by remember { mutableStateOf(false) }
     var rightActive by remember { mutableStateOf(false) }
+
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentMode by rememberUpdatedState(mode)
+    val currentOnLeftChanged by rememberUpdatedState(onLeftChanged)
+    val currentOnRightChanged by rememberUpdatedState(onRightChanged)
+
+    fun releaseJoystick() {
+        active = false
+        knobDx = 0f
+        knobDy = 0f
+        anchorX = 0f
+        anchorY = 0f
+        if (leftActive) {
+            leftActive = false
+            currentOnLeftChanged(false)
+        }
+        if (rightActive) {
+            rightActive = false
+            currentOnRightChanged(false)
+        }
+    }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) releaseJoystick()
+    }
+    DisposableEffect(Unit) {
+        onDispose { releaseJoystick() }
+    }
 
     Box(
         modifier = Modifier
@@ -275,88 +308,85 @@ private fun TacticalJoystickControl(
                     "Fixed Movement Joystick"
                 }
             }
-            .pointerInput(mode) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
                     val cxDefault = size.width / 2f
                     val cyDefault = size.height / 2f
-                    val originX = if (mode == JoystickMode.DYNAMIC) down.position.x else cxDefault
-                    val originY = if (mode == JoystickMode.DYNAMIC) down.position.y else cyDefault
+                    val activeMode = currentMode
+                    val originX = if (activeMode == JoystickMode.DYNAMIC) down.position.x else cxDefault
+                    val originY = if (activeMode == JoystickMode.DYNAMIC) down.position.y else cyDefault
 
                     anchorX = originX - cxDefault
                     anchorY = originY - cyDefault
                     active = true
 
                     fun updateVector(px: Float, py: Float, isPressed: Boolean) {
-                        if (!isPressed) {
-                            active = false
-                            knobDx = 0f
-                            knobDy = 0f
-                            anchorX = 0f
-                            anchorY = 0f
-                            if (leftActive) {
-                                leftActive = false
-                                onLeftChanged(false)
-                            }
-                            if (rightActive) {
-                                rightActive = false
-                                onRightChanged(false)
-                            }
+                        if (!isPressed || !currentEnabled) {
+                            releaseJoystick()
                             return
                         }
                         val dx = px - originX
                         val dy = py - originY
                         val dist = hypot(dx, dy)
+                        val clampedDx: Float
+                        val clampedDy: Float
                         if (dist > maxTravelPx && dist > 0.001f) {
                             val ratio = maxTravelPx / dist
-                            knobDx = dx * ratio
-                            knobDy = dy * ratio
+                            clampedDx = dx * ratio
+                            clampedDy = dy * ratio
                         } else {
-                            knobDx = dx
-                            knobDy = dy
+                            clampedDx = dx
+                            clampedDy = dy
                         }
-                        val nextLeft = knobDx < -deadzonePx
-                        val nextRight = knobDx > deadzonePx
+                        knobDx = clampedDx
+                        knobDy = clampedDy
+                        val nextLeft = clampedDx < -deadzonePx
+                        val nextRight = clampedDx > deadzonePx
                         if (nextLeft != leftActive) {
                             leftActive = nextLeft
-                            onLeftChanged(nextLeft)
+                            currentOnLeftChanged(nextLeft)
                         }
                         if (nextRight != rightActive) {
                             rightActive = nextRight
-                            onRightChanged(nextRight)
+                            currentOnRightChanged(nextRight)
                         }
                     }
 
                     updateVector(down.position.x, down.position.y, true)
                     down.consume()
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val tracked = event.changes.firstOrNull { it.id == down.id }
-                        if (tracked == null || !tracked.pressed) {
-                            updateVector(0f, 0f, false)
-                            break
+                    try {
+                        while (currentEnabled) {
+                            val event = awaitPointerEvent()
+                            val tracked = event.changes.firstOrNull { it.id == down.id }
+                            if (tracked == null || !tracked.pressed) {
+                                updateVector(0f, 0f, false)
+                                break
+                            }
+                            updateVector(tracked.position.x, tracked.position.y, true)
+                            tracked.consume()
                         }
-                        updateVector(tracked.position.x, tracked.position.y, true)
-                        tracked.consume()
+                    } finally {
+                        releaseJoystick()
                     }
                 }
             },
         contentAlignment = if (mode == JoystickMode.DYNAMIC) Alignment.BottomStart else Alignment.Center
     ) {
         JoystickVisualBase(
-            knobOffsetPx = Offset(knobDx, knobDy),
-            active = active,
+            knobOffsetProvider = { Offset(knobDx, knobDy) },
+            activeProvider = { active },
             modifier = Modifier
                 .size(baseSize)
-                .offset {
-                    if (mode == JoystickMode.DYNAMIC && active) {
-                        IntOffset(
-                            (anchorX + (zoneWidth.toPx() - baseSize.toPx()) * 0.5f).roundToInt(),
-                            (anchorY - (zoneHeight.toPx() - baseSize.toPx()) * 0.5f).roundToInt()
-                        )
+                .graphicsLayer {
+                    if (currentMode == JoystickMode.DYNAMIC && active) {
+                        translationX = anchorX + (zoneWidthPx - baseSizePx) * 0.5f
+                        translationY = anchorY - (zoneHeightPx - baseSizePx) * 0.5f
                     } else {
-                        IntOffset.Zero
+                        translationX = 0f
+                        translationY = 0f
                     }
                 }
         )
@@ -369,11 +399,26 @@ private fun JoystickVisualBase(
     active: Boolean,
     modifier: Modifier = Modifier
 ) {
+    JoystickVisualBase(
+        knobOffsetProvider = { knobOffsetPx },
+        activeProvider = { active },
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun JoystickVisualBase(
+    knobOffsetProvider: () -> Offset,
+    activeProvider: () -> Boolean,
+    modifier: Modifier = Modifier
+) {
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val knobOffsetPx = knobOffsetProvider()
+            val active = activeProvider()
             val r = minOf(size.width, size.height) * 0.45f
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
 
@@ -439,11 +484,34 @@ private fun JoystickVisualBase(
 
 @Composable
 private fun HorizontalDPad(
+    enabled: Boolean,
     onLeftChanged: (Boolean) -> Unit,
     onRightChanged: (Boolean) -> Unit
 ) {
     var leftActive by remember { mutableStateOf(false) }
     var rightActive by remember { mutableStateOf(false) }
+
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentOnLeftChanged by rememberUpdatedState(onLeftChanged)
+    val currentOnRightChanged by rememberUpdatedState(onRightChanged)
+
+    fun releasePad() {
+        if (leftActive) {
+            leftActive = false
+            currentOnLeftChanged(false)
+        }
+        if (rightActive) {
+            rightActive = false
+            currentOnRightChanged(false)
+        }
+    }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) releasePad()
+    }
+    DisposableEffect(Unit) {
+        onDispose { releasePad() }
+    }
 
     Row(
         modifier = Modifier
@@ -452,32 +520,39 @@ private fun HorizontalDPad(
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
                     val halfWidth = size.width / 2f
 
                     fun updateDir(x: Float, active: Boolean) {
-                        val isLeft = active && x < halfWidth
-                        val isRight = active && x >= halfWidth
+                        val isActive = active && currentEnabled
+                        val isLeft = isActive && x < halfWidth
+                        val isRight = isActive && x >= halfWidth
                         if (isLeft != leftActive) {
                             leftActive = isLeft
-                            onLeftChanged(isLeft)
+                            currentOnLeftChanged(isLeft)
                         }
                         if (isRight != rightActive) {
                             rightActive = isRight
-                            onRightChanged(isRight)
+                            currentOnRightChanged(isRight)
                         }
                     }
 
                     updateDir(down.position.x, true)
+                    down.consume()
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val tracked = event.changes.firstOrNull { it.id == down.id }
-                        if (tracked == null || !tracked.pressed) {
-                            updateDir(0f, false)
-                            break
+                    try {
+                        while (currentEnabled) {
+                            val event = awaitPointerEvent()
+                            val tracked = event.changes.firstOrNull { it.id == down.id }
+                            if (tracked == null || !tracked.pressed) {
+                                updateDir(0f, false)
+                                break
+                            }
+                            updateDir(tracked.position.x, true)
+                            tracked.consume()
                         }
-                        updateDir(tracked.position.x, true)
-                        tracked.consume()
+                    } finally {
+                        releasePad()
                     }
                 }
             },
@@ -513,7 +588,7 @@ private fun DPadDirectionBlock(
     Box(
         modifier = Modifier
             .size(width = 68.dp, height = 64.dp)
-            .offset { IntOffset(0, if (pressed) 3 else 0) }
+            .graphicsLayer { translationY = if (pressed) 3f else 0f }
             .pixelBevelBlock(
                 faceColor = faceColor,
                 outerBorder = McObsidian,
@@ -548,9 +623,26 @@ private fun PixelActionButton(
     accentBorder: Color,
     contentDesc: String,
     tag: String,
+    enabled: Boolean,
     onPressedChange: (Boolean) -> Unit
 ) {
     var pressed by remember { mutableStateOf(false) }
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentOnPressedChange by rememberUpdatedState(onPressedChange)
+
+    fun releaseButton() {
+        if (pressed) {
+            pressed = false
+            currentOnPressedChange(false)
+        }
+    }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) releaseButton()
+    }
+    DisposableEffect(Unit) {
+        onDispose { releaseButton() }
+    }
 
     PixelActionButtonVisual(
         label = label,
@@ -568,18 +660,22 @@ private fun PixelActionButton(
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
                     pressed = true
-                    onPressedChange(true)
+                    currentOnPressedChange(true)
                     down.consume()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val tracked = event.changes.firstOrNull { it.id == down.id }
-                        if (tracked == null || !tracked.pressed) {
-                            pressed = false
-                            onPressedChange(false)
-                            break
+                    try {
+                        while (currentEnabled) {
+                            val event = awaitPointerEvent()
+                            val tracked = event.changes.firstOrNull { it.id == down.id }
+                            if (tracked == null || !tracked.pressed) {
+                                releaseButton()
+                                break
+                            }
+                            tracked.consume()
                         }
-                        tracked.consume()
+                    } finally {
+                        releaseButton()
                     }
                 }
             }
@@ -602,7 +698,7 @@ private fun PixelActionButtonVisual(
     Box(
         modifier = modifier
             .size(width = 70.dp, height = 64.dp)
-            .offset { IntOffset(0, if (pressed) 3 else 0) }
+            .graphicsLayer { translationY = if (pressed) 3f else 0f }
             .pixelBevelBlock(
                 faceColor = if (pressed) pressedFaceColor else faceColor,
                 outerBorder = McObsidian,

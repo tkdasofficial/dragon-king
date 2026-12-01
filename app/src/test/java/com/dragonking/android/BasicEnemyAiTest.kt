@@ -73,8 +73,8 @@ class BasicEnemyAiTest {
     }
 
     @Test
-    fun `all 13 animations and 3d voxel rasterizer produce valid poses and distinct armor pixels`() {
-        assertEquals(13, BasicEnemyClips.ALL.size)
+    fun `all 15 animations and 3d voxel rasterizer produce valid poses and distinct armor pixels`() {
+        assertEquals(15, BasicEnemyClips.ALL.size)
         val rasterizer = VoxelBasicEnemyRasterizer()
         for (clip in BasicEnemyClips.ALL) {
             val poseMid = BasicEnemyClips.BASE_POSE.copy()
@@ -140,7 +140,7 @@ class BasicEnemyAiTest {
 
         // Jump over Platform A's col 7 stone block and settle near Platform A's right edge (cols 8.5..10.2)
         // so Dragon and Enemy 1 have clear mutual line of sight across the 3-tile ravine.
-        repeat(10) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), 340) }
+        repeat(24) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), 340) }
         engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true, jumpJustPressed = true, jumpHeld = true), 340)
         repeat(36) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true, jumpHeld = true), 340) }
         var moveGuard = 0
@@ -216,14 +216,14 @@ class BasicEnemyAiTest {
         val engine = GameEngine(makeFlatArenaLevel(rows, enemyCol = 8, enemyMinCol = 5, enemyMaxCol = 12, spawnCol = 6))
         val enemy = engine.enemies.first()
 
-        // Let enemy start draw animation, then jump & double-jump above enemy before melee swing triggers
-        repeat(65) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
+        // Let enemy spot dragon and begin draw, then double-jump above enemy (outside vertical melee range)
+        repeat(22) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
 
-        // Keep dragon hovering high above enemy via jump + double jump (outside vertical melee range)
-        engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true, jumpJustPressed = true, jumpHeld = true), 340)
-        repeat(18) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true, jumpHeld = true), 340) }
+        // Hover high above enemy via jump + double jump centered near enemy X
         engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpJustPressed = true, jumpHeld = true), 340)
-        repeat(25) { engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340) }
+        repeat(18) { engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340) }
+        engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpJustPressed = true, jumpHeld = true), 340)
+        repeat(30) { engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340) }
 
         // Enemy directly below airborne dragon enters lowered tracking stance & pitches head upward (headRx < 0)
         assertTrue(

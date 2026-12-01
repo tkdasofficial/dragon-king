@@ -6,8 +6,9 @@ import com.dragonking.android.audio.RetroSoundPlayer
 import com.dragonking.android.audio.SoundCue
 import com.dragonking.android.core.DefaultLoadingExecutionHooks
 import com.dragonking.android.core.GameEngine
+import com.dragonking.android.core.GameplayEvent
 import com.dragonking.android.core.HudSnapshot
-import com.dragonking.android.core.InputState
+import com.dragonking.android.core.InputController
 import com.dragonking.android.core.LevelLoadingUiState
 import com.dragonking.android.core.LoadingExecutionHooks
 import com.dragonking.android.core.MainLoadingUiState
@@ -246,6 +247,8 @@ class GameViewModel(
     @Volatile private var appInForeground = appContext != null
     private var runHadDeath = false
     private var playTimePersistAccum = 0f
+    val inputController = InputController()
+    private val stepEvents = mutableListOf<GameplayEvent>()
 
     init {
         applyRuntimeSettings(_settings.value, persist = false)
@@ -383,19 +386,32 @@ class GameViewModel(
         persistCurrentBundle()
     }
 
-    // Volatile input flags updated by multi-touch controls and keyboard events
-    @Volatile var touchLeft = false
-    @Volatile var touchRight = false
-    @Volatile var touchJump = false
-    @Volatile var touchFire = false
+    // Input delegates backed by thread-safe InputController (zero dropped quick taps, clean reset)
+    var touchLeft: Boolean
+        get() = inputController.touchLeft
+        set(value) = inputController.setTouchLeft(value)
+    var touchRight: Boolean
+        get() = inputController.touchRight
+        set(value) = inputController.setTouchRight(value)
+    var touchJump: Boolean
+        get() = inputController.touchJump
+        set(value) = inputController.setTouchJump(value)
+    var touchFire: Boolean
+        get() = inputController.touchFire
+        set(value) = inputController.setTouchFire(value)
 
-    @Volatile var keyLeft = false
-    @Volatile var keyRight = false
-    @Volatile var keyJump = false
-    @Volatile var keyFire = false
-
-    private var prevJumpHeld = false
-    private var prevFireHeld = false
+    var keyLeft: Boolean
+        get() = inputController.keyLeft
+        set(value) = inputController.setKeyLeft(value)
+    var keyRight: Boolean
+        get() = inputController.keyRight
+        set(value) = inputController.setKeyRight(value)
+    var keyJump: Boolean
+        get() = inputController.keyJump
+        set(value) = inputController.setKeyJump(value)
+    var keyFire: Boolean
+        get() = inputController.keyFire
+        set(value) = inputController.setKeyFire(value)
 
     @Volatile var lobbyDragonYaw: Float = VoxelDragonRasterizer.HERO_YAW
         private set
@@ -442,29 +458,8 @@ class GameViewModel(
         }
 
         val currentSettings = _settings.value
-        val prevJumpsRemaining = engine.jumpsRemaining
-        val prevOnGround = engine.onGround
-        val prevGems = engine.gemsCollected
-        val prevSlimes = engine.slimesDefeated
-        val prevCrates = engine.cratesBurned
-        val prevBraziers = engine.braziersLit
-        val prevCheckpoints = engine.checkpointsActivated
         val prevRunTime = engine.runTimeSeconds
-        val prevHp = engine.hp
-        val prevDead = engine.isDead
-        val prevCleared = engine.levelCleared
-
-        val jumpHeld = touchJump || keyJump
-        val fireHeld = touchFire || keyFire
-        val input = InputState(
-            moveLeft = touchLeft || keyLeft,
-            moveRight = touchRight || keyRight,
-            jumpHeld = jumpHeld,
-            jumpJustPressed = jumpHeld && !prevJumpHeld,
-            jumpJustReleased = !jumpHeld && prevJumpHeld,
-            fireHeld = fireHeld
-        )
-        prevJumpHeld = jumpHeld
+        val input = inputController.consumeFrameInput()
 
         val holdToJump = currentSettings.controls.jumpInputMode == JumpInputMode.HOLD
         engine.stepFrame(
@@ -475,107 +470,124 @@ class GameViewModel(
             holdToJump = holdToJump
         )
 
-        if (engine.levelCleared && !prevCleared) {
-            clearHeldInputs()
+        stepEvents.clear()
+        engine.drainEvents(stepEvents)
+
+        var coinsDelta = 0
+        var enemiesDelta = 0
+        var cratesDelta = 0
+        var braziersDelta = 0
+        var clearsDelta = 0
+        var clearEvent: GameplayEvent.LevelCleared? = null
+        var hadDefeat = false
+
+        val vib = currentSettings.vibration
+        for (i in stepEvents.indices) {
+            when (val ev = stepEvents[i]) {
+                is GameplayEvent.CoinCollected -> {
+                    coinsDelta += ev.amount
+                    soundPlayer.play(SoundCue.COIN)
+                    haptics.trigger(VibrationEventId.REWARD_COLLECTED, vib)
+                }
+                is GameplayEvent.EnemyDefeated -> {
+                    enemiesDelta++
+                    soundPlayer.play(SoundCue.ENEMY_DEFEAT)
+                    haptics.trigger(VibrationEventId.ENEMY_DEFEATED, vib)
+                }
+                is GameplayEvent.CrateBurned -> {
+                    cratesDelta++
+                    soundPlayer.play(SoundCue.CRATE_BURN)
+                }
+                is GameplayEvent.BrazierLit -> {
+                    braziersDelta++
+                    soundPlayer.play(SoundCue.ENVIRONMENT)
+                }
+                is GameplayEvent.CheckpointActivated -> {
+                    soundPlayer.play(SoundCue.ENVIRONMENT)
+                }
+                is GameplayEvent.PlayerLanded -> {
+                    if (!engine.isDead && !engine.levelCleared) {
+                        soundPlayer.play(SoundCue.LANDING)
+                        haptics.trigger(VibrationEventId.LANDING, vib)
+                    }
+                }
+                is GameplayEvent.PlayerDamaged -> {
+                    soundPlayer.play(SoundCue.HURT)
+                    haptics.trigger(VibrationEventId.TAKING_DAMAGE, vib)
+                }
+                is GameplayEvent.PlayerDefeated -> {
+                    hadDefeat = true
+                    runHadDeath = true
+                    clearHeldInputs()
+                    soundPlayer.play(SoundCue.DEATH)
+                    haptics.trigger(VibrationEventId.CHARACTER_DEATH, vib)
+                }
+                is GameplayEvent.PlayerRespawned -> {
+                    clearHeldInputs()
+                }
+                is GameplayEvent.PlayerFired -> {
+                    soundPlayer.play(SoundCue.FIRE)
+                }
+                is GameplayEvent.PlayerJumped -> {
+                    if (ev.jumpNumber <= 1) {
+                        soundPlayer.play(SoundCue.JUMP)
+                    } else {
+                        soundPlayer.play(SoundCue.DOUBLE_JUMP)
+                    }
+                    haptics.trigger(VibrationEventId.CHARACTER_JUMP, vib)
+                }
+                is GameplayEvent.LevelCleared -> {
+                    clearsDelta++
+                    clearEvent = ev
+                    clearHeldInputs()
+                    soundPlayer.play(SoundCue.VICTORY)
+                    haptics.trigger(VibrationEventId.LEVEL_COMPLETED, vib)
+                }
+            }
         }
 
-        // Accumulate real observed gameplay deltas for the Player Profile without altering XP or currency logic
         val dtPlay = (engine.runTimeSeconds - prevRunTime).coerceAtLeast(0f)
-        val dCoins = (engine.gemsCollected - prevGems).coerceAtLeast(0)
-        val dEnemies = (engine.slimesDefeated - prevSlimes).coerceAtLeast(0)
-        val dCrates = (engine.cratesBurned - prevCrates).coerceAtLeast(0)
-        val dBraziers = (engine.braziersLit - prevBraziers).coerceAtLeast(0)
-        val dClears = if (engine.levelCleared && !prevCleared) 1 else 0
-        if (dtPlay > 0f || dCoins > 0 || dEnemies > 0 || dCrates > 0 || dBraziers > 0 || dClears > 0) {
+        if (dtPlay > 0f || coinsDelta > 0 || enemiesDelta > 0 || cratesDelta > 0 || braziersDelta > 0 || clearsDelta > 0) {
             userModifiedProfileStats = true
             val curStats = _profileStats.value
             _profileStats.value = curStats.copy(
                 totalPlayTimeSeconds = curStats.totalPlayTimeSeconds + dtPlay,
-                totalCoinsCollected = curStats.totalCoinsCollected + dCoins,
-                totalEnemiesDefeated = curStats.totalEnemiesDefeated + dEnemies,
-                totalCratesBurned = curStats.totalCratesBurned + dCrates,
-                totalBraziersLit = curStats.totalBraziersLit + dBraziers,
-                totalLevelClears = curStats.totalLevelClears + dClears
+                totalCoinsCollected = curStats.totalCoinsCollected + coinsDelta,
+                totalEnemiesDefeated = curStats.totalEnemiesDefeated + enemiesDelta,
+                totalCratesBurned = curStats.totalCratesBurned + cratesDelta,
+                totalBraziersLit = curStats.totalBraziersLit + braziersDelta,
+                totalLevelClears = curStats.totalLevelClears + clearsDelta
             )
             playTimePersistAccum += dtPlay
         }
 
-        if (engine.isDead && !prevDead) {
-            runHadDeath = true
-        }
-
-        if (dCoins > 0 || dEnemies > 0 || dClears > 0) {
+        if (coinsDelta > 0 || enemiesDelta > 0 || clearsDelta > 0) {
             playTimePersistAccum = 0f
             recordGameplayEventsForProgression(
-                coinsDelta = dCoins,
-                enemiesDelta = dEnemies,
-                clearsDelta = dClears,
-                deathlessClear = dClears > 0 && !runHadDeath
+                coinsDelta = coinsDelta,
+                enemiesDelta = enemiesDelta,
+                clearsDelta = clearsDelta,
+                deathlessClear = clearsDelta > 0 && !runHadDeath
             )
-        } else if (dCrates > 0 || dBraziers > 0 || (engine.isDead && !prevDead) || playTimePersistAccum >= 5f) {
+        } else if (cratesDelta > 0 || braziersDelta > 0 || hadDefeat || playTimePersistAccum >= 5f) {
             playTimePersistAccum = 0f
             persistCurrentBundle()
         }
-
-        val vib = currentSettings.vibration
-
-        // Dispatch audio and haptic events honoring individual channel & vibration toggles
-        if (engine.gemsCollected > prevGems) {
-            soundPlayer.play(SoundCue.COIN)
-            haptics.trigger(VibrationEventId.REWARD_COLLECTED, vib)
-        }
-        if (engine.slimesDefeated > prevSlimes) {
-            soundPlayer.play(SoundCue.ENEMY_DEFEAT)
-            haptics.trigger(VibrationEventId.ENEMY_DEFEATED, vib)
-        }
-        if (engine.cratesBurned > prevCrates) {
-            soundPlayer.play(SoundCue.CRATE_BURN)
-        }
-        if (engine.braziersLit > prevBraziers || engine.checkpointsActivated > prevCheckpoints) {
-            soundPlayer.play(SoundCue.ENVIRONMENT)
-        }
-        if (!prevOnGround && engine.onGround && !engine.isDead && !engine.levelCleared) {
-            soundPlayer.play(SoundCue.LANDING)
-            haptics.trigger(VibrationEventId.LANDING, vib)
-        }
-        if (engine.hp < prevHp && !engine.isDead) {
-            soundPlayer.play(SoundCue.HURT)
-            haptics.trigger(VibrationEventId.TAKING_DAMAGE, vib)
-        }
-        if (engine.isDead && !prevDead) {
-            soundPlayer.play(SoundCue.DEATH)
-            haptics.trigger(VibrationEventId.CHARACTER_DEATH, vib)
-        }
-        if (engine.levelCleared && !prevCleared) {
-            soundPlayer.play(SoundCue.VICTORY)
-            haptics.trigger(VibrationEventId.LEVEL_COMPLETED, vib)
-        }
-        if (fireHeld && !prevFireHeld) {
-            soundPlayer.play(SoundCue.FIRE)
-        }
-        if (engine.jumpsRemaining < prevJumpsRemaining) {
-            if (prevOnGround) {
-                soundPlayer.play(SoundCue.JUMP)
-            } else {
-                soundPlayer.play(SoundCue.DOUBLE_JUMP)
-            }
-            haptics.trigger(VibrationEventId.CHARACTER_JUMP, vib)
-        }
-        prevFireHeld = fireHeld
 
         val latest = engine.getHudSnapshot()
         if (latest != _hudState.value) {
             _hudState.value = latest
         }
 
-        if (latest.levelCleared && !prevCleared) {
-            val levelId = engine.currentLevel.config.id
+        val cleared = clearEvent
+        if (cleared != null) {
+            val levelId = cleared.levelId
             val nextLevelId = LevelRegistry.nextLevelAfter(levelId)?.config?.id
             val currentMap = _bestStarsByLevel.value
             val prevBest = currentMap[levelId] ?: 0
             var changed = false
-            if (latest.victoryStars > prevBest) {
-                _bestStarsByLevel.value = currentMap + (levelId to max(prevBest, latest.victoryStars))
+            if (cleared.stars > prevBest) {
+                _bestStarsByLevel.value = currentMap + (levelId to max(prevBest, cleared.stars))
                 changed = true
             }
             if (nextLevelId != null && nextLevelId !in _unlockedLevelIds.value) {
@@ -775,10 +787,11 @@ class GameViewModel(
             targetFps = g.targetFps,
             dynamicResolutionEnabled = g.dynamicResolutionEnabled,
             autoFpsFallbackEnabled = g.autoFpsFallbackEnabled,
-            renderSpec = renderer.activeRenderSpec
+            renderSpec = renderer.activeRenderSpec,
+            displayRefreshHz = _deviceCapabilities.value.currentRefreshRateHz
         )
         renderer.dynamicResolutionScale = framePerformanceMonitor.dynamicScaleFactor
-        if (fallbackFps != null && fallbackFps != g.targetFps) {
+        if (g.autoFpsFallbackEnabled && fallbackFps != null && fallbackFps != g.targetFps) {
             updateSettings { it.copy(graphics = it.graphics.copy(targetFps = fallbackFps)) }
         }
         _performanceTelemetry.value = framePerformanceMonitor.latestTelemetry
@@ -1117,7 +1130,9 @@ class GameViewModel(
         if (normalized != current) {
             userModifiedProgression = true
             _progressionState.value = normalized
-            persistCurrentBundle()
+            if (hasLoadedInitialProgression) {
+                persistCurrentBundle()
+            }
         }
     }
 
@@ -1301,8 +1316,18 @@ class GameViewModel(
             applyRuntimeSettings(coreData.settings, persist = false)
         }
         val modifiedProg = userModifiedProgression || userModifiedProfileStats || userModifiedStarsOrLevels
+        val alreadyLoadedFromDb = hasLoadedInitialProgression
         hasLoadedInitialProgression = true
-        applyLoadedBundle(coreData.bundle, mergeWithPendingChanges = modifiedProg)
+        if (!alreadyLoadedFromDb) {
+            applyLoadedBundle(coreData.bundle, mergeWithPendingChanges = modifiedProg)
+        } else if (!modifiedProg) {
+            applyLoadedBundle(coreData.bundle, mergeWithPendingChanges = false)
+        } else {
+            if (!_guestAccount.value.hasValidAccount && coreData.bundle.account.hasValidAccount) {
+                _guestAccount.value = coreData.bundle.account
+            }
+            _knownLocalUsernames.value = _knownLocalUsernames.value + coreData.bundle.knownLocalUsernames
+        }
         _startupBannerState.value = StartupBannerUiState(isInitializing = false, errorMessage = null)
 
         // Stage 4: Main Game Loading Screen (real 0%-100% progress)
@@ -1433,7 +1458,7 @@ class GameViewModel(
         _guestFormState.value = form.copy(
             usernameError = null,
             ageError = null,
-            isSubmitting = false
+            isSubmitting = true
         )
 
         val bundle = PersistedPlayerBundle(
@@ -1444,12 +1469,12 @@ class GameViewModel(
             account = newAccount,
             knownLocalUsernames = updatedKnown
         )
-        playerDataRepository.saveBundle(bundle)
         vmScope.launch {
             runCatching { playerDataRepository.saveBundleAwait(bundle) }
+            _guestFormState.value = _guestFormState.value.copy(isSubmitting = false)
+            _screenMode.value = GameScreenMode.HOME
+            triggerUiFeedback()
         }
-        _screenMode.value = GameScreenMode.HOME
-        triggerUiFeedback()
         return true
     }
 
@@ -1624,16 +1649,11 @@ class GameViewModel(
         _nextLevelNotice.value = false
     }
 
+    fun trimGraphicsMemory(level: Int) {
+        renderer.trimMemory(level)
+    }
+
     private fun clearHeldInputs() {
-        touchLeft = false
-        touchRight = false
-        touchJump = false
-        touchFire = false
-        keyLeft = false
-        keyRight = false
-        keyJump = false
-        keyFire = false
-        prevJumpHeld = false
-        prevFireHeld = false
+        inputController.clearAll()
     }
 }

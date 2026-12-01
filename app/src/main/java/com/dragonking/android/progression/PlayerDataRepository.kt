@@ -13,6 +13,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.dragonking.android.entities.dragons.DragonRegistry
+import com.dragonking.android.progression.localdb.DragonKingDatabase
+import com.dragonking.android.progression.localdb.LocalDbMapper
+import com.dragonking.android.progression.localdb.PlayerLocalDao
 import com.dragonking.android.ui.PlayerProfileStats
 import com.dragonking.android.world.LevelRegistry
 import kotlinx.coroutines.CoroutineScope
@@ -20,9 +23,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -43,18 +50,26 @@ data class PersistedPlayerBundle(
 )
 
 /**
- * Local DataStore-backed persistence for Characters, Inventory, Wallet, Events, Daily Missions,
- * Mail, and Player Profile economy/progress stats.
- * Uses a single-threaded IO dispatcher so rapid coin updates never race out of order.
- * Falls back cleanly to in-memory storage when constructed without a Context (e.g. JVM unit tests).
+ * Local Room SQLite-backed persistence (`DragonKingDatabase`) for Account, Characters, Inventory,
+ * Wallet, Events, Daily Missions, Mail, Level Progress, and Player Profile stats.
+ * Automatically migrates any pre-existing DataStore records once on first startup, serializes all
+ * database operations with a Mutex on Dispatchers.IO, and falls back to in-memory storage when
+ * constructed without a Context (e.g. JVM unit tests).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerDataRepository(
     context: Context? = null,
     private val dateProvider: () -> String = { currentLocalDateKey() }
 ) {
-    private val dataStore: DataStore<Preferences>? = context?.applicationContext?.dragonPlayerDataStore
+    private val appContext: Context? = context?.applicationContext
+    private val legacyDataStore: DataStore<Preferences>? = appContext?.dragonPlayerDataStore
+    private val dao: PlayerLocalDao? by lazy {
+        appContext?.let { DragonKingDatabase.getInstance(it).playerLocalDao() }
+    }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val dbMutex = Mutex()
+    @Volatile
+    private var legacyMigrationChecked = false
     private val memoryBundle = MutableStateFlow(defaultInitialBundle())
 
     fun defaultInitialState(): PlayerProgressionState {
@@ -71,11 +86,98 @@ class PlayerDataRepository(
         )
     }
 
+    private suspend fun ensureLegacyMigratedLocked(localDao: PlayerLocalDao) {
+        if (legacyMigrationChecked) return
+        val existingAcc = localDao.getAccount()
+        val existingProg = localDao.getProgression()
+        if (existingAcc == null && existingProg == null) {
+            val legacyStore = legacyDataStore
+            if (legacyStore != null) {
+                val prefs = runCatching { legacyStore.data.first() }.getOrNull()
+                if (prefs != null && prefs.asMap().isNotEmpty()) {
+                    val migrated = decodeBundle(prefs, dateProvider())
+                    val snap = LocalDbMapper.toEntities(migrated)
+                    localDao.saveFullBundle(
+                        account = snap.account,
+                        progression = snap.progression,
+                        stats = snap.stats,
+                        levels = snap.levels,
+                        usernames = snap.usernames
+                    )
+                }
+            }
+        }
+        legacyMigrationChecked = true
+    }
+
+    private suspend fun readBundleLocked(localDao: PlayerLocalDao): PersistedPlayerBundle {
+        ensureLegacyMigratedLocked(localDao)
+        return LocalDbMapper.fromEntities(
+            accountEntity = localDao.getAccount(),
+            progressionEntity = localDao.getProgression(),
+            statsEntity = localDao.getProfileStats(),
+            levelEntities = localDao.getLevelProgress(),
+            usernameEntities = localDao.getKnownUsernames(),
+            todayDateKey = dateProvider(),
+            normalizeForDate = ::normalizeForDate
+        )
+    }
+
+    private suspend fun writeBundleLocked(localDao: PlayerLocalDao, bundle: PersistedPlayerBundle) {
+        ensureLegacyMigratedLocked(localDao)
+        var effectiveBundle = bundle
+        // Never allow an uninitialized/blank account write to erase an already persisted account in LocalDB
+        if (!effectiveBundle.account.hasValidAccount) {
+            val existingAcc = localDao.getAccount()
+            if (existingAcc != null && existingAcc.accountCreated && existingAcc.username.isNotBlank()) {
+                val existingDomain = LocalDbMapper.fromEntities(
+                    accountEntity = existingAcc,
+                    progressionEntity = null,
+                    statsEntity = null,
+                    levelEntities = emptyList(),
+                    usernameEntities = localDao.getKnownUsernames(),
+                    todayDateKey = dateProvider(),
+                    normalizeForDate = ::normalizeForDate
+                )
+                effectiveBundle = effectiveBundle.copy(
+                    account = existingDomain.account,
+                    knownLocalUsernames = effectiveBundle.knownLocalUsernames + existingDomain.knownLocalUsernames
+                )
+            }
+        }
+        memoryBundle.value = effectiveBundle
+        val snap = LocalDbMapper.toEntities(effectiveBundle)
+        localDao.saveFullBundle(
+            account = snap.account,
+            progression = snap.progression,
+            stats = snap.stats,
+            levels = snap.levels,
+            usernames = snap.usernames
+        )
+    }
+
     fun observe(onLoaded: (PlayerProgressionState) -> Unit) {
-        val store = dataStore ?: return
+        val localDao = dao ?: return
         ioScope.launch {
             runCatching {
-                store.data.map { prefs -> decode(prefs, dateProvider()) }.collect { loaded ->
+                dbMutex.withLock { ensureLegacyMigratedLocked(localDao) }
+                combine(
+                    localDao.observeAccount(),
+                    localDao.observeProgression(),
+                    localDao.observeProfileStats(),
+                    localDao.observeLevelProgress(),
+                    localDao.observeKnownUsernames()
+                ) { acc, prog, stats, levels, usernames ->
+                    LocalDbMapper.fromEntities(
+                        accountEntity = acc,
+                        progressionEntity = prog,
+                        statsEntity = stats,
+                        levelEntities = levels,
+                        usernameEntities = usernames,
+                        todayDateKey = dateProvider(),
+                        normalizeForDate = ::normalizeForDate
+                    ).progression
+                }.distinctUntilChanged().collect { loaded ->
                     onLoaded(loaded)
                 }
             }
@@ -83,10 +185,28 @@ class PlayerDataRepository(
     }
 
     fun observeBundle(onLoaded: (PersistedPlayerBundle) -> Unit) {
-        val store = dataStore ?: return
+        val localDao = dao ?: return
         ioScope.launch {
             runCatching {
-                store.data.map { prefs -> decodeBundle(prefs, dateProvider()) }.collect { loaded ->
+                dbMutex.withLock { ensureLegacyMigratedLocked(localDao) }
+                combine(
+                    localDao.observeAccount(),
+                    localDao.observeProgression(),
+                    localDao.observeProfileStats(),
+                    localDao.observeLevelProgress(),
+                    localDao.observeKnownUsernames()
+                ) { acc, prog, stats, levels, usernames ->
+                    LocalDbMapper.fromEntities(
+                        accountEntity = acc,
+                        progressionEntity = prog,
+                        statsEntity = stats,
+                        levelEntities = levels,
+                        usernameEntities = usernames,
+                        todayDateKey = dateProvider(),
+                        normalizeForDate = ::normalizeForDate
+                    )
+                }.distinctUntilChanged().collect { loaded ->
+                    memoryBundle.value = loaded
                     onLoaded(loaded)
                 }
             }
@@ -94,47 +214,53 @@ class PlayerDataRepository(
     }
 
     suspend fun loadInitial(): PlayerProgressionState {
-        val store = dataStore ?: return memoryBundle.value.progression
-        return runCatching {
-            val prefs = store.data.first()
-            decode(prefs, dateProvider())
-        }.getOrDefault(defaultInitialState())
+        return loadInitialBundle().progression
     }
 
     suspend fun loadInitialBundle(): PersistedPlayerBundle {
-        val store = dataStore ?: return memoryBundle.value
-        return runCatching {
-            val prefs = store.data.first()
-            decodeBundle(prefs, dateProvider())
-        }.getOrDefault(defaultInitialBundle())
+        val localDao = dao ?: return memoryBundle.value
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                dbMutex.withLock {
+                    readBundleLocked(localDao).also { memoryBundle.value = it }
+                }
+            }.getOrDefault(defaultInitialBundle())
+        }
     }
 
     fun save(state: PlayerProgressionState) {
         val nextBundle = memoryBundle.value.copy(progression = state)
         memoryBundle.value = nextBundle
-        val store = dataStore ?: return
+        val localDao = dao ?: return
         ioScope.launch {
             runCatching {
-                store.edit { prefs -> encode(prefs, state) }
+                dbMutex.withLock {
+                    val current = readBundleLocked(localDao)
+                    writeBundleLocked(localDao, current.copy(progression = state))
+                }
             }
         }
     }
 
     fun saveBundle(bundle: PersistedPlayerBundle) {
         memoryBundle.value = bundle
-        val store = dataStore ?: return
+        val localDao = dao ?: return
         ioScope.launch {
             runCatching {
-                store.edit { prefs -> encodeBundle(prefs, bundle) }
+                dbMutex.withLock {
+                    writeBundleLocked(localDao, bundle)
+                }
             }
         }
     }
 
     suspend fun saveBundleAwait(bundle: PersistedPlayerBundle) {
         memoryBundle.value = bundle
-        val store = dataStore ?: return
+        val localDao = dao ?: return
         withContext(Dispatchers.IO) {
-            store.edit { prefs -> encodeBundle(prefs, bundle) }
+            dbMutex.withLock {
+                writeBundleLocked(localDao, bundle)
+            }
         }
     }
 

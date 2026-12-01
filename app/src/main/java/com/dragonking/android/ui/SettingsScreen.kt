@@ -613,9 +613,7 @@ private fun GraphicsSettingsPage(
                     tagOf = { "gfx_fps_${it.fps}" },
                     onSelect = { fps ->
                         draft = draft.copy(targetFps = fps)
-                        if (!onEvaluateCompatibility(draft).requiresConfirmationWarning) {
-                            onQuickFpsPreview(fps)
-                        }
+                        onQuickFpsPreview(fps)
                     }
                 )
             }

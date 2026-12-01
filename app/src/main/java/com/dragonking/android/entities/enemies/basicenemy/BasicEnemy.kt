@@ -13,7 +13,8 @@ class BasicEnemy(
     val patrolMaxX: Float,
     var facingRight: Boolean = false,
     var hp: Int = MAX_HP,
-    val maxHp: Int = MAX_HP
+    val maxHp: Int = MAX_HP,
+    val config: EnemyConfig = EnemyConfig()
 ) {
     companion object {
         const val WIDTH = 12f
@@ -23,10 +24,14 @@ class BasicEnemy(
 
     val width: Float = WIDTH
     val height: Float = HEIGHT
+    val isPermanentlyDead: Boolean
+        get() = !alive || hp <= 0 || aiState == BasicEnemyAiState.DEAD
 
     var vx: Float = 0f
     var vy: Float = 0f
     var alive: Boolean = true
+    var renderPrevX: Float = x
+    var renderPrevY: Float = y
 
     var aiState: BasicEnemyAiState = BasicEnemyAiState.PATROL
     val animPlayer = BasicEnemyAnimationPlayer().apply {
@@ -47,10 +52,21 @@ class BasicEnemy(
     var patrolDir: Float = if (facingRight) 1f else -1f
     var patrolPauseTimer: Float = 0f
     var slashComboIndex: Int = 0
+    var comboChainRemaining: Int = 0
     var activeSlashId: String = "slash1"
+
+    var defendCooldownTimer: Float = 0f
+    var guardHitsBlocked: Int = 0
+    var stunnedVulnerableBonus: Boolean = false
 
     var trackedHeadRx: Float = 0f
     var trackedHeadRy: Float = 0f
 
     var currentSpan: WalkableSpan? = null
+    var cachedSpanFloorRow: Int = -1
+    var cachedSpanCenterCol: Int = -1
+    var cachedSpanGridRevision: Int = -1
+
+    var losCheckCooldownTimer: Float = 0f
+    var cachedSeesPlayer: Boolean = false
 }

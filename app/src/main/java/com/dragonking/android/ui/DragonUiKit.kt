@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -45,6 +46,12 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
+import com.dragonking.android.settings.BloomLevel
+import com.dragonking.android.settings.ColorGradingLevel
+import com.dragonking.android.settings.EffectQualityTier
+import com.dragonking.android.settings.GraphicsQuality
+import com.dragonking.android.settings.GraphicsSettingsState
+import com.dragonking.android.settings.LightingTier
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
 import com.dragonking.android.ui.theme.McXpGreen
@@ -64,9 +71,79 @@ import com.dragonking.android.ui.theme.UiTextPrimary
 val DragonCardShape = RectangleShape
 val DragonCompactShape = RectangleShape
 
+data class UiVisualQualityProfile(
+    val quality: GraphicsQuality,
+    val tierRank: Int,
+    val isHdrVisual: Boolean,
+    val enableUiBloom: Boolean,
+    val enableEdgeSpecular: Boolean,
+    val enableAmbientEmbers: Boolean,
+    val bloomIntensity: Float,
+    val specularAlphaScale: Float,
+    val ambientGlowScale: Float
+)
+
+fun GraphicsSettingsState.toUiVisualQualityProfile(): UiVisualQualityProfile {
+    val tierRank = when (quality) {
+        GraphicsQuality.SMOOTH -> 0
+        GraphicsQuality.STANDARD -> 1
+        GraphicsQuality.HD -> 2
+        GraphicsQuality.FULL_HD -> 3
+        GraphicsQuality.HDR -> 4
+        GraphicsQuality.ULTRA_HDR -> 5
+        GraphicsQuality.EXTREME -> 6
+    }
+    val advBloom = advanced.postProcessing.bloom
+    val hdrVisual = effectiveUseHdrPipeline || quality >= GraphicsQuality.HDR
+    val uiBloom = tierRank >= 2 || (advBloom != BloomLevel.OFF && tierRank >= 1)
+    val specular = tierRank >= 1 || advanced.lightingQuality >= LightingTier.MEDIUM
+    val embers = tierRank >= 2 ||
+        advanced.environmentalEffects.atmosphericEffects != EffectQualityTier.OFF
+    val bloomIntensity = when {
+        advBloom == BloomLevel.OFF && tierRank == 0 -> 0f
+        tierRank == 0 -> 0f
+        tierRank == 1 -> if (advBloom == BloomLevel.OFF) 0.12f else 0.28f
+        tierRank == 2 -> 0.50f
+        tierRank == 3 -> 0.72f
+        tierRank == 4 -> 0.86f
+        tierRank == 5 -> 0.94f
+        else -> 1.0f
+    }
+    val specScale = when {
+        !specular -> 0.25f
+        hdrVisual && advanced.postProcessing.colorGrading == ColorGradingLevel.HIGH -> 1.35f
+        tierRank >= 3 -> 1.18f
+        tierRank == 2 -> 1.0f
+        else -> 0.80f
+    }
+    val glowScale = when (tierRank) {
+        0 -> 0f
+        1 -> 0.75f
+        2 -> 0.92f
+        3 -> 1.0f
+        4 -> 1.12f
+        5 -> 1.22f
+        else -> 1.32f
+    }
+    return UiVisualQualityProfile(
+        quality = quality,
+        tierRank = tierRank,
+        isHdrVisual = hdrVisual,
+        enableUiBloom = uiBloom,
+        enableEdgeSpecular = specular,
+        enableAmbientEmbers = embers,
+        bloomIntensity = bloomIntensity,
+        specularAlphaScale = specScale,
+        ambientGlowScale = glowScale
+    )
+}
+
+val LocalGraphicsSettings = compositionLocalOf { GraphicsSettingsState() }
+
 /**
  * Sharp-edged translucent dark tactical glass surface with hairline border & top specular rim.
  */
+@Composable
 fun Modifier.dragonGlassPanel(
     cornerRadius: Dp = 0.dp,
     topColor: Color = UiGlassTop,
@@ -75,24 +152,43 @@ fun Modifier.dragonGlassPanel(
     borderWidth: Dp = 0.9.dp,
     topHighlight: Color = UiInnerHighlight
 ): Modifier {
+    val profile = LocalGraphicsSettings.current.toUiVisualQualityProfile()
     val shape = if (cornerRadius > 0.dp) RoundedCornerShape(cornerRadius) else RectangleShape
-    return this
+    val effectiveHighlight = topHighlight.copy(
+        alpha = (topHighlight.alpha * profile.specularAlphaScale).coerceIn(0.05f, 0.45f)
+    )
+    val baseModifier = this
         .clip(shape)
         .background(
             brush = Brush.verticalGradient(colors = listOf(topColor, bottomColor)),
             shape = shape
         )
-        .drawBehind {
+    val styledModifier = if (profile.enableEdgeSpecular) {
+        baseModifier.drawBehind {
             val inset = borderWidth.toPx().coerceAtLeast(1f)
-            // Subtle top interior specular hairline for depth
             drawLine(
-                color = topHighlight,
+                color = effectiveHighlight,
                 start = Offset(inset, inset),
                 end = Offset((size.width - inset).coerceAtLeast(inset), inset),
                 strokeWidth = 0.8.dp.toPx()
             )
+            if (profile.enableUiBloom && profile.bloomIntensity >= 0.5f) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFFFFF).copy(alpha = 0.04f * profile.bloomIntensity),
+                            Color.Transparent
+                        ),
+                        endY = size.height * 0.45f
+                    ),
+                    size = size
+                )
+            }
         }
-        .border(width = borderWidth, color = borderColor, shape = shape)
+    } else {
+        baseModifier
+    }
+    return styledModifier.border(width = borderWidth, color = borderColor, shape = shape)
 }
 
 /**
@@ -110,6 +206,7 @@ fun DragonGoldActionButton(
     cornerRadius: Dp = 0.dp,
     tag: String = ""
 ) {
+    val profile = LocalGraphicsSettings.current.toUiVisualQualityProfile()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -118,6 +215,7 @@ fun DragonGoldActionButton(
         label = "gold_btn_scale"
     )
     val shape = if (cornerRadius > 0.dp) RoundedCornerShape(cornerRadius) else RectangleShape
+    val sheenAlpha = if (profile.isHdrVisual) 0.24f else if (profile.enableEdgeSpecular) 0.17f else 0.08f
 
     Row(
         modifier = modifier
@@ -132,6 +230,8 @@ fun DragonGoldActionButton(
                 brush = Brush.verticalGradient(
                     colors = if (pressed) {
                         listOf(UiGoldMid, UiGoldDeep)
+                    } else if (profile.isHdrVisual) {
+                        listOf(Color(0xFFFFEC9E), UiGoldLight, UiGoldMid, UiGoldDeep)
                     } else {
                         listOf(UiGoldLight, UiGoldMid, UiGoldDeep)
                     }
@@ -141,28 +241,29 @@ fun DragonGoldActionButton(
             .drawBehind {
                 val w = size.width
                 val h = size.height
-                // Sharp angular geometric facets inside the gold CTA matching the reference START button
-                val facetLeft = Path().apply {
-                    moveTo(w * 0.08f, 0f)
-                    lineTo(w * 0.34f, 0f)
-                    lineTo(w * 0.19f, h)
-                    lineTo(0f, h)
-                    close()
-                }
-                drawPath(path = facetLeft, color = Color(0x2BFFFFFF))
+                if (profile.tierRank >= 1) {
+                    val facetLeft = Path().apply {
+                        moveTo(w * 0.08f, 0f)
+                        lineTo(w * 0.34f, 0f)
+                        lineTo(w * 0.19f, h)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    drawPath(path = facetLeft, color = Color.White.copy(alpha = sheenAlpha))
 
-                val facetRight = Path().apply {
-                    moveTo(w * 0.68f, 0f)
-                    lineTo(w * 0.85f, 0f)
-                    lineTo(w * 0.72f, h)
-                    lineTo(w * 0.56f, h)
-                    close()
+                    val facetRight = Path().apply {
+                        moveTo(w * 0.68f, 0f)
+                        lineTo(w * 0.85f, 0f)
+                        lineTo(w * 0.72f, h)
+                        lineTo(w * 0.56f, h)
+                        close()
+                    }
+                    drawPath(path = facetRight, color = Color.White.copy(alpha = sheenAlpha * 0.65f))
                 }
-                drawPath(path = facetRight, color = Color(0x1CFFFFFF))
 
                 // Sharp top rim glint
                 drawLine(
-                    color = Color(0xCCFFF8CC),
+                    color = Color(0xCCFFF8CC).copy(alpha = (0.55f + profile.bloomIntensity * 0.35f).coerceIn(0.4f, 0.95f)),
                     start = Offset(0f, 0.8.dp.toPx()),
                     end = Offset(w, 0.8.dp.toPx()),
                     strokeWidth = 1.dp.toPx()
@@ -175,7 +276,7 @@ fun DragonGoldActionButton(
                 )
             }
             .border(
-                width = 1.dp,
+                width = if (profile.isHdrVisual) 1.25.dp else 1.dp,
                 color = if (pressed) UiGoldLight else UiGoldBorder,
                 shape = shape
             )

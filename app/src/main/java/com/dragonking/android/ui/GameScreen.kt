@@ -28,8 +28,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -38,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -76,6 +79,8 @@ import com.dragonking.android.ui.theme.UiTextMuted
 import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
 import com.dragonking.android.world.LevelRegistry
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -85,9 +90,6 @@ fun GameScreen(
     gameViewModel: GameViewModel = remember { GameViewModel() }
 ) {
     val screenMode by gameViewModel.screenMode.collectAsState()
-    val hud by gameViewModel.hudState.collectAsState()
-    val isPaused by gameViewModel.isPaused.collectAsState()
-    val soundEnabled by gameViewModel.soundEnabled.collectAsState()
     val settings by gameViewModel.settings.collectAsState()
     val settingsOpen by gameViewModel.settingsOpen.collectAsState()
     val hudEditorOpen by gameViewModel.hudEditorOpen.collectAsState()
@@ -105,12 +107,11 @@ fun GameScreen(
     val guestAccount by gameViewModel.guestAccount.collectAsState()
     val guestFormState by gameViewModel.guestFormState.collectAsState()
     val deviceCapabilities by gameViewModel.deviceCapabilities.collectAsState()
-    val performanceTelemetry by gameViewModel.performanceTelemetry.collectAsState()
     val benchmarkRunning by gameViewModel.benchmarkRunning.collectAsState()
     val benchmarkProgress by gameViewModel.benchmarkProgress.collectAsState()
-    val graphicsRollbackNotice by gameViewModel.graphicsRollbackNotice.collectAsState()
+    val soundEnabled by gameViewModel.soundEnabled.collectAsState()
     var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
-    var frameTick by remember { mutableLongStateOf(0L) }
+    val frameTickState = remember { mutableLongStateOf(0L) }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(screenMode) {
@@ -124,13 +125,7 @@ fun GameScreen(
     }
 
     if (screenMode == GameScreenMode.PLAYING && !settingsOpen && !hudEditorOpen) {
-        BackHandler {
-            when {
-                hud.levelCleared || hud.isDead -> gameViewModel.goHome()
-                isPaused -> gameViewModel.resumeGame()
-                else -> gameViewModel.togglePause()
-            }
-        }
+        PlayingBackHandler(gameViewModel = gameViewModel)
     }
 
     LaunchedEffect(screenMode, settings.graphics.targetFps) {
@@ -153,22 +148,29 @@ fun GameScreen(
             GameScreenMode.INVENTORY,
             GameScreenMode.PLAYING -> Unit
         }
-        var lastNanos = 0L
-        val minStepNs = when (settings.graphics.targetFps) {
-            TargetFps.FPS_30 -> 31_000_000L
-            TargetFps.FPS_60 -> 15_000_000L
-            TargetFps.FPS_90 -> 9_500_000L
+        var prevVsyncNanos = 0L
+        var lastStepNanos = 0L
+        var frameBudgetNs = 0L
+        val targetFps = settings.graphics.targetFps
+        val targetIntervalNs = when (targetFps) {
+            TargetFps.FPS_30 -> 33_333_333L
+            TargetFps.FPS_60 -> 16_666_667L
+            TargetFps.FPS_90 -> 11_111_111L
         }
+        val triggerThresholdNs = targetIntervalNs - 2_200_000L
+        val nominalDt = 1f / targetFps.fps.toFloat()
+
         while (isActive) {
             withFrameNanos { frameNanos ->
-                if (lastNanos == 0L) {
-                    lastNanos = frameNanos
+                if (prevVsyncNanos == 0L) {
+                    prevVsyncNanos = frameNanos
+                    lastStepNanos = frameNanos
                     when (screenMode) {
                         GameScreenMode.HOME,
                         GameScreenMode.PROFILE,
                         GameScreenMode.CHARACTERS,
-                        GameScreenMode.INVENTORY -> gameViewModel.tickLobbyPreview(1f / 60f)
-                        GameScreenMode.PLAYING -> gameViewModel.tick(1f / 60f)
+                        GameScreenMode.INVENTORY -> gameViewModel.tickLobbyPreview(nominalDt)
+                        GameScreenMode.PLAYING -> gameViewModel.tick(nominalDt)
                         GameScreenMode.STARTUP_BLACK,
                         GameScreenMode.STARTUP_HEAVEN,
                         GameScreenMode.STARTUP_BANNER,
@@ -180,26 +182,48 @@ fun GameScreen(
                         GameScreenMode.EVENTS,
                         GameScreenMode.MAIL -> Unit
                     }
-                    frameTick = frameNanos
+                    frameTickState.longValue = frameNanos
                 } else {
-                    val elapsedNs = frameNanos - lastNanos
-                    if (elapsedNs >= minStepNs) {
-                        val dt = (elapsedNs / 1_000_000_000f).coerceIn(0f, 0.05f)
-                        lastNanos = frameNanos
+                    val rawVsyncDeltaNs = (frameNanos - prevVsyncNanos).coerceAtLeast(0L)
+                    prevVsyncNanos = frameNanos
+                    // Smooth resume after background suspend or long pause stall
+                    if (rawVsyncDeltaNs > 150_000_000L) {
+                        lastStepNanos = frameNanos - targetIntervalNs
+                        frameBudgetNs = targetIntervalNs
+                    } else {
+                        frameBudgetNs = (frameBudgetNs + rawVsyncDeltaNs).coerceAtMost(targetIntervalNs * 2L)
+                    }
+
+                    if (frameBudgetNs >= triggerThresholdNs) {
+                        val rawStepElapsedNs = (frameNanos - lastStepNanos).coerceAtLeast(1L)
+                        lastStepNanos = frameNanos
+                        frameBudgetNs = if (frameBudgetNs >= targetIntervalNs) {
+                            (frameBudgetNs - targetIntervalNs).coerceAtMost(targetIntervalNs)
+                        } else {
+                            0L
+                        }
+                        val dt = if (rawVsyncDeltaNs > 150_000_000L || kotlin.math.abs(rawStepElapsedNs - targetIntervalNs) <= 2_800_000L) {
+                            nominalDt
+                        } else {
+                            (rawStepElapsedNs / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        }
                         when (screenMode) {
                             GameScreenMode.HOME,
                             GameScreenMode.PROFILE,
                             GameScreenMode.CHARACTERS,
                             GameScreenMode.INVENTORY -> {
                                 gameViewModel.tickLobbyPreview(dt)
-                                if (screenMode == GameScreenMode.HOME && elapsedNs < 120_000_000L) {
-                                    gameViewModel.recordFramePerformance(elapsedNs)
+                                if (screenMode == GameScreenMode.HOME && rawVsyncDeltaNs <= 150_000_000L && rawStepElapsedNs < 120_000_000L) {
+                                    gameViewModel.recordFramePerformance(rawStepElapsedNs)
                                 }
                             }
                             GameScreenMode.PLAYING -> {
                                 gameViewModel.tick(dt)
-                                if (!isPaused && !settingsOpen && !hudEditorOpen && elapsedNs < 120_000_000L) {
-                                    gameViewModel.recordFramePerformance(elapsedNs)
+                                val pausedOrModal = gameViewModel.isPaused.value ||
+                                    gameViewModel.settingsOpen.value ||
+                                    gameViewModel.hudEditorOpen.value
+                                if (!pausedOrModal && rawVsyncDeltaNs <= 150_000_000L && rawStepElapsedNs < 120_000_000L) {
+                                    gameViewModel.recordFramePerformance(rawStepElapsedNs)
                                 }
                             }
                             GameScreenMode.STARTUP_BLACK,
@@ -213,7 +237,7 @@ fun GameScreen(
                             GameScreenMode.EVENTS,
                             GameScreenMode.MAIL -> Unit
                         }
-                        frameTick = frameNanos
+                        frameTickState.longValue = frameNanos
                     }
                 }
             }
@@ -229,12 +253,13 @@ fun GameScreen(
         McObsidian
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(rootBackgroundColor)
-            .focusRequester(focusRequester)
-            .focusable()
+    CompositionLocalProvider(LocalGraphicsSettings provides settings.graphics) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(rootBackgroundColor)
+                .focusRequester(focusRequester)
+                .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 if (settingsOpen || hudEditorOpen) {
                     return@onPreviewKeyEvent false
@@ -256,26 +281,29 @@ fun GameScreen(
                 val isDown = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN
                 val isUp = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP
                 if (!isDown && !isUp) return@onPreviewKeyEvent false
-                val pressed = isDown
+                val gameplayInputsBlocked = gameViewModel.isPaused.value ||
+                    gameViewModel.engine.isDead ||
+                    gameViewModel.engine.levelCleared
+                val pressed = isDown && !gameplayInputsBlocked
                 when (keyEvent.nativeKeyEvent.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
-                        gameViewModel.keyLeft = pressed
+                        gameViewModel.inputController.setKeyLeft(pressed)
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> {
-                        gameViewModel.keyRight = pressed
+                        gameViewModel.inputController.setKeyRight(pressed)
                         true
                     }
                     KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_Z -> {
-                        gameViewModel.keyJump = pressed
+                        gameViewModel.inputController.setKeyJump(pressed)
                         true
                     }
                     KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_ENTER -> {
-                        gameViewModel.keyFire = pressed
+                        gameViewModel.inputController.setKeyFire(pressed)
                         true
                     }
                     KeyEvent.KEYCODE_P, KeyEvent.KEYCODE_ESCAPE -> {
-                        if (isDown && !hud.isDead && !hud.levelCleared) {
+                        if (isDown && !gameViewModel.engine.isDead && !gameViewModel.engine.levelCleared) {
                             gameViewModel.togglePause()
                         }
                         true
@@ -293,44 +321,12 @@ fun GameScreen(
             screenMode == GameScreenMode.CHARACTERS ||
             screenMode == GameScreenMode.PLAYING
         if (showsFullScreenStageCanvas) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("game_canvas")
-            ) {
-                @Suppress("UNUSED_VARIABLE")
-                val tick = frameTick
-                val w = size.width.toInt().coerceAtLeast(1)
-                val h = size.height.toInt().coerceAtLeast(1)
-                drawIntoCanvas { canvas ->
-                    if (screenMode == GameScreenMode.HOME ||
-                        screenMode == GameScreenMode.PROFILE ||
-                        screenMode == GameScreenMode.CHARACTERS
-                    ) {
-                        val stageCenterXRatio = when (screenMode) {
-                            GameScreenMode.PROFILE -> 0.345f
-                            GameScreenMode.CHARACTERS -> 0.44f
-                            else -> 0.5f
-                        }
-                        gameViewModel.renderer.renderLobby(
-                            engine = gameViewModel.engine,
-                            targetCanvas = canvas.nativeCanvas,
-                            targetWidth = w,
-                            targetHeight = h,
-                            dragonYawRad = gameViewModel.lobbyDragonYaw,
-                            stageCenterXRatio = stageCenterXRatio,
-                            cosmeticAuraId = progressionState.equippedCosmeticId
-                        )
-                    } else {
-                        gameViewModel.renderer.render(
-                            engine = gameViewModel.engine,
-                            targetCanvas = canvas.nativeCanvas,
-                            targetWidth = w,
-                            targetHeight = h
-                        )
-                    }
-                }
-            }
+            StageCanvasLayer(
+                screenMode = screenMode,
+                gameViewModel = gameViewModel,
+                frameTickState = frameTickState,
+                cosmeticAuraId = progressionState.equippedCosmeticId
+            )
         }
 
         when (screenMode) {
@@ -441,19 +437,10 @@ fun GameScreen(
                 graphicsSettings = settings.graphics
             )
             GameScreenMode.INVENTORY -> {
-                @Suppress("UNUSED_VARIABLE")
-                val tickRead = frameTick
-                InventoryPage(
+                InventoryPageWrapper(
+                    frameTickState = frameTickState,
                     progression = progressionState,
-                    dragonModel = gameViewModel.engine.dragonModel,
-                    dragonYawRad = gameViewModel.lobbyDragonYaw,
-                    animTime = gameViewModel.engine.animTime,
-                    onEquipItem = { gameViewModel.equipInventoryItem(it) },
-                    onUnequipItem = { gameViewModel.unequipInventoryItem(it) },
-                    onClose = { gameViewModel.closeInventory() },
-                    onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
-                    onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
-                    onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+                    gameViewModel = gameViewModel,
                     graphicsSettings = settings.graphics
                 )
             }
@@ -482,167 +469,33 @@ fun GameScreen(
                 onClose = { gameViewModel.closeModeSelection() }
             )
             GameScreenMode.PLAYING -> {
-            // Top HUD sits snug near the top, left, and right safe-area screen edges
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(start = 12.dp, end = 12.dp, top = 10.dp)
-            ) {
-                TopHudBar(
-                    hud = hud,
-                    pauseTransform = settings.controls.hudLayout.pauseButton,
-                    pauseAreaWidth = maxWidth,
-                    pauseAreaHeight = maxHeight,
-                    onPauseClick = {
-                        if (!hud.isDead && !hud.levelCleared) {
-                            gameViewModel.togglePause()
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.TopCenter)
+                PlayingHudAndBannerLayer(
+                    gameViewModel = gameViewModel,
+                    pauseTransform = settings.controls.hudLayout.pauseButton
                 )
-
-                if (hud.checkpointActivatedRecently && !hud.isDead && !hud.levelCleared) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 50.dp)
-                            .dragonGlassPanel(
-                                cornerRadius = 0.dp,
-                                topColor = Color(0xE0132436),
-                                bottomColor = Color(0xE00C1522),
-                                borderColor = Color(0xFF8BE9FD),
-                                borderWidth = 1.dp
-                            )
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .testTag("checkpoint_saved_badge"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .background(Color(0xFF8BE9FD))
-                        )
-                        Text(
-                            text = stringResource(R.string.checkpoint_saved_banner),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp,
-                                letterSpacing = 1.1.sp
-                            ),
-                            color = Color(0xFFE0FAFF)
-                        )
-                    }
-                }
-            }
-
-            // Bottom touch controls stay anchored cleanly with comfortable margin
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 24.dp, vertical = 16.dp)
-            ) {
-                GameTouchControls(
-                    onLeftChanged = { gameViewModel.touchLeft = it },
-                    onRightChanged = { gameViewModel.touchRight = it },
-                    onJumpChanged = { gameViewModel.touchJump = it },
-                    onFireChanged = { gameViewModel.touchFire = it },
+                PlayingTouchControlsLayer(
+                    gameViewModel = gameViewModel,
                     controlsSettings = settings.controls,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    blockedByModal = settingsOpen || hudEditorOpen
+                )
+                PlayingStateOverlaysLayer(
+                    gameViewModel = gameViewModel,
+                    soundEnabled = soundEnabled,
+                    settingsOpen = settingsOpen,
+                    hudEditorOpen = hudEditorOpen,
+                    nextLevelNotice = nextLevelNotice
                 )
             }
-
-            if (isPaused && !hud.isDead && !hud.levelCleared && !settingsOpen && !hudEditorOpen) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x990A0B10))
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .clickable(enabled = false, onClick = {}),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PauseMenuOverlay(
-                        soundEnabled = soundEnabled,
-                        onResume = { gameViewModel.resumeGame() },
-                        onRestart = { gameViewModel.resetLevel() },
-                        onToggleSound = { gameViewModel.toggleSound() },
-                        onOpenSettings = { gameViewModel.openSettings() },
-                        onHome = { gameViewModel.goHome() }
-                    )
-                }
-            }
-
-            if (hud.levelCleared) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x880A0B10))
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .clickable(enabled = false, onClick = {}),
-                    contentAlignment = Alignment.Center
-                ) {
-                    VictoryPopupOverlay(
-                        hud = hud,
-                        nextLevelNotice = nextLevelNotice,
-                        onHome = { gameViewModel.goHome() },
-                        onRestart = { gameViewModel.resetLevel() },
-                        onNext = { gameViewModel.playNextLevel() }
-                    )
-                }
-            } else if (hud.isDead) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x880A0B10))
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .clickable(enabled = false, onClick = {}),
-                    contentAlignment = Alignment.Center
-                ) {
-                    DefeatBannerOverlay(
-                        hud = hud,
-                        onRetry = { gameViewModel.retryFromDefeat() },
-                        onHome = { gameViewModel.goHome() }
-                    )
-                }
-            }
-            }
         }
 
-        if (settings.graphics.showPerformanceOverlay &&
-            (screenMode == GameScreenMode.HOME || screenMode == GameScreenMode.PLAYING)
-        ) {
-            PerformanceOverlayPill(
-                telemetry = performanceTelemetry,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = 8.dp)
-            )
-        }
-
-        val activeNotice = graphicsRollbackNotice ?: performanceTelemetry.fallbackNotification
-        if (activeNotice != null && (screenMode == GameScreenMode.HOME || screenMode == GameScreenMode.PLAYING)) {
-            GraphicsNoticeBanner(
-                message = activeNotice,
-                isError = graphicsRollbackNotice != null,
-                onDismiss = {
-                    if (graphicsRollbackNotice != null) {
-                        gameViewModel.clearGraphicsRollbackNotice()
-                    } else {
-                        gameViewModel.dismissPerformanceFallbackNotice()
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = if (settings.graphics.showPerformanceOverlay) 40.dp else 10.dp)
-            )
-        }
+        PerformanceOverlayAndNoticeLayer(
+            gameViewModel = gameViewModel,
+            screenMode = screenMode,
+            showPerformanceOverlay = settings.graphics.showPerformanceOverlay
+        )
 
         if (settingsOpen) {
+            val performanceTelemetry by gameViewModel.performanceTelemetry.collectAsState()
             SettingsWindowOverlay(
                 settings = settings,
                 activeCategory = activeSettingsCategory,
@@ -687,6 +540,314 @@ fun GameScreen(
                     gameViewModel.closeHudEditor()
                 },
                 onCancel = { gameViewModel.closeHudEditor() }
+            )
+        }
+        }
+    }
+}
+
+@Composable
+private fun StageCanvasLayer(
+    screenMode: GameScreenMode,
+    gameViewModel: GameViewModel,
+    frameTickState: LongState,
+    cosmeticAuraId: String?
+) {
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("game_canvas")
+    ) {
+        // Deferred state read inside Canvas draw scope: skips Compose recomposition every frame!
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTickState.longValue
+        val w = size.width.toInt().coerceAtLeast(1)
+        val h = size.height.toInt().coerceAtLeast(1)
+        drawIntoCanvas { canvas ->
+            if (screenMode == GameScreenMode.HOME ||
+                screenMode == GameScreenMode.PROFILE ||
+                screenMode == GameScreenMode.CHARACTERS
+            ) {
+                val stageCenterXRatio = when (screenMode) {
+                    GameScreenMode.PROFILE -> 0.345f
+                    GameScreenMode.CHARACTERS -> 0.44f
+                    else -> 0.5f
+                }
+                gameViewModel.renderer.renderLobby(
+                    engine = gameViewModel.engine,
+                    targetCanvas = canvas.nativeCanvas,
+                    targetWidth = w,
+                    targetHeight = h,
+                    dragonYawRad = gameViewModel.lobbyDragonYaw,
+                    stageCenterXRatio = stageCenterXRatio,
+                    cosmeticAuraId = cosmeticAuraId
+                )
+            } else {
+                gameViewModel.renderer.render(
+                    engine = gameViewModel.engine,
+                    targetCanvas = canvas.nativeCanvas,
+                    targetWidth = w,
+                    targetHeight = h
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InventoryPageWrapper(
+    frameTickState: LongState,
+    progression: com.dragonking.android.progression.PlayerProgressionState,
+    gameViewModel: GameViewModel,
+    graphicsSettings: com.dragonking.android.settings.GraphicsSettingsState
+) {
+    @Suppress("UNUSED_VARIABLE")
+    val tickRead = frameTickState.longValue
+    InventoryPage(
+        progression = progression,
+        dragonModel = gameViewModel.engine.dragonModel,
+        dragonYawRad = gameViewModel.lobbyDragonYaw,
+        animTime = gameViewModel.engine.animTime,
+        onEquipItem = { gameViewModel.equipInventoryItem(it) },
+        onUnequipItem = { gameViewModel.unequipInventoryItem(it) },
+        onClose = { gameViewModel.closeInventory() },
+        onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
+        onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
+        onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+        graphicsSettings = graphicsSettings
+    )
+}
+
+@Composable
+private fun PlayingBackHandler(gameViewModel: GameViewModel) {
+    BackHandler {
+        when {
+            gameViewModel.engine.levelCleared || gameViewModel.engine.isDead -> gameViewModel.goHome()
+            gameViewModel.isPaused.value -> gameViewModel.resumeGame()
+            else -> gameViewModel.togglePause()
+        }
+    }
+}
+
+@Composable
+private fun PlayingHudAndBannerLayer(
+    gameViewModel: GameViewModel,
+    pauseTransform: HudElementTransform
+) {
+    val hud by gameViewModel.hudState.collectAsState()
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(start = 12.dp, end = 12.dp, top = 10.dp)
+    ) {
+        TopHudBar(
+            hud = hud,
+            pauseTransform = pauseTransform,
+            pauseAreaWidth = maxWidth,
+            pauseAreaHeight = maxHeight,
+            onPauseClick = {
+                if (!hud.isDead && !hud.levelCleared) {
+                    gameViewModel.togglePause()
+                }
+            },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+
+        if (hud.checkpointActivatedRecently && !hud.isDead && !hud.levelCleared) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 50.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0xE0132436),
+                        bottomColor = Color(0xE00C1522),
+                        borderColor = Color(0xFF8BE9FD),
+                        borderWidth = 1.dp
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .testTag("checkpoint_saved_badge"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(Color(0xFF8BE9FD))
+                )
+                Text(
+                    text = stringResource(R.string.checkpoint_saved_banner),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 1.1.sp
+                    ),
+                    color = Color(0xFFE0FAFF)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayingTouchControlsLayer(
+    gameViewModel: GameViewModel,
+    controlsSettings: com.dragonking.android.settings.ControlsSettingsState,
+    blockedByModal: Boolean
+) {
+    val isPaused by gameViewModel.isPaused.collectAsState()
+    val runEnded by remember(gameViewModel) {
+        gameViewModel.hudState
+            .map { it.isDead || it.levelCleared }
+            .distinctUntilChanged()
+    }.collectAsState(initial = false)
+    val onLeft = remember(gameViewModel) { gameViewModel.inputController::setTouchLeft }
+    val onRight = remember(gameViewModel) { gameViewModel.inputController::setTouchRight }
+    val onJump = remember(gameViewModel) { gameViewModel.inputController::setTouchJump }
+    val onFire = remember(gameViewModel) { gameViewModel.inputController::setTouchFire }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 24.dp, vertical = 16.dp)
+    ) {
+        GameTouchControls(
+            onLeftChanged = onLeft,
+            onRightChanged = onRight,
+            onJumpChanged = onJump,
+            onFireChanged = onFire,
+            controlsSettings = controlsSettings,
+            enabled = !isPaused && !runEnded && !blockedByModal,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+}
+
+@Composable
+private fun PlayingStateOverlaysLayer(
+    gameViewModel: GameViewModel,
+    soundEnabled: Boolean,
+    settingsOpen: Boolean,
+    hudEditorOpen: Boolean,
+    nextLevelNotice: Boolean
+) {
+    val isPaused by gameViewModel.isPaused.collectAsState()
+    val hud by gameViewModel.hudState.collectAsState()
+
+    if (isPaused && !hud.isDead && !hud.levelCleared && !settingsOpen && !hudEditorOpen) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x990A0B10))
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .clickable(enabled = false, onClick = {}),
+            contentAlignment = Alignment.Center
+        ) {
+            PauseMenuOverlay(
+                soundEnabled = soundEnabled,
+                onResume = { gameViewModel.resumeGame() },
+                onRestart = { gameViewModel.resetLevel() },
+                onToggleSound = { gameViewModel.toggleSound() },
+                onOpenSettings = { gameViewModel.openSettings() },
+                onHome = { gameViewModel.goHome() }
+            )
+        }
+    }
+
+    if (hud.levelCleared) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x880A0B10))
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .clickable(enabled = false, onClick = {}),
+            contentAlignment = Alignment.Center
+        ) {
+            VictoryPopupOverlay(
+                hud = hud,
+                nextLevelNotice = nextLevelNotice,
+                onHome = { gameViewModel.goHome() },
+                onRestart = { gameViewModel.resetLevel() },
+                onNext = { gameViewModel.playNextLevel() }
+            )
+        }
+    } else if (hud.isDead) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x880A0B10))
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .clickable(enabled = false, onClick = {}),
+            contentAlignment = Alignment.Center
+        ) {
+            DefeatBannerOverlay(
+                hud = hud,
+                onRetry = { gameViewModel.retryFromDefeat() },
+                onHome = { gameViewModel.goHome() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PerformanceOverlayAndNoticeLayer(
+    gameViewModel: GameViewModel,
+    screenMode: GameScreenMode,
+    showPerformanceOverlay: Boolean
+) {
+    val activeScreen = screenMode == GameScreenMode.HOME || screenMode == GameScreenMode.PLAYING
+    if (!activeScreen) return
+    val graphicsRollbackNotice by gameViewModel.graphicsRollbackNotice.collectAsState()
+    if (!showPerformanceOverlay && graphicsRollbackNotice == null) {
+        val telemetry by gameViewModel.performanceTelemetry.collectAsState()
+        val fallback = telemetry.fallbackNotification
+        if (fallback != null) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                GraphicsNoticeBanner(
+                    message = fallback,
+                    isError = false,
+                    onDismiss = { gameViewModel.dismissPerformanceFallbackNotice() },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(top = 10.dp)
+                )
+            }
+        }
+        return
+    }
+
+    val performanceTelemetry by gameViewModel.performanceTelemetry.collectAsState()
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (showPerformanceOverlay) {
+            PerformanceOverlayPill(
+                telemetry = performanceTelemetry,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 8.dp)
+            )
+        }
+
+        val activeNotice = graphicsRollbackNotice ?: performanceTelemetry.fallbackNotification
+        if (activeNotice != null) {
+            GraphicsNoticeBanner(
+                message = activeNotice,
+                isError = graphicsRollbackNotice != null,
+                onDismiss = {
+                    if (graphicsRollbackNotice != null) {
+                        gameViewModel.clearGraphicsRollbackNotice()
+                    } else {
+                        gameViewModel.dismissPerformanceFallbackNotice()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = if (showPerformanceOverlay) 40.dp else 10.dp)
             )
         }
     }
@@ -806,6 +967,9 @@ private fun TopHudBar(
     modifier: Modifier = Modifier
 ) {
     val clampedPause = pauseTransform.clamped()
+    val density = LocalDensity.current
+    val areaWPx = with(density) { pauseAreaWidth.toPx() }
+    val areaHPx = with(density) { pauseAreaHeight.toPx() }
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -820,11 +984,9 @@ private fun TopHudBar(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .offset(
-                        x = pauseAreaWidth * clampedPause.offsetXFraction,
-                        y = pauseAreaHeight * clampedPause.offsetYFraction
-                    )
                     .graphicsLayer {
+                        translationX = areaWPx * clampedPause.offsetXFraction
+                        translationY = areaHPx * clampedPause.offsetYFraction
                         scaleX = clampedPause.scale
                         scaleY = clampedPause.scale
                         alpha = clampedPause.alpha

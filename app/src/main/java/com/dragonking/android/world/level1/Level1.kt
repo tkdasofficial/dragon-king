@@ -1,18 +1,8 @@
 package com.dragonking.android.world.level1
 
-import com.dragonking.android.core.TileType
-import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
-import com.dragonking.android.world.GameLevel
-import com.dragonking.android.world.LevelConfig
+import com.dragonking.android.world.BlueprintGameLevel
 
 /**
- * Initializer module mirroring `levels/level-1/index.ts`.
+ * Initializer module for Level 1 backed by the shared data-driven [BlueprintGameLevel].
  */
-object Level1 : GameLevel {
-    override val config: LevelConfig = Level1Config.config
-    override val rows: List<String> = Level1Layout.rows
-
-    override fun createGrid(): Array<Array<TileType>> = Level1Layout.createGrid()
-
-    override fun createEnemies(): MutableList<BasicEnemy> = Level1Layout.createEnemies()
-}
+object Level1 : BlueprintGameLevel(Level1Layout.blueprint)

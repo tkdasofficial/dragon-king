@@ -66,10 +66,17 @@ class VoxelBasicEnemyRasterizer {
     private val zBuffer = FloatArray(SCRATCH_W * SCRATCH_H)
     private val occupiedMask = BooleanArray(SCRATCH_W * SCRATCH_H)
 
-    private val hiPixels = IntArray(HI_W * HI_H)
-    private val hiZBuffer = FloatArray(HI_W * HI_H)
-    private val hiOccupiedMask = BooleanArray(HI_W * HI_H)
+    private var hiPixels: IntArray? = null
+    private var hiZBuffer: FloatArray? = null
+    private var hiOccupiedMask: BooleanArray? = null
 
+    private val prevDirtyMinX = intArrayOf(0, 0)
+    private val prevDirtyMaxX = intArrayOf(SCRATCH_W - 1, HI_W - 1)
+    private val prevDirtyMinY = intArrayOf(0, 0)
+    private val prevDirtyMaxY = intArrayOf(SCRATCH_H - 1, HI_H - 1)
+    private val lastPoseKeys = longArrayOf(Long.MIN_VALUE, Long.MIN_VALUE)
+
+    private var activeTier = 0
     private var activePixels = scratchPixels
     private var activeZ = zBuffer
     private var activeMask = occupiedMask
@@ -79,6 +86,10 @@ class VoxelBasicEnemyRasterizer {
     private var activeAnchorY = ANCHOR_Y
     private var activeScale = MODEL_TO_PX
     private var activeHitFlash = 0f
+    private var curMinX = 0
+    private var curMaxX = 0
+    private var curMinY = 0
+    private var curMaxY = 0
 
     private val rigSolver = BasicEnemyRigSolver()
 
@@ -100,6 +111,65 @@ class VoxelBasicEnemyRasterizer {
     private val cornerSx = FloatArray(8)
     private val cornerSy = FloatArray(8)
     private val cornerSz = FloatArray(8)
+
+    fun clearCaches() {
+        lastPoseKeys.fill(Long.MIN_VALUE)
+        hiPixels = null
+        hiZBuffer = null
+        hiOccupiedMask = null
+        prevDirtyMinX[0] = 0; prevDirtyMaxX[0] = SCRATCH_W - 1
+        prevDirtyMinY[0] = 0; prevDirtyMaxY[0] = SCRATCH_H - 1
+        prevDirtyMinX[1] = 0; prevDirtyMaxX[1] = HI_W - 1
+        prevDirtyMinY[1] = 0; prevDirtyMaxY[1] = HI_H - 1
+    }
+
+    fun computePoseKey(
+        pose: BasicEnemyPose,
+        facingRight: Boolean,
+        hitFlashAmount: Float
+    ): Long {
+        var h = 1469598103934665603L
+        fun mix(v: Int) {
+            h = (h * 1099511628211L) xor v.toLong()
+        }
+        fun mixQ(f: Float) {
+            mix((f * 250f).roundToInt())
+        }
+        mix(if (facingRight) 1 else 0)
+        mix((hitFlashAmount.coerceIn(0f, 1f) * 32f).roundToInt())
+        mix(pose.socket.ordinal)
+        mixQ(pose.rootY)
+        mixQ(pose.rootRx)
+        mixQ(pose.hipsY)
+        mixQ(pose.hipsRx)
+        mixQ(pose.hipsRy)
+        mixQ(pose.headRx)
+        mixQ(pose.headRy)
+        mixQ(pose.armLRx)
+        mixQ(pose.armLRy)
+        mixQ(pose.armLRz)
+        mixQ(pose.elbowL)
+        mixQ(pose.armRRx)
+        mixQ(pose.armRRy)
+        mixQ(pose.armRRz)
+        mixQ(pose.elbowR)
+        mixQ(pose.legLRx)
+        mixQ(pose.legRRx)
+        mixQ(pose.kneeL)
+        mixQ(pose.kneeR)
+        mixQ(pose.cape)
+        mixQ(pose.gripX)
+        mixQ(pose.gripY)
+        mixQ(pose.gripZ)
+        mixQ(pose.bladeP)
+        mixQ(pose.bladeY)
+        mixQ(pose.bladeR)
+        mixQ(pose.bladeT)
+        mixQ(pose.swordRx)
+        mixQ(pose.swordRz)
+        mixQ(pose.twoHand)
+        return h
+    }
 
     fun renderEnemy(
         pose: BasicEnemyPose,
@@ -141,6 +211,12 @@ class VoxelBasicEnemyRasterizer {
         facingRight: Boolean,
         hitFlashAmount: Float = 0f
     ): IntArray {
+        val clampedFlash = hitFlashAmount.coerceIn(0f, 1f)
+        val poseKey = computePoseKey(pose, facingRight, clampedFlash)
+        if (lastPoseKeys[0] == poseKey) {
+            return scratchPixels
+        }
+        activeTier = 0
         activePixels = scratchPixels
         activeZ = zBuffer
         activeMask = occupiedMask
@@ -149,8 +225,9 @@ class VoxelBasicEnemyRasterizer {
         activeAnchorX = ANCHOR_X
         activeAnchorY = ANCHOR_Y
         activeScale = MODEL_TO_PX
-        activeHitFlash = hitFlashAmount.coerceIn(0f, 1f)
+        activeHitFlash = clampedFlash
         rasterizeActive(pose, facingRight)
+        lastPoseKeys[0] = poseKey
         return scratchPixels
     }
 
@@ -159,23 +236,58 @@ class VoxelBasicEnemyRasterizer {
         facingRight: Boolean,
         hitFlashAmount: Float = 0f
     ): IntArray {
-        activePixels = hiPixels
-        activeZ = hiZBuffer
-        activeMask = hiOccupiedMask
+        val pixels = hiPixels ?: IntArray(HI_W * HI_H).also {
+            hiPixels = it
+            hiZBuffer = FloatArray(HI_W * HI_H)
+            hiOccupiedMask = BooleanArray(HI_W * HI_H)
+            prevDirtyMinX[1] = 0; prevDirtyMaxX[1] = HI_W - 1
+            prevDirtyMinY[1] = 0; prevDirtyMaxY[1] = HI_H - 1
+            lastPoseKeys[1] = Long.MIN_VALUE
+        }
+        val clampedFlash = hitFlashAmount.coerceIn(0f, 1f)
+        val poseKey = computePoseKey(pose, facingRight, clampedFlash)
+        if (lastPoseKeys[1] == poseKey) {
+            return pixels
+        }
+        activeTier = 1
+        activePixels = pixels
+        activeZ = hiZBuffer!!
+        activeMask = hiOccupiedMask!!
         activeW = HI_W
         activeH = HI_H
         activeAnchorX = HI_ANCHOR_X
         activeAnchorY = HI_ANCHOR_Y
         activeScale = HI_MODEL_TO_PX
-        activeHitFlash = hitFlashAmount.coerceIn(0f, 1f)
+        activeHitFlash = clampedFlash
         rasterizeActive(pose, facingRight)
-        return hiPixels
+        lastPoseKeys[1] = poseKey
+        return pixels
     }
 
     private fun rasterizeActive(pose: BasicEnemyPose, facingRight: Boolean) {
-        activePixels.fill(0)
-        activeZ.fill(Float.NEGATIVE_INFINITY)
-        activeMask.fill(false)
+        val clearMinX = prevDirtyMinX[activeTier].coerceIn(0, activeW - 1)
+        val clearMaxX = prevDirtyMaxX[activeTier].coerceIn(0, activeW - 1)
+        val clearMinY = prevDirtyMinY[activeTier].coerceIn(0, activeH - 1)
+        val clearMaxY = prevDirtyMaxY[activeTier].coerceIn(0, activeH - 1)
+        if (clearMinX <= clearMaxX && clearMinY <= clearMaxY) {
+            if (clearMinX == 0 && clearMaxX == activeW - 1 && clearMinY == 0 && clearMaxY == activeH - 1) {
+                activePixels.fill(0)
+                activeZ.fill(Float.NEGATIVE_INFINITY)
+                activeMask.fill(false)
+            } else {
+                for (y in clearMinY..clearMaxY) {
+                    val from = y * activeW + clearMinX
+                    val to = y * activeW + clearMaxX + 1
+                    activePixels.fill(0, from, to)
+                    activeZ.fill(Float.NEGATIVE_INFINITY, from, to)
+                    activeMask.fill(false, from, to)
+                }
+            }
+        }
+        curMinX = activeW
+        curMaxX = -1
+        curMinY = activeH
+        curMaxY = -1
 
         rigSolver.solve(pose)
 
@@ -276,7 +388,23 @@ class VoxelBasicEnemyRasterizer {
             drawBoxes(BasicEnemyRigData.swordBoxes, matGroundSword)
         }
 
-        applyPixelOutline()
+        if (curMaxX < curMinX || curMaxY < curMinY) {
+            prevDirtyMinX[activeTier] = 0
+            prevDirtyMaxX[activeTier] = -1
+            prevDirtyMinY[activeTier] = 0
+            prevDirtyMaxY[activeTier] = -1
+            return
+        }
+        val scanMinX = max(0, curMinX - 1)
+        val scanMaxX = min(activeW - 1, curMaxX + 1)
+        val scanMinY = max(0, curMinY - 1)
+        val scanMaxY = min(activeH - 1, curMaxY + 1)
+        prevDirtyMinX[activeTier] = scanMinX
+        prevDirtyMaxX[activeTier] = scanMaxX
+        prevDirtyMinY[activeTier] = scanMinY
+        prevDirtyMaxY[activeTier] = scanMaxY
+
+        applyPixelOutline(scanMinX, scanMaxX, scanMinY, scanMaxY)
     }
 
     private fun drawLeg(legRx: Float, kneeRx: Float, xOffset: Float, hipBaseY: Float) {
@@ -400,14 +528,18 @@ class VoxelBasicEnemyRasterizer {
             activeZ[idx] = z
             activePixels[idx] = color
             activeMask[idx] = true
+            if (px < curMinX) curMinX = px
+            if (px > curMaxX) curMaxX = px
+            if (py < curMinY) curMinY = py
+            if (py > curMaxY) curMaxY = py
         }
     }
 
-    private fun applyPixelOutline() {
+    private fun applyPixelOutline(minX: Int, maxX: Int, minY: Int, maxY: Int) {
         val outline = PixelPalette.OUTLINE
-        for (y in 0 until activeH) {
+        for (y in minY..maxY) {
             val row = y * activeW
-            for (x in 0 until activeW) {
+            for (x in minX..maxX) {
                 val idx = row + x
                 if (activeMask[idx]) continue
                 val hasNeighbor =

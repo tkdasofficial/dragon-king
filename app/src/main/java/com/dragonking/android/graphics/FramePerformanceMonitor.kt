@@ -66,10 +66,15 @@ class FramePerformanceMonitor {
         targetFps: TargetFps,
         dynamicResolutionEnabled: Boolean,
         autoFpsFallbackEnabled: Boolean,
-        renderSpec: RenderResolutionSpec?
+        renderSpec: RenderResolutionSpec?,
+        displayRefreshHz: Float = 90f
     ): TargetFps? {
-        val frameMs = (frameDurationNs / 1_000_000f).coerceIn(1f, 250f)
-        val targetFrameMs = 1000f / targetFps.fps.toFloat()
+        val frameMs = (frameDurationNs / 1_000_000f).coerceIn(4f, 250f)
+        val requestedFrameMs = 1000f / targetFps.fps.toFloat()
+        val effectivePanelHz = displayRefreshHz.coerceAtLeast(30f)
+        val maxReportableFps = effectivePanelHz.roundToInt().coerceIn(30, 144)
+        val panelFrameMs = 1000f / effectivePanelHz
+        val targetFrameMs = maxOf(requestedFrameMs, panelFrameMs)
 
         frameTimesMs[sampleIndex] = frameMs
         sampleIndex = (sampleIndex + 1) % frameTimesMs.size
@@ -144,8 +149,8 @@ class FramePerformanceMonitor {
             val maxMem = runtime.maxMemory().coerceAtLeast(1L)
             val usedMem = (runtime.totalMemory() - runtime.freeMemory()).coerceAtLeast(0L)
             val memFraction = (usedMem.toFloat() / maxMem.toFloat()).coerceIn(0f, 1f)
-            val avgFps = (1000f / avgMs).roundToInt().coerceIn(1, 144)
-            val currentFps = (1000f / frameMs).roundToInt().coerceIn(1, 144)
+            val avgFps = (1000f / avgMs).roundToInt().coerceIn(1, maxReportableFps)
+            val currentFps = (1000f / frameMs).roundToInt().coerceIn(1, maxReportableFps)
 
             latestTelemetry = PerformanceTelemetrySnapshot(
                 currentFps = currentFps,
@@ -164,7 +169,7 @@ class FramePerformanceMonitor {
                 fallbackNotification = notice
             )
         } else {
-            val currentFps = (1000f / frameMs).roundToInt().coerceIn(1, 144)
+            val currentFps = (1000f / frameMs).roundToInt().coerceIn(1, maxReportableFps)
             latestTelemetry = latestTelemetry.copy(
                 currentFps = currentFps,
                 droppedFrames = droppedFrames,

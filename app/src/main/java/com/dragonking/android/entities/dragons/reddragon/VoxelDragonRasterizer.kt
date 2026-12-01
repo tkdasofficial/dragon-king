@@ -83,15 +83,29 @@ class VoxelDragonRasterizer {
     private val zBuffer = FloatArray(SCRATCH_W * SCRATCH_H)
     private val occupiedMask = BooleanArray(SCRATCH_W * SCRATCH_H)
 
-    private val hiPixels = IntArray(HI_W * HI_H)
-    private val hiZBuffer = FloatArray(HI_W * HI_H)
-    private val hiOccupiedMask = BooleanArray(HI_W * HI_H)
+    private var hiPixels: IntArray? = null
+    private var hiZBuffer: FloatArray? = null
+    private var hiOccupiedMask: BooleanArray? = null
 
-    private val ultraPixels = IntArray(ULTRA_W * ULTRA_H)
-    private val ultraZBuffer = FloatArray(ULTRA_W * ULTRA_H)
-    private val ultraOccupiedMask = BooleanArray(ULTRA_W * ULTRA_H)
+    private var ultraPixels: IntArray? = null
+    private var ultraZBuffer: FloatArray? = null
+    private var ultraOccupiedMask: BooleanArray? = null
+
+    private val tierInitialized = BooleanArray(3)
+    private val prevDirtyMinX = IntArray(3)
+    private val prevDirtyMaxX = IntArray(3) { -1 }
+    private val prevDirtyMinY = IntArray(3)
+    private val prevDirtyMaxY = IntArray(3) { -1 }
+    private val lastPoseKeys = LongArray(3) { Long.MIN_VALUE }
+    private val cacheVersions = LongArray(3)
+
+    private var curMinX = Int.MAX_VALUE
+    private var curMaxX = Int.MIN_VALUE
+    private var curMinY = Int.MAX_VALUE
+    private var curMaxY = Int.MIN_VALUE
 
     // Active target references for zero-allocation shared rasterizer methods
+    private var activeTier = 0
     private var activePixels = scratchPixels
     private var activeZ = zBuffer
     private var activeMask = occupiedMask
@@ -157,7 +171,27 @@ class VoxelDragonRasterizer {
         }
     }
 
+    fun cacheVersion(tier: Int): Long = cacheVersions[tier.coerceIn(0, 2)]
+
+    fun clearCaches() {
+        hiPixels = null
+        hiZBuffer = null
+        hiOccupiedMask = null
+        ultraPixels = null
+        ultraZBuffer = null
+        ultraOccupiedMask = null
+        tierInitialized[1] = false
+        tierInitialized[2] = false
+        for (i in 0 until 3) {
+            lastPoseKeys[i] = Long.MIN_VALUE
+            cacheVersions[i]++
+        }
+        prevDirtyMinX[1] = 0; prevDirtyMaxX[1] = -1; prevDirtyMinY[1] = 0; prevDirtyMaxY[1] = -1
+        prevDirtyMinX[2] = 0; prevDirtyMaxX[2] = -1; prevDirtyMinY[2] = 0; prevDirtyMaxY[2] = -1
+    }
+
     fun rasterizeToScratch(model: RedDragonModel, facingRight: Boolean): IntArray {
+        activeTier = 0
         activePixels = scratchPixels
         activeZ = zBuffer
         activeMask = occupiedMask
@@ -177,9 +211,16 @@ class VoxelDragonRasterizer {
         heroThreeQuarter: Boolean = false,
         customYawRad: Float? = null
     ): IntArray {
-        activePixels = hiPixels
-        activeZ = hiZBuffer
-        activeMask = hiOccupiedMask
+        val pixels = hiPixels ?: IntArray(HI_W * HI_H).also {
+            hiPixels = it
+            hiZBuffer = FloatArray(HI_W * HI_H) { Float.NEGATIVE_INFINITY }
+            hiOccupiedMask = BooleanArray(HI_W * HI_H)
+            tierInitialized[1] = true
+        }
+        activeTier = 1
+        activePixels = pixels
+        activeZ = hiZBuffer!!
+        activeMask = hiOccupiedMask!!
         activeW = HI_W
         activeH = HI_H
         activeAnchorX = HI_ANCHOR_X
@@ -193,7 +234,7 @@ class VoxelDragonRasterizer {
             heroThreeQuarter = heroThreeQuarter,
             customYawRad = customYawRad
         )
-        return hiPixels
+        return pixels
     }
 
     fun rasterizeUltraRes(
@@ -202,9 +243,16 @@ class VoxelDragonRasterizer {
         heroThreeQuarter: Boolean = false,
         customYawRad: Float? = null
     ): IntArray {
-        activePixels = ultraPixels
-        activeZ = ultraZBuffer
-        activeMask = ultraOccupiedMask
+        val pixels = ultraPixels ?: IntArray(ULTRA_W * ULTRA_H).also {
+            ultraPixels = it
+            ultraZBuffer = FloatArray(ULTRA_W * ULTRA_H) { Float.NEGATIVE_INFINITY }
+            ultraOccupiedMask = BooleanArray(ULTRA_W * ULTRA_H)
+            tierInitialized[2] = true
+        }
+        activeTier = 2
+        activePixels = pixels
+        activeZ = ultraZBuffer!!
+        activeMask = ultraOccupiedMask!!
         activeW = ULTRA_W
         activeH = ULTRA_H
         activeAnchorX = ULTRA_ANCHOR_X
@@ -219,7 +267,36 @@ class VoxelDragonRasterizer {
             customYawRad = customYawRad,
             softAntiAliasedOutline = true
         )
-        return ultraPixels
+        return pixels
+    }
+
+    private fun computePoseKey(
+        model: RedDragonModel,
+        yaw: Float,
+        pitch: Float,
+        softAntiAliasedOutline: Boolean,
+        outlineRadius: Int
+    ): Long {
+        var h = 1125899906842597L
+        fun mix(v: Int) { h = h * 1099511628211L + v.toLong() }
+        fun mixQ(f: Float) { mix((f * 1000f).roundToInt()) }
+        mixQ(yaw)
+        mixQ(pitch)
+        mix(if (activePerspective) 1 else 0)
+        mix(if (softAntiAliasedOutline) 1 else 0)
+        mix(outlineRadius)
+        mixQ(model.legLRotX)
+        mixQ(model.legRRotX)
+        mixQ(model.armLRotX)
+        mixQ(model.armRRotX)
+        mixQ(model.bodyPosY)
+        mixQ(model.bodyRotZ)
+        mixQ(model.headRotX)
+        mixQ(model.jawRotX)
+        for (i in 0 until 4) mixQ(model.tailRotY[i])
+        mixQ(model.wingRotZ[0])
+        mixQ(model.wingRotZ[1])
+        return h
     }
 
     private fun rasterizeActive(
@@ -230,10 +307,6 @@ class VoxelDragonRasterizer {
         customYawRad: Float? = null,
         softAntiAliasedOutline: Boolean = false
     ) {
-        activePixels.fill(0)
-        activeZ.fill(Float.NEGATIVE_INFINITY)
-        activeMask.fill(false)
-
         val yaw = customYawRad ?: if (heroThreeQuarter) {
             if (facingRight) HERO_YAW else -HERO_YAW
         } else if (facingRight) {
@@ -242,6 +315,40 @@ class VoxelDragonRasterizer {
             -(PI.toFloat() * 0.5f) + VIEW_YAW_OFFSET
         }
         val pitch = if (heroThreeQuarter) HERO_PITCH else VIEW_PITCH
+
+        val poseKey = computePoseKey(model, yaw, pitch, softAntiAliasedOutline, outlineRadius)
+        if (tierInitialized[activeTier] && lastPoseKeys[activeTier] == poseKey) {
+            return
+        }
+
+        if (!tierInitialized[activeTier]) {
+            activePixels.fill(0)
+            activeZ.fill(Float.NEGATIVE_INFINITY)
+            activeMask.fill(false)
+            tierInitialized[activeTier] = true
+        } else {
+            val prevMinX = prevDirtyMinX[activeTier]
+            val prevMaxX = prevDirtyMaxX[activeTier]
+            val prevMinY = prevDirtyMinY[activeTier]
+            val prevMaxY = prevDirtyMaxY[activeTier]
+            if (prevMaxX >= prevMinX && prevMaxY >= prevMinY) {
+                val cMinX = prevMinX.coerceIn(0, activeW - 1)
+                val cMaxX = (prevMaxX + 1).coerceIn(cMinX, activeW)
+                val cMinY = prevMinY.coerceIn(0, activeH - 1)
+                val cMaxY = prevMaxY.coerceIn(cMinY, activeH - 1)
+                for (y in cMinY..cMaxY) {
+                    val row = y * activeW
+                    activePixels.fill(0, row + cMinX, row + cMaxX)
+                    activeZ.fill(Float.NEGATIVE_INFINITY, row + cMinX, row + cMaxX)
+                    activeMask.fill(false, row + cMinX, row + cMaxX)
+                }
+            }
+        }
+
+        curMinX = Int.MAX_VALUE
+        curMaxX = Int.MIN_VALUE
+        curMinY = Int.MAX_VALUE
+        curMaxY = Int.MIN_VALUE
 
         // Root camera/model transform (raw voxel units -> camera space)
         setIdentity(matRoot)
@@ -316,11 +423,30 @@ class VoxelDragonRasterizer {
         rotateX(matJaw, model.jawRotX)
         drawBoxes(RedDragonRigData.jawBoxes, matJaw)
 
-        if (softAntiAliasedOutline) {
-            applySilhouetteAntiAliasing()
-        } else {
-            applyPixelOutline(outlineRadius)
+        val margin = if (softAntiAliasedOutline) 1 else outlineRadius.coerceAtLeast(1)
+        if (curMaxX < curMinX || curMaxY < curMinY) {
+            prevDirtyMinX[activeTier] = 0
+            prevDirtyMaxX[activeTier] = -1
+            prevDirtyMinY[activeTier] = 0
+            prevDirtyMaxY[activeTier] = -1
+            return
         }
+        val scanMinX = max(0, curMinX - margin)
+        val scanMaxX = min(activeW - 1, curMaxX + margin)
+        val scanMinY = max(0, curMinY - margin)
+        val scanMaxY = min(activeH - 1, curMaxY + margin)
+        prevDirtyMinX[activeTier] = scanMinX
+        prevDirtyMaxX[activeTier] = scanMaxX
+        prevDirtyMinY[activeTier] = scanMinY
+        prevDirtyMaxY[activeTier] = scanMaxY
+
+        if (softAntiAliasedOutline) {
+            applySilhouetteAntiAliasing(scanMinX, scanMaxX, scanMinY, scanMaxY)
+        } else {
+            applyPixelOutline(outlineRadius, scanMinX, scanMaxX, scanMinY, scanMaxY)
+        }
+        lastPoseKeys[activeTier] = poseKey
+        cacheVersions[activeTier]++
     }
 
     private fun drawBoxes(boxes: List<VoxelBox>, parentMat: FloatArray) {
@@ -463,14 +589,18 @@ class VoxelDragonRasterizer {
             activeZ[idx] = z
             activePixels[idx] = color
             activeMask[idx] = true
+            if (px < curMinX) curMinX = px
+            if (px > curMaxX) curMaxX = px
+            if (py < curMinY) curMinY = py
+            if (py > curMaxY) curMaxY = py
         }
     }
 
-    private fun applyPixelOutline(radius: Int) {
+    private fun applyPixelOutline(radius: Int, minX: Int, maxX: Int, minY: Int, maxY: Int) {
         val outline = PixelPalette.OUTLINE
-        for (y in 0 until activeH) {
+        for (y in minY..maxY) {
             val row = y * activeW
-            for (x in 0 until activeW) {
+            for (x in minX..maxX) {
                 val idx = row + x
                 if (activeMask[idx]) continue
                 var hasNeighbor =
@@ -496,10 +626,10 @@ class VoxelDragonRasterizer {
      * Color-matched MSAA-style silhouette edge coverage anti-aliasing for 3D Showcase views.
      * Eliminates outer staircase jaggies without adding dark 2D sticker borders.
      */
-    private fun applySilhouetteAntiAliasing() {
-        for (y in 0 until activeH) {
+    private fun applySilhouetteAntiAliasing(minX: Int, maxX: Int, minY: Int, maxY: Int) {
+        for (y in minY..maxY) {
             val row = y * activeW
-            for (x in 0 until activeW) {
+            for (x in minX..maxX) {
                 val idx = row + x
                 if (activeMask[idx]) continue
 

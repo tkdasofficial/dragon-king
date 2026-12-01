@@ -803,8 +803,8 @@ class SettingsTest {
                     rawDeltaSeconds = dt30,
                     input = InputState(
                         moveRight = true,
-                        jumpJustPressed = (i == 3),
-                        jumpHeld = (i in 3..9),
+                        jumpJustPressed = (i == 15),
+                        jumpHeld = (i in 15..22),
                         fireHeld = (t in 0.4f..0.7f)
                     ),
                     virtualWidth = 340
@@ -816,8 +816,8 @@ class SettingsTest {
                     rawDeltaSeconds = dt60,
                     input = InputState(
                         moveRight = true,
-                        jumpJustPressed = (i == 6),
-                        jumpHeld = (i in 6..18),
+                        jumpJustPressed = (i == 30),
+                        jumpHeld = (i in 30..44),
                         fireHeld = (t in 0.4f..0.7f)
                     ),
                     virtualWidth = 340
@@ -829,8 +829,8 @@ class SettingsTest {
                     rawDeltaSeconds = dt90,
                     input = InputState(
                         moveRight = true,
-                        jumpJustPressed = (i == 9),
-                        jumpHeld = (i in 9..27),
+                        jumpJustPressed = (i == 45),
+                        jumpHeld = (i in 45..66),
                         fireHeld = (t in 0.4f..0.7f)
                     ),
                     virtualWidth = 340
@@ -838,7 +838,7 @@ class SettingsTest {
             }
 
             // 90 FPS step (11.1ms < 16.67ms) MUST NOT drop jumpJustPressed
-            assertTrue("90 FPS jump tap must advance dragon off start", eng90.dragonX > 100f)
+            assertTrue("90 FPS jump tap must advance dragon off start (x=${eng90.dragonX})", eng90.dragonX > 100f)
             assertEquals(eng60.dragonX, eng90.dragonX, 12f)
             assertEquals(eng60.dragonX, eng30.dragonX, 12f)
         }
@@ -864,5 +864,42 @@ class SettingsTest {
         vm.applyRecommendedGraphics()
         assertEquals(vm.deviceCapabilities.value.recommendedPreset, vm.settings.value.graphics.quality)
         assertEquals(vm.deviceCapabilities.value.recommendedFps, vm.settings.value.graphics.targetFps)
+    }
+
+    @Test
+    fun `pre-v2 settings migrate autoFpsFallback to false and 90 FPS respects 60Hz display refresh rate`() {
+        val legacyPrefs = mutablePreferencesOf(
+            androidx.datastore.preferences.core.booleanPreferencesKey("gfx_auto_fps_fallback") to true,
+            stringPreferencesKey("gfx_fps") to TargetFps.FPS_90.name
+        )
+        val migrated = SettingsRepository.decode(legacyPrefs)
+        assertFalse(migrated.graphics.autoFpsFallbackEnabled)
+        assertEquals(TargetFps.FPS_90, migrated.graphics.targetFps)
+
+        val v2Enabled = GameSettings(
+            graphics = migrated.graphics.copy(autoFpsFallbackEnabled = true)
+        )
+        val v2Prefs = mutablePreferencesOf()
+        SettingsRepository.encode(v2Prefs, v2Enabled)
+        val restoredV2 = SettingsRepository.decode(v2Prefs)
+        assertTrue(restoredV2.graphics.autoFpsFallbackEnabled)
+
+        val monitor = FramePerformanceMonitor()
+        monitor.reset(1280, 720)
+        val spec = RenderResolutionPlanner.plan(GraphicsQuality.STANDARD, 1280, 720)
+        var fallback: TargetFps? = null
+        repeat(120) {
+            val res = monitor.recordFrame(
+                frameDurationNs = 16_666_667L,
+                targetFps = TargetFps.FPS_90,
+                dynamicResolutionEnabled = true,
+                autoFpsFallbackEnabled = true,
+                renderSpec = spec,
+                displayRefreshHz = 60f
+            )
+            if (res != null) fallback = res
+        }
+        assertEquals(1.0f, monitor.dynamicScaleFactor, 0.0001f)
+        assertNull(fallback)
     }
 }

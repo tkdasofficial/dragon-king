@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LightingColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -86,10 +87,11 @@ class PixelRenderer {
     private val basicEnemyRasterizer = VoxelBasicEnemyRasterizer()
     private val mouthOffsetScratch = FloatArray(2)
 
-    // Preallocated internal offscreen target for resolution-tiered rendering (zero per-frame GC)
+    // Preallocated internal offscreen target for TAA / hardware F16 HDR rendering (zero per-frame GC)
     private var internalRenderBitmap: Bitmap? = null
     private var internalCanvas: Canvas? = null
     private var taaHistoryBitmap: Bitmap? = null
+    private var taaHistoryCanvas: Canvas? = null
     private var taaFrameCounter = 0
     private var lastAppliedQuality: GraphicsQuality? = null
     private var lastTextureTier: TextureQualityTier? = null
@@ -142,6 +144,17 @@ class PixelRenderer {
     private val enemyHiSrcRect = Rect(0, 0, VoxelBasicEnemyRasterizer.HI_W, VoxelBasicEnemyRasterizer.HI_H)
     private val dstRectF = RectF()
     private val shadowRectF = RectF()
+    private val glowSrcRect = Rect(0, 0, GLOW_MASK_SIZE, GLOW_MASK_SIZE)
+    private val glowDstRect = RectF()
+    private val glowPaint by lazy {
+        Paint().apply {
+            isAntiAlias = false
+            isFilterBitmap = true
+            isDither = false
+        }
+    }
+    private val glowColorFilterCache = HashMap<Int, LightingColorFilter>(8)
+    private val glowMaskBitmap: Bitmap by lazy { createRadialGlowMaskBitmap() }
     private val blockBitmapPaint by lazy {
         Paint().apply {
             isAntiAlias = false
@@ -183,40 +196,53 @@ class PixelRenderer {
     private var cachedLobbyCenterRatio = -1f
     private val workPath = Path()
 
-    private val scratchDragonBitmap: Bitmap by lazy {
-        Bitmap.createBitmap(
-            VoxelDragonRasterizer.SCRATCH_W,
-            VoxelDragonRasterizer.SCRATCH_H,
-            Bitmap.Config.ARGB_8888
-        )
-    }
-    private val hiDragonBitmap: Bitmap by lazy {
-        Bitmap.createBitmap(
-            VoxelDragonRasterizer.HI_W,
-            VoxelDragonRasterizer.HI_H,
-            Bitmap.Config.ARGB_8888
-        )
-    }
-    private val ultraDragonBitmap: Bitmap by lazy {
-        Bitmap.createBitmap(
-            VoxelDragonRasterizer.ULTRA_W,
-            VoxelDragonRasterizer.ULTRA_H,
-            Bitmap.Config.ARGB_8888
-        )
-    }
-    private val scratchEnemyBitmap: Bitmap by lazy {
-        Bitmap.createBitmap(
-            VoxelBasicEnemyRasterizer.SCRATCH_W,
-            VoxelBasicEnemyRasterizer.SCRATCH_H,
-            Bitmap.Config.ARGB_8888
-        )
-    }
-    private val hiEnemyBitmap: Bitmap by lazy {
-        Bitmap.createBitmap(
-            VoxelBasicEnemyRasterizer.HI_W,
-            VoxelBasicEnemyRasterizer.HI_H,
-            Bitmap.Config.ARGB_8888
-        )
+    private var scratchDragonBitmap: Bitmap? = null
+    private var hiDragonBitmap: Bitmap? = null
+    private var ultraDragonBitmap: Bitmap? = null
+    private var lastUploadedDragonScratchVer = -1L
+    private var lastUploadedDragonHiVer = -1L
+    private var lastUploadedDragonUltraVer = -1L
+
+    private val enemyPoolBitmaps = arrayOfNulls<Bitmap>(ENEMY_POOL_SIZE)
+    private val enemyPoolIsHi = BooleanArray(ENEMY_POOL_SIZE)
+    private val enemyPoolKeys = LongArray(ENEMY_POOL_SIZE) { Long.MIN_VALUE }
+    private val enemyPoolIds = IntArray(ENEMY_POOL_SIZE) { -1 }
+
+    companion object {
+        private const val GLOW_MASK_SIZE = 64
+        private const val ENEMY_POOL_SIZE = 12
+        private val CLOUD_POSITIONS = floatArrayOf(22f, 134f, 250f, 358f)
+        private val CLOUD_HEIGHTS = floatArrayOf(18f, 35f, 14f, 27f)
+        private val CLOUD_WIDTHS = floatArrayOf(34f, 28f, 38f, 30f)
+
+        private fun createRadialGlowMaskBitmap(): Bitmap {
+            val size = GLOW_MASK_SIZE
+            val pixels = IntArray(size * size)
+            val half = (size - 1) * 0.5f
+            for (y in 0 until size) {
+                val dy = (y - half) / half
+                for (x in 0 until size) {
+                    val dx = (x - half) / half
+                    val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceIn(0f, 1f)
+                    val aFloat = when {
+                        dist >= 1f -> 0f
+                        dist <= 0.55f -> {
+                            val t = dist / 0.55f
+                            1f - t * (1f - 0.333f)
+                        }
+                        else -> {
+                            val t = (dist - 0.55f) / 0.45f
+                            0.333f * (1f - t) * (1f - t)
+                        }
+                    }
+                    val alpha = (aFloat * 255f).roundToInt().coerceIn(0, 255)
+                    pixels[y * size + x] = (alpha shl 24) or 0x00FFFFFF
+                }
+            }
+            return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply {
+                setPixels(pixels, 0, size, 0, 0, size, size)
+            }
+        }
     }
 
     fun updateVirtualWidth(
@@ -251,22 +277,12 @@ class PixelRenderer {
             heroThreeQuarter = true,
             customYawRad = VoxelDragonRasterizer.HERO_YAW
         )
-        dragonRasterizer.rasterizeUltraRes(
-            model = engine.dragonModel,
-            facingRight = true,
-            heroThreeQuarter = true,
-            customYawRad = VoxelDragonRasterizer.HERO_YAW
-        )
         basicEnemyRasterizer.rasterizeHighRes(
             pose = com.dragonking.android.entities.enemies.basicenemy.BasicEnemyPose(),
             facingRight = true,
             hitFlashAmount = 0f
         )
-        runCatching {
-            hiDragonBitmap
-            ultraDragonBitmap
-            hiEnemyBitmap
-        }
+        runCatching { glowMaskBitmap }
     }
 
     fun releaseOffscreenResources() {
@@ -275,6 +291,7 @@ class PixelRenderer {
             if (!bmp.isRecycled) bmp.recycle()
         }
         internalRenderBitmap = null
+        taaHistoryCanvas = null
         taaHistoryBitmap?.let { bmp ->
             if (!bmp.isRecycled) bmp.recycle()
         }
@@ -282,6 +299,49 @@ class PixelRenderer {
         cachedSkyHeight = -1
         cachedLobbyW = -1
         cachedLobbyH = -1
+    }
+
+    fun clearEnemyBitmapPool() {
+        for (i in enemyPoolBitmaps.indices) {
+            enemyPoolBitmaps[i]?.let { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            enemyPoolBitmaps[i] = null
+            enemyPoolKeys[i] = Long.MIN_VALUE
+            enemyPoolIds[i] = -1
+        }
+    }
+
+    fun clearCaches() {
+        trimMemory(80)
+    }
+
+    fun trimMemory(level: Int) {
+        dragonRasterizer.clearCaches()
+        basicEnemyRasterizer.clearCaches()
+        lastUploadedDragonScratchVer = -1L
+        lastUploadedDragonHiVer = -1L
+        lastUploadedDragonUltraVer = -1L
+
+        if (level >= 10) {
+            ultraDragonBitmap?.let { if (!it.isRecycled) it.recycle() }
+            ultraDragonBitmap = null
+            hiDragonBitmap?.let { if (!it.isRecycled) it.recycle() }
+            hiDragonBitmap = null
+            scratchDragonBitmap?.let { if (!it.isRecycled) it.recycle() }
+            scratchDragonBitmap = null
+            clearEnemyBitmapPool()
+            releaseOffscreenResources()
+            MinecraftBlockTextures.releaseLowQualityCache()
+            MinecraftBlockTextures.releaseUltraQualityCache()
+        } else if (level >= 5) {
+            ultraDragonBitmap?.let { if (!it.isRecycled) it.recycle() }
+            ultraDragonBitmap = null
+            clearEnemyBitmapPool()
+            taaHistoryCanvas = null
+            taaHistoryBitmap?.let { if (!it.isRecycled) it.recycle() }
+            taaHistoryBitmap = null
+        }
     }
 
     private fun effectiveShadowTier(settings: GraphicsSettingsState): ShadowTier {
@@ -333,6 +393,17 @@ class PixelRenderer {
             wantsHdrSurface = currentSettings.effectiveUseHdrPipeline,
             supportsHdrSurface = supportsHdrSurface
         )
+
+        val needsOffscreen = currentSettings.advanced.antiAliasing == AntiAliasingMode.TAA || spec.isHdrSurface
+        if (!needsOffscreen) {
+            if (internalRenderBitmap != null) {
+                internalCanvas = null
+                internalRenderBitmap?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() }
+                internalRenderBitmap = null
+            }
+            activeRenderSpec = spec
+            return spec to null
+        }
 
         val desiredConfig = if (spec.isHdrSurface && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Bitmap.Config.RGBA_F16
@@ -442,17 +513,19 @@ class PixelRenderer {
             }
             val nextHist = taaHistoryBitmap
             if (nextHist == null || nextHist.isRecycled || nextHist.width != bmp.width || nextHist.height != bmp.height) {
+                taaHistoryCanvas = null
                 nextHist?.let { if (!it.isRecycled) it.recycle() }
                 taaHistoryBitmap = runCatching {
                     Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
-                }.getOrNull()
-            }
-            taaHistoryBitmap?.let { dstHist ->
-                if (!dstHist.isRecycled) {
-                    val c = Canvas(dstHist)
-                    presentSrcRect.set(0, 0, bmp.width, bmp.height)
-                    c.drawBitmap(bmp, presentSrcRect, presentSrcRect, null)
+                }.getOrNull()?.also { created ->
+                    taaHistoryCanvas = Canvas(created)
                 }
+            }
+            val histCanvas = taaHistoryCanvas
+            val dstHist = taaHistoryBitmap
+            if (dstHist != null && !dstHist.isRecycled && histCanvas != null) {
+                presentSrcRect.set(0, 0, bmp.width, bmp.height)
+                histCanvas.drawBitmap(bmp, presentSrcRect, presentSrcRect, null)
             }
         }
 
@@ -473,7 +546,7 @@ class PixelRenderer {
         targetCanvas.drawBitmap(bmp, presentSrcRect, presentDstRect, presentPaint)
     }
 
-    private fun applyProfilePaintConfig(settings: GraphicsSettingsState) {
+    private fun applyProfilePaintConfig(settings: GraphicsSettingsState, directHardwareTarget: Boolean) {
         val adv = settings.advanced
         val aa = adv.antiAliasing
         val aniso = adv.anisotropicFiltering
@@ -485,6 +558,28 @@ class PixelRenderer {
         skyPaint.isDither = adv.lightingQuality >= LightingTier.MEDIUM
         fillPaint.isAntiAlias = aa != AntiAliasingMode.OFF
         strokePaint.isAntiAlias = aa != AntiAliasingMode.OFF
+
+        val sceneFilter = if (directHardwareTarget) {
+            when {
+                settings.effectiveUseHdrPipeline -> hdrFilmicFilter
+                adv.postProcessing.colorGrading == ColorGradingLevel.HIGH -> highContrastFilter
+                else -> null
+            }
+        } else {
+            null
+        }
+        skyPaint.colorFilter = sceneFilter
+        blockBitmapPaint.colorFilter = sceneFilter
+        dragonBitmapPaint.colorFilter = sceneFilter
+        fillPaint.colorFilter = sceneFilter
+        strokePaint.colorFilter = sceneFilter
+        lobbySkyPaint.colorFilter = sceneFilter
+        lobbyFloorPaint.colorFilter = sceneFilter
+        lobbyAuraPaint.colorFilter = sceneFilter
+        lobbyFloorGlowPaint.colorFilter = sceneFilter
+        lobbyHorizonPaint.colorFilter = sceneFilter
+        lobbyBeamPaint.colorFilter = sceneFilter
+        lobbyPadPaint.colorFilter = sceneFilter
     }
 
     // -------------------------------------------------------------------------
@@ -497,8 +592,28 @@ class PixelRenderer {
         val adv = settings.advanced
         val (spec, offscreenCanvas) = prepareInternalTarget(targetCanvas, targetWidth, targetHeight)
         val drawCanvas = offscreenCanvas ?: targetCanvas
-        val renderW = if (offscreenCanvas != null) spec.internalWidth else targetWidth
-        val renderH = if (offscreenCanvas != null) spec.internalHeight else targetHeight
+        val letterboxHardware = offscreenCanvas == null && spec.isLetterboxed
+        val renderW: Int
+        val renderH: Int
+        if (offscreenCanvas != null) {
+            renderW = spec.internalWidth
+            renderH = spec.internalHeight
+        } else if (letterboxHardware) {
+            targetCanvas.drawColor(Color.BLACK)
+            targetCanvas.save()
+            targetCanvas.clipRect(
+                spec.viewportLeft,
+                spec.viewportTop,
+                spec.viewportLeft + spec.viewportDrawWidth,
+                spec.viewportTop + spec.viewportDrawHeight
+            )
+            targetCanvas.translate(spec.viewportLeft, spec.viewportTop)
+            renderW = spec.viewportDrawWidth.roundToInt().coerceAtLeast(64)
+            renderH = spec.viewportDrawHeight.roundToInt().coerceAtLeast(48)
+        } else {
+            renderW = targetWidth
+            renderH = targetHeight
+        }
 
         // Combine Controls viewDistance & Advanced View Distance cleanly
         val targetVH = maxOf(viewDistance.virtualHeight, adv.viewDistance.virtualHeight)
@@ -509,9 +624,8 @@ class PixelRenderer {
 
         val lighting = adv.lightingQuality
         val shadowTier = effectiveShadowTier(settings)
-        val particleTier = adv.particleQuality
         val lodMargin = adv.viewDistance.lodMarginTiles
-        applyProfilePaintConfig(settings)
+        applyProfilePaintConfig(settings, directHardwareTarget = (offscreenCanvas == null))
 
         taaFrameCounter++
         val taaJitterX = if (adv.antiAliasing == AntiAliasingMode.TAA) {
@@ -521,8 +635,8 @@ class PixelRenderer {
         val shakeX = if (engine.screenShakeTimer > 0f) {
             (((engine.animTime * 90f).toInt() % 3) - 1) * 0.9f
         } else 0f
-        val camX = engine.cameraX + shakeX + taaJitterX
-        val camY = engine.cameraY
+        val camX = engine.renderCameraX + shakeX + taaJitterX
+        val camY = engine.renderCameraY
         val biome = engine.currentLevel.config.biome
 
         // 1. Sky Gradient + Stars + Sun + Atmospheric Shafts & Bloom
@@ -599,6 +713,8 @@ class PixelRenderer {
 
         if (offscreenCanvas != null) {
             presentInternalTarget(targetCanvas, spec, settings)
+        } else if (letterboxHardware) {
+            targetCanvas.restore()
         }
     }
 
@@ -615,8 +731,28 @@ class PixelRenderer {
         val settings = graphicsSettings
         val (spec, offscreenCanvas) = prepareInternalTarget(targetCanvas, targetWidth, targetHeight)
         val drawCanvas = offscreenCanvas ?: targetCanvas
-        val renderW = if (offscreenCanvas != null) spec.internalWidth else targetWidth
-        val renderH = if (offscreenCanvas != null) spec.internalHeight else targetHeight
+        val letterboxHardware = offscreenCanvas == null && spec.isLetterboxed
+        val renderW: Int
+        val renderH: Int
+        if (offscreenCanvas != null) {
+            renderW = spec.internalWidth
+            renderH = spec.internalHeight
+        } else if (letterboxHardware) {
+            targetCanvas.drawColor(Color.BLACK)
+            targetCanvas.save()
+            targetCanvas.clipRect(
+                spec.viewportLeft,
+                spec.viewportTop,
+                spec.viewportLeft + spec.viewportDrawWidth,
+                spec.viewportTop + spec.viewportDrawHeight
+            )
+            targetCanvas.translate(spec.viewportLeft, spec.viewportTop)
+            renderW = spec.viewportDrawWidth.roundToInt().coerceAtLeast(64)
+            renderH = spec.viewportDrawHeight.roundToInt().coerceAtLeast(48)
+        } else {
+            renderW = targetWidth
+            renderH = targetHeight
+        }
 
         val lobbyVH = GameConstants.VIRTUAL_HEIGHT
         val scaleY = renderH.toFloat() / lobbyVH.toFloat()
@@ -624,7 +760,7 @@ class PixelRenderer {
         virtualHeight = lobbyVH
         virtualWidth = (renderW.toFloat() / scaleX).roundToInt().coerceAtLeast(GameConstants.MIN_VIRTUAL_WIDTH)
 
-        applyProfilePaintConfig(settings)
+        applyProfilePaintConfig(settings, directHardwareTarget = (offscreenCanvas == null))
 
         val clampedRatio = stageCenterXRatio.coerceIn(0.15f, 0.85f)
         val centerX = (renderW.toFloat() / scaleX) * clampedRatio
@@ -659,6 +795,8 @@ class PixelRenderer {
 
         if (offscreenCanvas != null) {
             presentInternalTarget(targetCanvas, spec, settings)
+        } else if (letterboxHardware) {
+            targetCanvas.restore()
         }
     }
 
@@ -809,9 +947,9 @@ class PixelRenderer {
         val drift = animTime * 5f
         val scroll = camX * 0.11f + drift
         val span = virtualWidth + 110f
-        val positions = floatArrayOf(22f, 134f, 250f, 358f)
-        val heights = floatArrayOf(18f, 35f, 14f, 27f)
-        val widths = floatArrayOf(34f, 28f, 38f, 30f)
+        val positions = CLOUD_POSITIONS
+        val heights = CLOUD_HEIGHTS
+        val widths = CLOUD_WIDTHS
 
         val ex = 3.2f * scaleX
         val ey = -2.4f * scaleY
@@ -954,7 +1092,7 @@ class PixelRenderer {
             val amp = 18f + (Math.floorMod(hillIdx * 5, 3) * 4f)
             val topY = (166f - hillShiftY - (1f - norm * norm) * amp).coerceIn(96f, virtualHeight.toFloat())
             workPath.lineTo(vx * scaleX, topY * scaleY)
-            vx += 4f
+            vx += 8f
         }
         workPath.lineTo((virtualWidth + 20f) * scaleX, virtualHeight * scaleY)
         workPath.close()
@@ -981,7 +1119,7 @@ class PixelRenderer {
             } else {
                 workPath.lineTo(vx * scaleX, topY * scaleY)
             }
-            vx += 4f
+            vx += 8f
         }
         canvas.drawPath(workPath, strokePaint)
 
@@ -1393,8 +1531,11 @@ class PixelRenderer {
             canvas.drawRect(trackLeft + ex * 0.5f - capR, trackTop + ey * 0.5f - capR, trackLeft + ex * 0.5f + capR, trackTop + ey * 0.5f + capR, fillPaint)
             canvas.drawRect(trackRight + ex * 0.5f - capR, trackBot + ey * 0.5f - capR, trackRight + ex * 0.5f + capR, trackBot + ey * 0.5f + capR, fillPaint)
 
-            val sx = (mp.x - camX) * scaleX
-            val sy = (mp.y - camY) * scaleY
+            val alpha = engine.renderAlpha
+            val interpX = mp.renderPrevX + (mp.x - mp.renderPrevX) * alpha
+            val interpY = mp.renderPrevY + (mp.y - mp.renderPrevY) * alpha
+            val sx = (interpX - camX) * scaleX
+            val sy = (interpY - camY) * scaleY
             val pw = mp.width * scaleX
             val ph = mp.height * scaleY
 
@@ -1861,13 +2002,16 @@ class PixelRenderer {
         shadowTier: ShadowTier
     ) {
         val useHighResEntities = textureQuality >= TextureQualityTier.MEDIUM
+        val alpha = engine.renderAlpha
         for (enemy in engine.enemies) {
-            if (enemy.x + 48f < camX || enemy.x - 48f > camX + virtualWidth) continue
+            val enemyX = enemy.renderPrevX + (enemy.x - enemy.renderPrevX) * alpha
+            val enemyY = enemy.renderPrevY + (enemy.y - enemy.renderPrevY) * alpha
+            if (enemyX + 48f < camX || enemyX - 48f > camX + virtualWidth) continue
 
             // Tiered ground contact shadow beneath armored warrior
             if (shadowTier != ShadowTier.NONE) {
-                val cx = (enemy.x + enemy.width * 0.5f - camX) * scaleX
-                val cy = (enemy.y + enemy.height - camY) * scaleY
+                val cx = (enemyX + enemy.width * 0.5f - camX) * scaleX
+                val cy = (enemyY + enemy.height - camY) * scaleY
                 val rx = (if (enemy.alive) 8.5f else 13f) * scaleX
                 if (shadowTier >= ShadowTier.MEDIUM) {
                     fillPaint.color = if (shadowTier == ShadowTier.ULTRA) 0x4A140C1C else 0x3D140C1C
@@ -1884,8 +2028,8 @@ class PixelRenderer {
             }
 
             val hitFlash = (enemy.hitFlashTimer / 0.18f).coerceIn(0f, 1f)
-            val vx = enemy.x + enemy.width * 0.5f - VoxelBasicEnemyRasterizer.ANCHOR_X
-            val vy = enemy.y + enemy.height - VoxelBasicEnemyRasterizer.ANCHOR_Y
+            val vx = enemyX + enemy.width * 0.5f - VoxelBasicEnemyRasterizer.ANCHOR_X
+            val vy = enemyY + enemy.height - VoxelBasicEnemyRasterizer.ANCHOR_Y
             dstRectF.set(
                 vx = vx,
                 vy = vy,
@@ -1896,36 +2040,50 @@ class PixelRenderer {
                 scaleX = scaleX,
                 scaleY = scaleY
             )
-            if (useHighResEntities) {
-                val hiPixels = basicEnemyRasterizer.rasterizeHighRes(
-                    pose = enemy.animPlayer.pose,
-                    facingRight = enemy.facingRight,
-                    hitFlashAmount = hitFlash
-                )
-                hiEnemyBitmap.setPixels(
-                    hiPixels, 0, VoxelBasicEnemyRasterizer.HI_W, 0, 0,
-                    VoxelBasicEnemyRasterizer.HI_W, VoxelBasicEnemyRasterizer.HI_H
-                )
-                canvas.drawBitmap(hiEnemyBitmap, enemyHiSrcRect, dstRectF, dragonBitmapPaint)
-            } else {
-                val scratchPixels = basicEnemyRasterizer.rasterizeToScratch(
-                    pose = enemy.animPlayer.pose,
-                    facingRight = enemy.facingRight,
-                    hitFlashAmount = hitFlash
-                )
-                scratchEnemyBitmap.setPixels(
-                    scratchPixels, 0, VoxelBasicEnemyRasterizer.SCRATCH_W, 0, 0,
-                    VoxelBasicEnemyRasterizer.SCRATCH_W, VoxelBasicEnemyRasterizer.SCRATCH_H
-                )
-                canvas.drawBitmap(scratchEnemyBitmap, enemyScratchSrcRect, dstRectF, dragonBitmapPaint)
+            val slot = (enemy.id and 0x7FFFFFFF) % ENEMY_POOL_SIZE
+            val poseKey = basicEnemyRasterizer.computePoseKey(enemy.animPlayer.pose, enemy.facingRight, hitFlash)
+            val needW = if (useHighResEntities) VoxelBasicEnemyRasterizer.HI_W else VoxelBasicEnemyRasterizer.SCRATCH_W
+            val needH = if (useHighResEntities) VoxelBasicEnemyRasterizer.HI_H else VoxelBasicEnemyRasterizer.SCRATCH_H
+            var pooledBmp = enemyPoolBitmaps[slot]
+            if (pooledBmp == null || pooledBmp.isRecycled || enemyPoolIsHi[slot] != useHighResEntities) {
+                pooledBmp?.let { if (!it.isRecycled) it.recycle() }
+                pooledBmp = Bitmap.createBitmap(needW, needH, Bitmap.Config.ARGB_8888)
+                enemyPoolBitmaps[slot] = pooledBmp
+                enemyPoolIsHi[slot] = useHighResEntities
+                enemyPoolIds[slot] = -1
+                enemyPoolKeys[slot] = Long.MIN_VALUE
             }
+            if (enemyPoolIds[slot] != enemy.id || enemyPoolKeys[slot] != poseKey) {
+                val pixels = if (useHighResEntities) {
+                    basicEnemyRasterizer.rasterizeHighRes(
+                        pose = enemy.animPlayer.pose,
+                        facingRight = enemy.facingRight,
+                        hitFlashAmount = hitFlash
+                    )
+                } else {
+                    basicEnemyRasterizer.rasterizeToScratch(
+                        pose = enemy.animPlayer.pose,
+                        facingRight = enemy.facingRight,
+                        hitFlashAmount = hitFlash
+                    )
+                }
+                pooledBmp.setPixels(pixels, 0, needW, 0, 0, needW, needH)
+                enemyPoolIds[slot] = enemy.id
+                enemyPoolKeys[slot] = poseKey
+            }
+            canvas.drawBitmap(
+                pooledBmp,
+                if (useHighResEntities) enemyHiSrcRect else enemyScratchSrcRect,
+                dstRectF,
+                dragonBitmapPaint
+            )
 
             // Subtle compact HP indicator above injured living warriors
             if (enemy.alive && enemy.hp < enemy.maxHp) {
                 val barW = 14f * scaleX
                 val barH = 2.0f * scaleY
-                val bx = (enemy.x + enemy.width * 0.5f - camX) * scaleX - barW * 0.5f
-                val by = (enemy.y - 5f - camY) * scaleY
+                val bx = (enemyX + enemy.width * 0.5f - camX) * scaleX - barW * 0.5f
+                val by = (enemyY - 5f - camY) * scaleY
                 fillPaint.color = 0xAA140C1C.toInt()
                 canvas.drawRect(bx - 0.8f * scaleX, by - 0.8f * scaleY, bx + barW + 0.8f * scaleX, by + barH + 0.8f * scaleY, fillPaint)
                 fillPaint.color = PixelPalette.FIRE_RED
@@ -1950,10 +2108,13 @@ class PixelRenderer {
         val lighting = adv.lightingQuality
         val texTier = adv.textureQuality
 
+        val drawDragonX = engine.renderDragonX
+        val drawDragonY = engine.renderDragonY
+
         // Tiered Dragon ground shadow (with airborne raycast height projection on HIGH / ULTRA shadow tiers)
         if (shadowTier != ShadowTier.NONE) {
-            val dragonMidX = engine.dragonX + GameConstants.DRAGON_WIDTH * 0.5f
-            val dragonBottomY = engine.dragonY + GameConstants.DRAGON_HEIGHT
+            val dragonMidX = drawDragonX + GameConstants.DRAGON_WIDTH * 0.5f
+            val dragonBottomY = drawDragonY + GameConstants.DRAGON_HEIGHT
             if (engine.onGround) {
                 val cx = (dragonMidX - camX) * scaleX
                 val cy = (dragonBottomY - camY) * scaleY
@@ -2004,8 +2165,8 @@ class PixelRenderer {
         val isFireBlast = engine.fireTimer > 0f
         val isMouthOpen = isFireBlast || engine.ambientMouthOpen
         engine.dragonModel.mouthOffsetPx(engine.facingRight, mouthOffsetScratch)
-        val mouthScreenX = (engine.dragonX + mouthOffsetScratch[0] - camX) * scaleX
-        val mouthScreenY = (engine.dragonY + mouthOffsetScratch[1] - camY) * scaleY
+        val mouthScreenX = (drawDragonX + mouthOffsetScratch[0] - camX) * scaleX
+        val mouthScreenY = (drawDragonY + mouthOffsetScratch[1] - camY) * scaleY
 
         if (lighting >= LightingTier.MEDIUM || adv.postProcessing.bloom != BloomLevel.OFF) {
             val glowMul = when (lighting) {
@@ -2021,8 +2182,8 @@ class PixelRenderer {
             }
         }
 
-        val vx = engine.dragonX + GameConstants.DRAGON_WIDTH * 0.5f - 24f
-        val vy = engine.dragonY + GameConstants.DRAGON_HEIGHT - 33f
+        val vx = drawDragonX + GameConstants.DRAGON_WIDTH * 0.5f - 24f
+        val vy = drawDragonY + GameConstants.DRAGON_HEIGHT - 33f
         dstRectF.set(
             vx = vx, vy = vy, vw = 48f, vh = 38f,
             camX = camX, camY = camY, scaleX = scaleX, scaleY = scaleY
@@ -2033,20 +2194,44 @@ class PixelRenderer {
         when (texTier) {
             TextureQualityTier.LOW -> {
                 val scratchPixels = dragonRasterizer.rasterizeToScratch(engine.dragonModel, engine.facingRight)
-                scratchDragonBitmap.setPixels(
-                    scratchPixels, 0, VoxelDragonRasterizer.SCRATCH_W, 0, 0,
-                    VoxelDragonRasterizer.SCRATCH_W, VoxelDragonRasterizer.SCRATCH_H
-                )
-                bmp = scratchDragonBitmap
+                val targetBmp = scratchDragonBitmap?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
+                    VoxelDragonRasterizer.SCRATCH_W,
+                    VoxelDragonRasterizer.SCRATCH_H,
+                    Bitmap.Config.ARGB_8888
+                ).also {
+                    scratchDragonBitmap = it
+                    lastUploadedDragonScratchVer = -1L
+                }
+                val ver = dragonRasterizer.cacheVersion(0)
+                if (lastUploadedDragonScratchVer != ver) {
+                    targetBmp.setPixels(
+                        scratchPixels, 0, VoxelDragonRasterizer.SCRATCH_W, 0, 0,
+                        VoxelDragonRasterizer.SCRATCH_W, VoxelDragonRasterizer.SCRATCH_H
+                    )
+                    lastUploadedDragonScratchVer = ver
+                }
+                bmp = targetBmp
                 srcRectUsed = dragonScratchSrcRect
             }
             TextureQualityTier.MEDIUM, TextureQualityTier.HIGH -> {
                 val hiPixels = dragonRasterizer.rasterizeHighRes(engine.dragonModel, engine.facingRight)
-                hiDragonBitmap.setPixels(
-                    hiPixels, 0, VoxelDragonRasterizer.HI_W, 0, 0,
-                    VoxelDragonRasterizer.HI_W, VoxelDragonRasterizer.HI_H
-                )
-                bmp = hiDragonBitmap
+                val targetBmp = hiDragonBitmap?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
+                    VoxelDragonRasterizer.HI_W,
+                    VoxelDragonRasterizer.HI_H,
+                    Bitmap.Config.ARGB_8888
+                ).also {
+                    hiDragonBitmap = it
+                    lastUploadedDragonHiVer = -1L
+                }
+                val ver = dragonRasterizer.cacheVersion(1)
+                if (lastUploadedDragonHiVer != ver) {
+                    targetBmp.setPixels(
+                        hiPixels, 0, VoxelDragonRasterizer.HI_W, 0, 0,
+                        VoxelDragonRasterizer.HI_W, VoxelDragonRasterizer.HI_H
+                    )
+                    lastUploadedDragonHiVer = ver
+                }
+                bmp = targetBmp
                 srcRectUsed = dragonHiSrcRect
             }
             TextureQualityTier.ULTRA -> {
@@ -2055,11 +2240,23 @@ class PixelRenderer {
                     facingRight = engine.facingRight,
                     heroThreeQuarter = false
                 )
-                ultraDragonBitmap.setPixels(
-                    ultraPixels, 0, VoxelDragonRasterizer.ULTRA_W, 0, 0,
-                    VoxelDragonRasterizer.ULTRA_W, VoxelDragonRasterizer.ULTRA_H
-                )
-                bmp = ultraDragonBitmap
+                val targetBmp = ultraDragonBitmap?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
+                    VoxelDragonRasterizer.ULTRA_W,
+                    VoxelDragonRasterizer.ULTRA_H,
+                    Bitmap.Config.ARGB_8888
+                ).also {
+                    ultraDragonBitmap = it
+                    lastUploadedDragonUltraVer = -1L
+                }
+                val ver = dragonRasterizer.cacheVersion(2)
+                if (lastUploadedDragonUltraVer != ver) {
+                    targetBmp.setPixels(
+                        ultraPixels, 0, VoxelDragonRasterizer.ULTRA_W, 0, 0,
+                        VoxelDragonRasterizer.ULTRA_W, VoxelDragonRasterizer.ULTRA_H
+                    )
+                    lastUploadedDragonUltraVer = ver
+                }
+                bmp = targetBmp
                 srcRectUsed = dragonUltraSrcRect
             }
         }
@@ -2452,35 +2649,82 @@ class PixelRenderer {
             camX = 0f, camY = 0f, scaleX = scaleX, scaleY = scaleY
         )
 
-        val useUltraLobby = adv.textureQuality >= TextureQualityTier.MEDIUM
         val lobbyBmp: Bitmap
         val lobbySrcRect: Rect
-        if (useUltraLobby) {
-            val ultraPixels = dragonRasterizer.rasterizeUltraRes(
-                model = engine.dragonModel,
-                facingRight = true,
-                heroThreeQuarter = true,
-                customYawRad = dragonYawRad
-            )
-            ultraDragonBitmap.setPixels(
-                ultraPixels, 0, VoxelDragonRasterizer.ULTRA_W, 0, 0,
-                VoxelDragonRasterizer.ULTRA_W, VoxelDragonRasterizer.ULTRA_H
-            )
-            lobbyBmp = ultraDragonBitmap
-            lobbySrcRect = dragonUltraSrcRect
-        } else {
-            val hiPixels = dragonRasterizer.rasterizeHighRes(
-                model = engine.dragonModel,
-                facingRight = true,
-                heroThreeQuarter = true,
-                customYawRad = dragonYawRad
-            )
-            hiDragonBitmap.setPixels(
-                hiPixels, 0, VoxelDragonRasterizer.HI_W, 0, 0,
-                VoxelDragonRasterizer.HI_W, VoxelDragonRasterizer.HI_H
-            )
-            lobbyBmp = hiDragonBitmap
-            lobbySrcRect = dragonHiSrcRect
+        when (adv.textureQuality) {
+            TextureQualityTier.LOW -> {
+                val scratchPixels = dragonRasterizer.rasterizeToScratch(engine.dragonModel, facingRight = true)
+                val targetBmp = scratchDragonBitmap?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
+                    VoxelDragonRasterizer.SCRATCH_W,
+                    VoxelDragonRasterizer.SCRATCH_H,
+                    Bitmap.Config.ARGB_8888
+                ).also {
+                    scratchDragonBitmap = it
+                    lastUploadedDragonScratchVer = -1L
+                }
+                val ver = dragonRasterizer.cacheVersion(0)
+                if (lastUploadedDragonScratchVer != ver) {
+                    targetBmp.setPixels(
+                        scratchPixels, 0, VoxelDragonRasterizer.SCRATCH_W, 0, 0,
+                        VoxelDragonRasterizer.SCRATCH_W, VoxelDragonRasterizer.SCRATCH_H
+                    )
+                    lastUploadedDragonScratchVer = ver
+                }
+                lobbyBmp = targetBmp
+                lobbySrcRect = dragonScratchSrcRect
+            }
+            TextureQualityTier.MEDIUM -> {
+                val hiPixels = dragonRasterizer.rasterizeHighRes(
+                    model = engine.dragonModel,
+                    facingRight = true,
+                    heroThreeQuarter = true,
+                    customYawRad = dragonYawRad
+                )
+                val targetBmp = hiDragonBitmap?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
+                    VoxelDragonRasterizer.HI_W,
+                    VoxelDragonRasterizer.HI_H,
+                    Bitmap.Config.ARGB_8888
+                ).also {
+                    hiDragonBitmap = it
+                    lastUploadedDragonHiVer = -1L
+                }
+                val ver = dragonRasterizer.cacheVersion(1)
+                if (lastUploadedDragonHiVer != ver) {
+                    targetBmp.setPixels(
+                        hiPixels, 0, VoxelDragonRasterizer.HI_W, 0, 0,
+                        VoxelDragonRasterizer.HI_W, VoxelDragonRasterizer.HI_H
+                    )
+                    lastUploadedDragonHiVer = ver
+                }
+                lobbyBmp = targetBmp
+                lobbySrcRect = dragonHiSrcRect
+            }
+            TextureQualityTier.HIGH, TextureQualityTier.ULTRA -> {
+                val ultraPixels = dragonRasterizer.rasterizeUltraRes(
+                    model = engine.dragonModel,
+                    facingRight = true,
+                    heroThreeQuarter = true,
+                    customYawRad = dragonYawRad
+                )
+                val targetBmp = ultraDragonBitmap?.takeIf { !it.isRecycled } ?: Bitmap.createBitmap(
+                    VoxelDragonRasterizer.ULTRA_W,
+                    VoxelDragonRasterizer.ULTRA_H,
+                    Bitmap.Config.ARGB_8888
+                ).also {
+                    ultraDragonBitmap = it
+                    lastUploadedDragonUltraVer = -1L
+                }
+                val ver = dragonRasterizer.cacheVersion(2)
+                if (lastUploadedDragonUltraVer != ver) {
+                    targetBmp.setPixels(
+                        ultraPixels, 0, VoxelDragonRasterizer.ULTRA_W, 0, 0,
+                        VoxelDragonRasterizer.ULTRA_W, VoxelDragonRasterizer.ULTRA_H
+                    )
+                    lastUploadedDragonUltraVer = ver
+                }
+                lobbyBmp = targetBmp
+                lobbySrcRect = dragonUltraSrcRect
+            }
         }
 
         // Mirrored floor reflection below podium when Reflections are enabled
@@ -2640,14 +2884,15 @@ class PixelRenderer {
     ) {
         if (radius <= 1f || maxAlpha <= 0) return
         val rgb = glowColor and 0x00FFFFFF
-        fillPaint.shader = RadialGradient(
-            cx, cy, radius,
-            intArrayOf((maxAlpha shl 24) or rgb, ((maxAlpha / 3) shl 24) or rgb, 0x00000000),
-            floatArrayOf(0f, 0.55f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, radius, fillPaint)
-        fillPaint.shader = null
+        var cf = glowColorFilterCache[rgb]
+        if (cf == null) {
+            cf = LightingColorFilter(rgb, 0)
+            glowColorFilterCache[rgb] = cf
+        }
+        glowPaint.colorFilter = cf
+        glowPaint.alpha = maxAlpha.coerceIn(0, 255)
+        glowDstRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+        canvas.drawBitmap(glowMaskBitmap, glowSrcRect, glowDstRect, glowPaint)
     }
 
     private fun RectF.set(

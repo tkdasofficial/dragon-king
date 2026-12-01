@@ -1,0 +1,71 @@
+package com.dragonking.android.core
+
+/**
+ * Structured gameplay events emitted by [GameEngine] / [LevelSessionManager] during a simulation step.
+ * Consumed by [com.dragonking.android.ui.GameViewModel] so audio, haptics, profile stats, and
+ * progression rewards never rely on fragile counter-diff polling.
+ */
+sealed interface GameplayEvent {
+    data class CoinCollected(val coinId: String, val amount: Int = 1) : GameplayEvent
+    data class EnemyDefeated(val enemyId: Int) : GameplayEvent
+    data class CrateBurned(val row: Int, val col: Int) : GameplayEvent
+    data class BrazierLit(val row: Int, val col: Int) : GameplayEvent
+    data class CheckpointActivated(val col: Int, val spawnX: Float, val spawnY: Float) : GameplayEvent
+    data class PlayerJumped(val jumpNumber: Int) : GameplayEvent
+    data object PlayerLanded : GameplayEvent
+    data object PlayerFired : GameplayEvent
+    data class PlayerDamaged(val remainingHp: Int, val fellInPit: Boolean) : GameplayEvent
+    data object PlayerDefeated : GameplayEvent
+    data class PlayerRespawned(val spawnX: Float, val spawnY: Float) : GameplayEvent
+    data class LevelCleared(
+        val levelId: String,
+        val stars: Int,
+        val coins: Int,
+        val totalCoins: Int,
+        val elapsedSeconds: Int
+    ) : GameplayEvent
+}
+
+/**
+ * Tracks a single level run's session lifecycle and guarantees victory/progression events
+ * fire at most once per run, with clean reset on retry or exit.
+ */
+class LevelSessionManager {
+    private val pendingEvents = mutableListOf<GameplayEvent>()
+    var levelId: String = ""
+        private set
+    var runHadDeath: Boolean = false
+        private set
+    var victorySettled: Boolean = false
+        private set
+
+    fun beginSession(levelId: String) {
+        this.levelId = levelId
+        runHadDeath = false
+        victorySettled = false
+        pendingEvents.clear()
+    }
+
+    fun emit(event: GameplayEvent) {
+        if (event is GameplayEvent.PlayerDefeated) {
+            runHadDeath = true
+        }
+        if (event is GameplayEvent.LevelCleared) {
+            if (victorySettled) return
+            victorySettled = true
+        }
+        pendingEvents.add(event)
+    }
+
+    fun drainEvents(into: MutableList<GameplayEvent>) {
+        if (pendingEvents.isEmpty()) return
+        into.addAll(pendingEvents)
+        pendingEvents.clear()
+    }
+
+    fun clear() {
+        pendingEvents.clear()
+        runHadDeath = false
+        victorySettled = false
+    }
+}

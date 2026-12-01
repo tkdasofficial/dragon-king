@@ -1,5 +1,6 @@
 package com.dragonking.android.app
 
+import android.content.ComponentCallbacks2
 import android.content.pm.ActivityInfo
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -73,6 +74,17 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) {
             hideSystemBars()
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        gameViewModel.trimGraphicsMemory(level)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        gameViewModel.trimGraphicsMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
     }
 
     private fun applyDisplayPerformanceHints(

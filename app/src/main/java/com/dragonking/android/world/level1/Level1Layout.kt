@@ -1,12 +1,17 @@
 package com.dragonking.android.world.level1
 
-import com.dragonking.android.core.GameConstants
 import com.dragonking.android.core.TileType
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyArchetype
+import com.dragonking.android.entities.enemies.basicenemy.EnemyConfig
+import com.dragonking.android.entities.enemies.basicenemy.EnemySpawnConfig
+import com.dragonking.android.world.LevelBlueprint
+import com.dragonking.android.world.LevelLayoutParser
 
 /**
- * Kotlin counterpart of `levels/level-1/layout.ts`.
- * Defines Level 1 platforms, high floating blocks (rows 3..6), coins, obstacles, and ravines.
+ * Data-driven layout blueprint for Level 1 ("Emerald Foothills").
+ * Defines platforms, high floating blocks (rows 3..6), coins, obstacles, Silver/Golden gates,
+ * and enemy spawn patrols without duplicating grid or AI logic.
  */
 object Level1Layout {
     val rows: List<String> = listOf(
@@ -24,58 +29,34 @@ object Level1Layout {
         "DDDDDDDDDDD...DDDDDDDD....DDDDDDDDDD......DDDDDDDDDDDDDDDDD.......DDDDDDDDDDDDDDDDDDDDDDD.....DDDDDDDDDDDDDDDD"
     )
 
-    fun createGrid(): Array<Array<TileType>> {
-        val height = rows.size
-        val width = rows.maxOf { it.length }
-        return Array(height) { row ->
-            val line = rows[row]
-            Array(width) { col ->
-                val ch = if (col < line.length) line[col] else '.'
-                when (ch) {
-                    'G' -> TileType.GRASS_TOP
-                    'D' -> TileType.DIRT
-                    'S' -> TileType.STONE
-                    'M' -> TileType.MOSS_STONE
-                    'C' -> TileType.CRATE
-                    '^' -> TileType.SPIKE
-                    'B' -> TileType.BRAZIER_OFF
-                    '*' -> TileType.GEM
-                    'P' -> TileType.CHECKPOINT_OFF
-                    'F' -> TileType.GOAL
-                    else -> TileType.EMPTY
-                }
-            }
-        }
-    }
+    val enemySpawns: List<EnemySpawnConfig> = listOf(
+        EnemySpawnConfig(
+            id = 1,
+            col = 17,
+            row = 9,
+            patrolMinCol = 14,
+            patrolMaxCol = 21,
+            facingRight = false,
+            config = EnemyConfig.forArchetype(BasicEnemyArchetype.GUARD)
+        ),
+        EnemySpawnConfig(
+            id = 2,
+            col = 81,
+            row = 9,
+            patrolMinCol = 73,
+            patrolMaxCol = 83,
+            facingRight = false,
+            config = EnemyConfig.forArchetype(BasicEnemyArchetype.SKIRMISHER)
+        )
+    )
 
-    fun createEnemies(): MutableList<BasicEnemy> {
-        val enemies = mutableListOf<BasicEnemy>()
-        var nextId = 1
-        val ts = GameConstants.TILE_SIZE.toFloat()
-        for ((rowIdx, line) in rows.withIndex()) {
-            for (colIdx in line.indices) {
-                if (line[colIdx] == 'E') {
-                    val sx = colIdx * ts
-                    val sy = (rowIdx + 1) * ts - BasicEnemy.HEIGHT
-                    val patrolSpan = if (colIdx < 40) {
-                        Pair(14 * ts + 2f, 22 * ts - BasicEnemy.WIDTH - 2f)
-                    } else {
-                        Pair(73 * ts + 2f, 84 * ts - BasicEnemy.WIDTH - 2f)
-                    }
-                    enemies.add(
-                        BasicEnemy(
-                            id = nextId++,
-                            x = sx,
-                            y = sy,
-                            startX = sx,
-                            patrolMinX = patrolSpan.first,
-                            patrolMaxX = patrolSpan.second,
-                            facingRight = false
-                        )
-                    )
-                }
-            }
-        }
-        return enemies
-    }
+    val blueprint = LevelBlueprint(
+        config = Level1Config.config,
+        rows = rows,
+        enemySpawns = enemySpawns
+    )
+
+    fun createGrid(): Array<Array<TileType>> = LevelLayoutParser.parseGrid(rows)
+
+    fun createEnemies(): MutableList<BasicEnemy> = LevelLayoutParser.createEnemies(enemySpawns)
 }

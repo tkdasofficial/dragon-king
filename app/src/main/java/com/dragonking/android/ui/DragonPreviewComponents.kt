@@ -8,7 +8,11 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -47,13 +51,15 @@ fun RedDragonVoxelPortrait(
 ) {
     val texTier = graphicsSettings.advanced.textureQuality
     val aaMode = graphicsSettings.advanced.antiAliasing
-    val filterQuality = when {
-        aaMode >= AntiAliasingMode.MSAA -> FilterQuality.High
-        aaMode == AntiAliasingMode.FXAA -> FilterQuality.Medium
-        else -> FilterQuality.Low
+    val filterQuality = remember(aaMode) {
+        when {
+            aaMode >= AntiAliasingMode.MSAA -> FilterQuality.High
+            aaMode == AntiAliasingMode.FXAA -> FilterQuality.Medium
+            else -> FilterQuality.Low
+        }
     }
 
-    val imageBitmap = remember(yawRad, texTier) {
+    val portraitBmp = remember(yawRad, texTier) {
         val model = RedDragonModel().apply {
             step(dt = 0.016f, walking = false, mouthOpen = false, attacking = false)
         }
@@ -85,13 +91,21 @@ fun RedDragonVoxelPortrait(
                 )
             )
         }
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-        bmp.asImageBitmap()
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, w, 0, 0, w, h)
+        }.also {
+            rasterizer.clearCaches()
+        }
+    }
+
+    DisposableEffect(portraitBmp) {
+        onDispose {
+            if (!portraitBmp.isRecycled) portraitBmp.recycle()
+        }
     }
 
     Image(
-        bitmap = imageBitmap,
+        bitmap = portraitBmp.asImageBitmap(),
         contentDescription = "Red Dragon 3D voxel portrait",
         contentScale = contentScale,
         filterQuality = filterQuality,
@@ -102,7 +116,7 @@ fun RedDragonVoxelPortrait(
 /**
  * Interactive live 3D/2.5D Red Dragon preview stage for embedded panels (e.g. Inventory right pane).
  * Preserves the exact [RedDragonModel] animation, 360-degree drag rotation, and reflects equipped cosmetics
- * plus active GraphicsSettingsState quality tiers.
+ * plus active GraphicsSettingsState quality tiers while allocating only the active tier bitmap.
  */
 @Composable
 fun LiveEmbeddedDragonStage(
@@ -119,33 +133,35 @@ fun LiveEmbeddedDragonStage(
     val adv = graphicsSettings.advanced
     val texTier = adv.textureQuality
     val rasterizer = remember { VoxelDragonRasterizer() }
-    val backingScratch = remember {
-        Bitmap.createBitmap(
-            VoxelDragonRasterizer.SCRATCH_W,
-            VoxelDragonRasterizer.SCRATCH_H,
-            Bitmap.Config.ARGB_8888
-        )
+    val activeBitmap = remember(texTier) {
+        val (w, h) = when (texTier) {
+            TextureQualityTier.LOW -> VoxelDragonRasterizer.SCRATCH_W to VoxelDragonRasterizer.SCRATCH_H
+            TextureQualityTier.MEDIUM -> VoxelDragonRasterizer.HI_W to VoxelDragonRasterizer.HI_H
+            TextureQualityTier.HIGH, TextureQualityTier.ULTRA ->
+                VoxelDragonRasterizer.ULTRA_W to VoxelDragonRasterizer.ULTRA_H
+        }
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     }
-    val backingHi = remember {
-        Bitmap.createBitmap(
-            VoxelDragonRasterizer.HI_W,
-            VoxelDragonRasterizer.HI_H,
-            Bitmap.Config.ARGB_8888
-        )
+    var lastUploadedVer by remember(activeBitmap) { mutableLongStateOf(-1L) }
+
+    DisposableEffect(activeBitmap) {
+        onDispose {
+            if (!activeBitmap.isRecycled) activeBitmap.recycle()
+        }
     }
-    val backingUltra = remember {
-        Bitmap.createBitmap(
-            VoxelDragonRasterizer.ULTRA_W,
-            VoxelDragonRasterizer.ULTRA_H,
-            Bitmap.Config.ARGB_8888
-        )
+    DisposableEffect(Unit) {
+        onDispose {
+            rasterizer.clearCaches()
+        }
     }
 
     val hasEmberAura = cosmeticAppearanceId == PlayerCatalog.COSMETIC_EMBER_AURA
-    val filterQuality = when {
-        adv.antiAliasing >= AntiAliasingMode.MSAA -> FilterQuality.High
-        adv.antiAliasing == AntiAliasingMode.FXAA -> FilterQuality.Medium
-        else -> FilterQuality.Low
+    val filterQuality = remember(adv.antiAliasing) {
+        when {
+            adv.antiAliasing >= AntiAliasingMode.MSAA -> FilterQuality.High
+            adv.antiAliasing == AntiAliasingMode.FXAA -> FilterQuality.Medium
+            else -> FilterQuality.Low
+        }
     }
 
     Box(
@@ -252,14 +268,17 @@ fun LiveEmbeddedDragonStage(
 
         @Suppress("UNUSED_VARIABLE")
         val tickRead = animTime
-        val activeBitmap = when (texTier) {
+        when (texTier) {
             TextureQualityTier.LOW -> {
                 val pixels = rasterizer.rasterizeToScratch(dragonModel, facingRight = true)
-                backingScratch.setPixels(
-                    pixels, 0, VoxelDragonRasterizer.SCRATCH_W, 0, 0,
-                    VoxelDragonRasterizer.SCRATCH_W, VoxelDragonRasterizer.SCRATCH_H
-                )
-                backingScratch
+                val ver = rasterizer.cacheVersion(0)
+                if (lastUploadedVer != ver) {
+                    activeBitmap.setPixels(
+                        pixels, 0, VoxelDragonRasterizer.SCRATCH_W, 0, 0,
+                        VoxelDragonRasterizer.SCRATCH_W, VoxelDragonRasterizer.SCRATCH_H
+                    )
+                    lastUploadedVer = ver
+                }
             }
             TextureQualityTier.MEDIUM -> {
                 val pixels = rasterizer.rasterizeHighRes(
@@ -268,11 +287,14 @@ fun LiveEmbeddedDragonStage(
                     heroThreeQuarter = true,
                     customYawRad = dragonYawRad
                 )
-                backingHi.setPixels(
-                    pixels, 0, VoxelDragonRasterizer.HI_W, 0, 0,
-                    VoxelDragonRasterizer.HI_W, VoxelDragonRasterizer.HI_H
-                )
-                backingHi
+                val ver = rasterizer.cacheVersion(1)
+                if (lastUploadedVer != ver) {
+                    activeBitmap.setPixels(
+                        pixels, 0, VoxelDragonRasterizer.HI_W, 0, 0,
+                        VoxelDragonRasterizer.HI_W, VoxelDragonRasterizer.HI_H
+                    )
+                    lastUploadedVer = ver
+                }
             }
             TextureQualityTier.HIGH, TextureQualityTier.ULTRA -> {
                 val pixels = rasterizer.rasterizeUltraRes(
@@ -281,11 +303,14 @@ fun LiveEmbeddedDragonStage(
                     heroThreeQuarter = true,
                     customYawRad = dragonYawRad
                 )
-                backingUltra.setPixels(
-                    pixels, 0, VoxelDragonRasterizer.ULTRA_W, 0, 0,
-                    VoxelDragonRasterizer.ULTRA_W, VoxelDragonRasterizer.ULTRA_H
-                )
-                backingUltra
+                val ver = rasterizer.cacheVersion(2)
+                if (lastUploadedVer != ver) {
+                    activeBitmap.setPixels(
+                        pixels, 0, VoxelDragonRasterizer.ULTRA_W, 0, 0,
+                        VoxelDragonRasterizer.ULTRA_W, VoxelDragonRasterizer.ULTRA_H
+                    )
+                    lastUploadedVer = ver
+                }
             }
         }
 

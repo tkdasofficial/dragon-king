@@ -357,7 +357,7 @@ fun GuestAccountCreationScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler {
+    BackHandler(enabled = !formState.isSubmitting) {
         onBack()
     }
 
@@ -449,7 +449,7 @@ fun GuestAccountCreationScreen(
                     }
 
                     DragonCloseIconButton(
-                        onClick = onBack,
+                        onClick = { if (!formState.isSubmitting) onBack() },
                         visualSize = 32.dp,
                         iconSize = 13.dp,
                         contentDesc = stringResource(R.string.guest_create_back),
@@ -541,7 +541,7 @@ fun GuestAccountCreationScreen(
                 ) {
                     DragonTacticalButton(
                         label = stringResource(R.string.guest_create_back),
-                        onClick = onBack,
+                        onClick = { if (!formState.isSubmitting) onBack() },
                         fontSize = 12.sp,
                         tag = "guest_cancel_button",
                         modifier = Modifier
@@ -553,7 +553,7 @@ fun GuestAccountCreationScreen(
                         icon = PixelHudIconKind.PLAY,
                         iconSize = 16.dp,
                         fontSize = 13.sp,
-                        onClick = onSubmit,
+                        onClick = { if (!formState.isSubmitting) onSubmit() },
                         tag = "guest_create_submit_button",
                         modifier = Modifier
                             .weight(0.65f)

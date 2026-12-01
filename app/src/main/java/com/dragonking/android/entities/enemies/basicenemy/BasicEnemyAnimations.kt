@@ -7,7 +7,7 @@ import kotlin.math.PI
  * [BasicEnemyAnimationPlayer], matching `models/enemies/basic-enemy/animations/`.
  */
 object BasicEnemyClips {
-    const val BLEND_TIME = 0.22f
+    const val BLEND_TIME = 0.14f
 
     private fun p(
         from: BasicEnemyPose = BASE_POSE,
@@ -471,8 +471,74 @@ object BasicEnemyClips {
         )
     )
 
+    val DEFEND = BasicEnemyClip(
+        id = "defend",
+        label = "Guard Stance",
+        duration = 0.6f,
+        loop = true,
+        keys = listOf(
+            k(0f, c {
+                gripX = -0.6f; gripY = 10.6f; gripZ = 6.8f
+                bladeP = 0.12f; bladeR = -0.95f; bladeT = 0.45f
+                hipsRx = 0.16f; hipsRy = 0.28f; headRx = -0.06f
+                legLRx = -0.42f; kneeL = 0.48f; legRRx = 0.36f; kneeR = 0.36f
+                hipsY = -0.10f; cape = 0.18f
+            }),
+            k(0.5f, c {
+                gripX = -0.8f; gripY = 10.9f; gripZ = 7.0f
+                bladeP = 0.08f; bladeR = -1.02f; bladeT = 0.50f
+                hipsRx = 0.20f; hipsRy = 0.32f; headRx = -0.08f
+                legLRx = -0.46f; kneeL = 0.52f; legRRx = 0.38f; kneeR = 0.40f
+                hipsY = -0.12f; cape = 0.22f
+            }),
+            k(1f, c {
+                gripX = -0.6f; gripY = 10.6f; gripZ = 6.8f
+                bladeP = 0.12f; bladeR = -0.95f; bladeT = 0.45f
+                hipsRx = 0.16f; hipsRy = 0.28f; headRx = -0.06f
+                legLRx = -0.42f; kneeL = 0.48f; legRRx = 0.36f; kneeR = 0.36f
+                hipsY = -0.10f; cape = 0.18f
+            })
+        )
+    )
+
+    val STUNNED = BasicEnemyClip(
+        id = "stunned",
+        label = "Guard Broken",
+        duration = 0.85f,
+        loop = true,
+        keys = listOf(
+            k(0f, p {
+                socket = SwordSocket.HAND
+                hipsRx = 0.32f; hipsRy = -0.22f; headRx = 0.35f; headRy = 0.28f
+                armRRx = 0.25f; armRRz = -0.45f; elbowR = -0.25f
+                armLRx = 0.20f; armLRz = 0.45f; elbowL = -0.25f
+                swordRx = 2.95f; twoHand = 0f
+                legLRx = -0.4f; kneeL = 0.55f; legRRx = 0.35f; kneeR = 0.50f
+                hipsY = -0.16f; cape = 0.08f
+            }),
+            k(0.5f, p {
+                socket = SwordSocket.HAND
+                hipsRx = 0.38f; hipsRy = 0.22f; headRx = 0.42f; headRy = -0.28f
+                armRRx = 0.32f; armRRz = -0.52f; elbowR = -0.2f
+                armLRx = 0.28f; armLRz = 0.52f; elbowL = -0.2f
+                swordRx = 3.05f; twoHand = 0f
+                legLRx = -0.45f; kneeL = 0.6f; legRRx = 0.40f; kneeR = 0.55f
+                hipsY = -0.19f; cape = 0.05f
+            }),
+            k(1f, p {
+                socket = SwordSocket.HAND
+                hipsRx = 0.32f; hipsRy = -0.22f; headRx = 0.35f; headRy = 0.28f
+                armRRx = 0.25f; armRRz = -0.45f; elbowR = -0.25f
+                armLRx = 0.20f; armLRz = 0.45f; elbowL = -0.25f
+                swordRx = 2.95f; twoHand = 0f
+                legLRx = -0.4f; kneeL = 0.55f; legRRx = 0.35f; kneeR = 0.50f
+                hipsY = -0.16f; cape = 0.08f
+            })
+        )
+    )
+
     val ALL: List<BasicEnemyClip> = listOf(
-        IDLE, WALK, RUN, DRAW, SLASH_1, SLASH_2, SLASH_3, RECOVER, LOOK, LOWERED, SHEATH, HIT, DEATH
+        IDLE, WALK, RUN, DRAW, SLASH_1, SLASH_2, SLASH_3, RECOVER, LOOK, LOWERED, DEFEND, STUNNED, SHEATH, HIT, DEATH
     )
 
     val BY_ID: Map<String, BasicEnemyClip> = ALL.associateBy { it.id }

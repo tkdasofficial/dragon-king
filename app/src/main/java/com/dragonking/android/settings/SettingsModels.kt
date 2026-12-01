@@ -526,7 +526,7 @@ data class GraphicsSettingsState(
     val shadowsEnabled: Boolean = true,
     val advanced: AdvancedGraphicsSettings = GraphicsQuality.STANDARD.profile.defaultAdvanced,
     val dynamicResolutionEnabled: Boolean = true,
-    val autoFpsFallbackEnabled: Boolean = true,
+    val autoFpsFallbackEnabled: Boolean = false,
     val showPerformanceOverlay: Boolean = false
 ) {
     fun withPreset(preset: GraphicsQuality): GraphicsSettingsState {

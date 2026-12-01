@@ -197,7 +197,7 @@ class GameEngineTest {
             minYAfterFirstJump = minOf(minYAfterFirstJump, engine.dragonY)
         }
         val singleJumpHeight = groundY - minYAfterFirstJump
-        assertTrue("Single jump should be higher than 48px (was $singleJumpHeight)", singleJumpHeight > 48f)
+        assertTrue("Single jump should reach ~57.5px (60% calibrated height, was $singleJumpHeight)", singleJumpHeight in 54f..61f)
 
         // Jump 2 (mid-air double jump)
         engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true, jumpJustPressed = true), 340)
@@ -413,8 +413,8 @@ class GameEngineTest {
     }
 
     @Test
-    fun `tuned single jump adds 20 percent height and double jump preserves momentum across timings`() {
-        // 1) Measure full single jump peak height (~95.7px = +20% over previous ~79.2px)
+    fun `calibrated single jump reaches 60 percent height and double jump preserves consistent 120 percent height across timings`() {
+        // 1) Measure full single jump peak height (~57.5px = ~60% of legacy 95.7px)
         val singleEngine = GameEngine()
         for (r in 0..9) {
             for (c in 0..10) singleEngine.grid[r][c] = TileType.EMPTY
@@ -424,14 +424,14 @@ class GameEngineTest {
 
         singleEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true, jumpJustPressed = true), 340)
         var minSingleY = singleEngine.dragonY
-        repeat(50) {
+        repeat(45) {
             singleEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340)
             minSingleY = minOf(minSingleY, singleEngine.dragonY)
         }
         val singleHeight = groundY - minSingleY
-        assertTrue("Single jump should be ~95.7px (+20% over 79.2px, was $singleHeight)", singleHeight in 92f..100f)
+        assertTrue("Single jump should be ~57.5px (was $singleHeight)", singleHeight in 54f..61f)
 
-        // 2) Measure apex double jump total height (~177px)
+        // 2) Measure apex double jump total height (~115px = ~120% of legacy 95.7px)
         val apexEngine = GameEngine()
         for (r in 0..9) {
             for (c in 0..10) apexEngine.grid[r][c] = TileType.EMPTY
@@ -439,21 +439,21 @@ class GameEngineTest {
         repeat(5) { apexEngine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
         apexEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true, jumpJustPressed = true), 340)
         var minApexDoubleY = apexEngine.dragonY
-        repeat(34) {
+        repeat(26) {
             apexEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340)
             minApexDoubleY = minOf(minApexDoubleY, apexEngine.dragonY)
         }
         apexEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true, jumpJustPressed = true), 340)
         assertEquals(0, apexEngine.jumpsRemaining)
         assertTrue("Double jump must trigger extra wing-flap boost", apexEngine.doubleJumpWingBoostTimer > 0f)
-        repeat(45) {
+        repeat(40) {
             apexEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340)
             minApexDoubleY = minOf(minApexDoubleY, apexEngine.dragonY)
         }
         val apexDoubleHeight = groundY - minApexDoubleY
         assertTrue(
-            "Apex double jump should reach ~170-183px (was $apexDoubleHeight)",
-            apexDoubleHeight in 170f..183f
+            "Apex double jump should reach ~108-122px (was $apexDoubleHeight)",
+            apexDoubleHeight in 108f..122f
         )
 
         // 3) Measure quick back-to-back tap-release-tap double jump (tap 2 frames, release 2 frames, tap+hold)
@@ -462,25 +462,22 @@ class GameEngineTest {
             for (c in 0..10) quickEngine.grid[r][c] = TileType.EMPTY
         }
         repeat(5) { quickEngine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
-        // Tap 1 (press + hold 2 frames)
         quickEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true, jumpJustPressed = true), 340)
         quickEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340)
-        // Brief finger lift between taps
         quickEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = false, jumpJustReleased = true), 340)
         quickEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = false), 340)
-        // Quick Tap 2 (press + hold)
         quickEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true, jumpJustPressed = true), 340)
         assertEquals(0, quickEngine.jumpsRemaining)
         assertTrue("Quick double tap must trigger wing-flap boost", quickEngine.doubleJumpWingBoostTimer > 0f)
         var minQuickDoubleY = quickEngine.dragonY
-        repeat(60) {
+        repeat(55) {
             quickEngine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340)
             minQuickDoubleY = minOf(minQuickDoubleY, quickEngine.dragonY)
         }
         val quickDoubleHeight = groundY - minQuickDoubleY
         assertTrue(
-            "Quick back-to-back double tap should reach >=165px (was $quickDoubleHeight)",
-            quickDoubleHeight >= 165f
+            "Quick back-to-back double tap should reach >=100px (was $quickDoubleHeight)",
+            quickDoubleHeight >= 100f
         )
     }
 

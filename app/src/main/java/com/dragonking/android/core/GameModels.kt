@@ -42,6 +42,8 @@ data class MovingPlatform(
     var pauseTimer: Float = 0f
     var dx: Float = 0f
     var dy: Float = 0f
+    var renderPrevX: Float = initialX
+    var renderPrevY: Float = initialY
 
     fun reset() {
         x = initialX
@@ -50,6 +52,8 @@ data class MovingPlatform(
         pauseTimer = 0f
         dx = 0f
         dy = 0f
+        renderPrevX = initialX
+        renderPrevY = initialY
     }
 }
 
@@ -80,7 +84,8 @@ data class InputState(
     val jumpHeld: Boolean = false,
     val jumpJustPressed: Boolean = false,
     val jumpJustReleased: Boolean = false,
-    val fireHeld: Boolean = false
+    val fireHeld: Boolean = false,
+    val fireJustPressed: Boolean = false
 )
 
 data class HudSnapshot(
