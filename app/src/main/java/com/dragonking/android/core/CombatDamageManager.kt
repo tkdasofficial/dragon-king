@@ -44,6 +44,23 @@ class CombatDamageManager {
 
         val tile = grid[row][col]
         when {
+            tile == TileType.CRATE -> {
+                grid[row][col] = TileType.EMPTY
+                cratesBurned++
+                gridRevision++
+                onShake(0.08f)
+                onSpawnBurst(col * ts + 8f, row * ts + 8f, ParticleKind.WOOD_ASH, 10)
+                particle.active = false
+                session.emit(GameplayEvent.CrateBurned(row, col))
+            }
+            tile == TileType.CRACKED_STONE -> {
+                grid[row][col] = TileType.EMPTY
+                gridRevision++
+                onShake(0.10f)
+                onSpawnBurst(col * ts + 8f, row * ts + 8f, ParticleKind.WOOD_ASH, 12)
+                particle.active = false
+                session.emit(GameplayEvent.HiddenPassageOpened(row, col))
+            }
             tile.burnable -> {
                 grid[row][col] = TileType.EMPTY
                 cratesBurned++
@@ -104,6 +121,9 @@ class CombatDamageManager {
                     if (killed) {
                         enemiesDefeated++
                         session.emit(GameplayEvent.EnemyDefeated(enemy.id))
+                        if (enemy.isElite) {
+                            session.emit(GameplayEvent.EliteDefeated(enemy.id))
+                        }
                     }
                     break
                 }

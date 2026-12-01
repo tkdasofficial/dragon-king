@@ -53,6 +53,12 @@ object MinecraftBlockTextures {
             sideShade = 0xFF704218.toInt(),
             sideDeep = 0xFF4A2A0E.toInt()
         ),
+        TileType.CRACKED_STONE to BlockFaceColors(
+            topLit = 0xFF8C97AD.toInt(),
+            topDetail = 0xFF3D2A29.toInt(),
+            sideShade = 0xFF353B4A.toInt(),
+            sideDeep = 0xFF1A151B.toInt()
+        ),
         TileType.GOAL to BlockFaceColors(
             topLit = 0xFFFFE564.toInt(),
             topDetail = 0xFFE6A712.toInt(),
@@ -86,6 +92,72 @@ object MinecraftBlockTextures {
             sideShade = 0xFF332D45.toInt(),
             sideDeep = 0xFF1E1A2B.toInt()
         ),
+        TileType.CRACKED_STONE to paletteMap.getValue(TileType.CRACKED_STONE),
+        TileType.CRATE to paletteMap.getValue(TileType.CRATE),
+        TileType.GOAL to paletteMap.getValue(TileType.GOAL)
+    )
+
+    private val citadelPaletteMap: Map<TileType, BlockFaceColors> = mapOf(
+        TileType.GRASS_TOP to BlockFaceColors(
+            topLit = 0xFF5F9E8D.toInt(),
+            topDetail = 0xFF3A695E.toInt(),
+            sideShade = 0xFF2A303D.toInt(),
+            sideDeep = 0xFF191D26.toInt()
+        ),
+        TileType.DIRT to BlockFaceColors(
+            topLit = 0xFF4E5669.toInt(),
+            topDetail = 0xFF383F4F.toInt(),
+            sideShade = 0xFF252A36.toInt(),
+            sideDeep = 0xFF161A21.toInt()
+        ),
+        TileType.STONE to BlockFaceColors(
+            topLit = 0xFF8C97AD.toInt(),
+            topDetail = 0xFF616B82.toInt(),
+            sideShade = 0xFF363E52.toInt(),
+            sideDeep = 0xFF202633.toInt()
+        ),
+        TileType.MOSS_STONE to BlockFaceColors(
+            topLit = 0xFF5FA18C.toInt(),
+            topDetail = 0xFF59637A.toInt(),
+            sideShade = 0xFF30394A.toInt(),
+            sideDeep = 0xFF1D222E.toInt()
+        ),
+        TileType.CRACKED_STONE to BlockFaceColors(
+            topLit = 0xFF8A91A6.toInt(),
+            topDetail = 0xFFD96432.toInt(),
+            sideShade = 0xFF2D3342.toInt(),
+            sideDeep = 0xFF19151C.toInt()
+        ),
+        TileType.CRATE to paletteMap.getValue(TileType.CRATE),
+        TileType.GOAL to paletteMap.getValue(TileType.GOAL)
+    )
+
+    private val abyssPaletteMap: Map<TileType, BlockFaceColors> = mapOf(
+        TileType.GRASS_TOP to BlockFaceColors(
+            topLit = 0xFF9C546B.toInt(),
+            topDetail = 0xFF6E3548.toInt(),
+            sideShade = 0xFF261A26.toInt(),
+            sideDeep = 0xFF170F17.toInt()
+        ),
+        TileType.DIRT to BlockFaceColors(
+            topLit = 0xFF4A3647.toInt(),
+            topDetail = 0xFF382736.toInt(),
+            sideShade = 0xFF261A26.toInt(),
+            sideDeep = 0xFF170F17.toInt()
+        ),
+        TileType.STONE to BlockFaceColors(
+            topLit = 0xFF7C768F.toInt(),
+            topDetail = 0xFF5A546B.toInt(),
+            sideShade = 0xFF3C374A.toInt(),
+            sideDeep = 0xFF24202E.toInt()
+        ),
+        TileType.MOSS_STONE to BlockFaceColors(
+            topLit = 0xFF913E56.toInt(),
+            topDetail = 0xFFD9233E.toInt(),
+            sideShade = 0xFF332D42.toInt(),
+            sideDeep = 0xFF1B1724.toInt()
+        ),
+        TileType.CRACKED_STONE to citadelPaletteMap.getValue(TileType.CRACKED_STONE),
         TileType.CRATE to paletteMap.getValue(TileType.CRATE),
         TileType.GOAL to paletteMap.getValue(TileType.GOAL)
     )
@@ -93,6 +165,8 @@ object MinecraftBlockTextures {
     fun faceColorsFor(type: TileType, biome: LevelBiome = LevelBiome.EMERALD_FOOTHILLS): BlockFaceColors? {
         return when (biome) {
             LevelBiome.OBSIDIAN_CRAGS -> obsidianPaletteMap[type]
+            LevelBiome.FORSAKEN_CITADEL -> citadelPaletteMap[type]
+            LevelBiome.SHATTERED_ABYSS -> abyssPaletteMap[type]
             LevelBiome.EMERALD_FOOTHILLS -> paletteMap[type]
         }
     }
@@ -105,6 +179,15 @@ object MinecraftBlockTextures {
     val obsidianDirt: Bitmap by lazy { bakeObsidianDirt() }
     val obsidianStone: Bitmap by lazy { bakeObsidianStone(emberVeined = false) }
     val obsidianEmberStone: Bitmap by lazy { bakeObsidianStone(emberVeined = true) }
+    val citadelGrassTop: Bitmap by lazy { bakeCitadelGrassFront() }
+    val citadelDirt: Bitmap by lazy { bakeCitadelDirt() }
+    val citadelStone: Bitmap by lazy { bakeCitadelStone(mossy = false) }
+    val citadelMossStone: Bitmap by lazy { bakeCitadelStone(mossy = true) }
+    val abyssGrassTop: Bitmap by lazy { bakeAbyssTurfFront() }
+    val abyssDirt: Bitmap by lazy { bakeAbyssDirt() }
+    val abyssStone: Bitmap by lazy { bakeAbyssStone(crimsonVeined = false) }
+    val abyssVeinStone: Bitmap by lazy { bakeAbyssStone(crimsonVeined = true) }
+    val crackedStone: Bitmap by lazy { bakeCrackedStone() }
     val crate: Bitmap by lazy { bakeCrate() }
     val spike: Bitmap by lazy { bakeSpike() }
     val brazierOff: Bitmap by lazy { bakeBrazier(lit = false, frame = 0) }
@@ -431,6 +514,141 @@ object MinecraftBlockTextures {
         return createBitmap(px)
     }
 
+    private fun bakeCitadelDirt(seed: Int = 53): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val h = hash2d(x / 2, y / 2, seed)
+                val base = when {
+                    h < 42 -> PixelPalette.CITADEL_DIRT_DARK
+                    h < 145 -> PixelPalette.CITADEL_DIRT_MID
+                    h < 228 -> PixelPalette.CITADEL_DIRT_LIGHT
+                    else -> PixelPalette.CITADEL_DIRT_HIGHLIGHT
+                }
+                val micro = (hash2d(x, y, seed + 5) % 13) - 6
+                var c = tint(base, micro)
+                if (y == 0) c = tint(c, 12)
+                if (x == TEX_SIZE - 1 || y == TEX_SIZE - 1) c = tint(c, -18)
+                px[y * TEX_SIZE + x] = c
+            }
+        }
+        return createBitmap(px)
+    }
+
+    private fun bakeCitadelGrassFront(): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val overhang = 6 + (hash2d(x / 2, 7, 173) % 6)
+                val h = hash2d(x / 2, y / 2, 83)
+                val micro = (hash2d(x, y, 97) % 11) - 5
+                val color = when {
+                    y < 2 -> if (h > 150) PixelPalette.CITADEL_GRASS_RIM else PixelPalette.CITADEL_GRASS_BRIGHT
+                    y < overhang - 2 -> when {
+                        h < 55 -> PixelPalette.CITADEL_GRASS_MID
+                        h < 205 -> PixelPalette.CITADEL_GRASS_BRIGHT
+                        else -> PixelPalette.CITADEL_GRASS_RIM
+                    }
+                    y < overhang -> if (h < 95) PixelPalette.CITADEL_GRASS_DARK else PixelPalette.CITADEL_GRASS_MID
+                    y == overhang -> PixelPalette.CITADEL_DIRT_DARK
+                    else -> when {
+                        h < 42 -> PixelPalette.CITADEL_DIRT_DARK
+                        h < 145 -> PixelPalette.CITADEL_DIRT_MID
+                        h < 228 -> PixelPalette.CITADEL_DIRT_LIGHT
+                        else -> PixelPalette.CITADEL_DIRT_HIGHLIGHT
+                    }
+                }
+                var c = tint(color, micro)
+                if (x == 0) c = tint(c, 10)
+                if (x == TEX_SIZE - 1 || y == TEX_SIZE - 1) c = tint(c, -18)
+                px[y * TEX_SIZE + x] = c
+            }
+        }
+        return createBitmap(px)
+    }
+
+    private fun bakeCitadelStone(mossy: Boolean): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val rowIdx = y / 8
+                val rowY = y % 8
+                val stagger = if ((rowIdx and 1) == 1) 8 else 0
+                val bx = (x + stagger) % 16
+                val blockIdX = (x + stagger) / 16
+                val isMortar = (rowY == 0) || (bx == 0)
+                val isTopBevel = rowY == 1 && bx > 0
+                val isLeftBevel = bx == 1 && rowY > 0
+                val isBottomShade = rowY == 7
+                val isRightShade = bx == 15
+
+                val stoneVar = (hash2d(x / 2, y / 2, 271 + rowIdx) % 14) - 7
+                val blockVar = (hash2d(blockIdX, rowIdx, 337) % 10) - 5
+
+                var c = when {
+                    isMortar -> PixelPalette.CITADEL_MORTAR
+                    isTopBevel || isLeftBevel -> PixelPalette.CITADEL_STONE_HIGHLIGHT
+                    isBottomShade || isRightShade -> PixelPalette.CITADEL_STONE_DARK
+                    else -> if (hash2d(x / 2, y / 2, 113) < 95) PixelPalette.CITADEL_STONE_MID else PixelPalette.CITADEL_STONE_LIGHT
+                }
+                c = tint(c, stoneVar + blockVar)
+
+                if (mossy) {
+                    val threshold = when {
+                        y < 4 -> 55
+                        y < 10 -> 130
+                        y < 22 -> 195
+                        else -> 225
+                    }
+                    val mh = hash2d(x / 2, y / 2, 463)
+                    if (mh > threshold) {
+                        c = when {
+                            mh > 235 -> PixelPalette.CITADEL_GRASS_RIM
+                            mh > 205 -> PixelPalette.CITADEL_GRASS_BRIGHT
+                            mh > 145 -> PixelPalette.CITADEL_GRASS_MID
+                            else -> PixelPalette.CITADEL_GRASS_DARK
+                        }
+                    }
+                }
+                px[y * TEX_SIZE + x] = c
+            }
+        }
+        return createBitmap(px)
+    }
+
+    private fun bakeCrackedStone(): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val rowIdx = y / 8
+                val rowY = y % 8
+                val stagger = if ((rowIdx and 1) == 1) 8 else 0
+                val bx = (x + stagger) % 16
+                val isMortar = (rowY == 0) || (bx == 0)
+                val isBevel = (rowY == 1 || bx == 1) && !isMortar
+
+                // Branching diagonal fracture fissures + subtle ember-burnable core cue
+                val mainCrack = abs((x - y) - ((y / 6) % 2) * 2) <= 1
+                val branchCrack = (y in 8..24 && abs((x + y) - 31) <= 1) || (x in 14..18 && y in 3..28 && ((x + y) % 5 == 0))
+                val isEmberVein = (mainCrack || branchCrack) && ((x + y) % 4 == 0)
+
+                var c = when {
+                    isEmberVein -> PixelPalette.CRACKED_FISSURE
+                    mainCrack || branchCrack -> PixelPalette.CRACKED_DEEP
+                    isMortar -> PixelPalette.CITADEL_MORTAR
+                    isBevel -> PixelPalette.CITADEL_STONE_HIGHLIGHT
+                    else -> PixelPalette.CITADEL_STONE_MID
+                }
+                if (!mainCrack && !branchCrack) {
+                    val micro = (hash2d(x / 2, y / 2, 521) % 12) - 6
+                    c = tint(c, micro)
+                }
+                px[y * TEX_SIZE + x] = c
+            }
+        }
+        return createBitmap(px)
+    }
+
     private fun bakeCrate(): Bitmap {
         val px = IntArray(TEX_SIZE * TEX_SIZE)
         for (y in 0 until TEX_SIZE) {
@@ -681,7 +899,72 @@ object MinecraftBlockTextures {
         return createBitmap(px)
     }
 
-    const val WARMUP_STEP_COUNT = 6
+    private fun bakeAbyssTurfFront(): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val hangDepth = 7 + (hash2d(x / 2, 0, 811) % 4)
+                val isOverhang = y <= hangDepth
+                val noise = (hash2d(x / 2, y / 2, 823) % 14) - 7
+                val base = when {
+                    y == 0 -> PixelPalette.ABYSS_TURF_RIM
+                    y in 1..2 -> PixelPalette.ABYSS_TURF_BRIGHT
+                    isOverhang && y == hangDepth -> PixelPalette.ABYSS_TURF_DARK
+                    isOverhang -> PixelPalette.ABYSS_TURF_MID
+                    y < 14 -> PixelPalette.ABYSS_DIRT_HIGHLIGHT
+                    y < 24 -> PixelPalette.ABYSS_DIRT_LIGHT
+                    else -> PixelPalette.ABYSS_DIRT_MID
+                }
+                px[y * TEX_SIZE + x] = tint(base, noise)
+            }
+        }
+        return createBitmap(px)
+    }
+
+    private fun bakeAbyssDirt(): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val n = hash2d(x / 2, y / 2, 839)
+                val base = when {
+                    n % 11 == 0 -> PixelPalette.ABYSS_DIRT_HIGHLIGHT
+                    n % 7 == 0 -> PixelPalette.ABYSS_DIRT_DARK
+                    (x + y) % 5 == 0 -> PixelPalette.ABYSS_DIRT_MID
+                    else -> PixelPalette.ABYSS_DIRT_LIGHT
+                }
+                px[y * TEX_SIZE + x] = tint(base, (n % 12) - 6)
+            }
+        }
+        return createBitmap(px)
+    }
+
+    private fun bakeAbyssStone(crimsonVeined: Boolean): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val rowIdx = y / 8
+                val rowY = y % 8
+                val stagger = if ((rowIdx and 1) == 1) 8 else 0
+                val bx = (x + stagger) % 16
+                val isMortar = rowY == 0 || bx == 0
+                val isBevel = (rowY == 1 || bx == 1) && !isMortar
+                val isDarkEdge = (rowY == 7 || bx == 15) && !isMortar
+                val vein = crimsonVeined && (abs(x - y) <= 1 && (x + y) % 3 == 0)
+                val base = when {
+                    vein -> PixelPalette.ABYSS_VEIN_CRIMSON
+                    isMortar -> PixelPalette.ABYSS_MORTAR
+                    isBevel -> PixelPalette.ABYSS_STONE_HIGHLIGHT
+                    isDarkEdge -> PixelPalette.ABYSS_STONE_DARK
+                    else -> PixelPalette.ABYSS_STONE_MID
+                }
+                val micro = if (vein) 0 else (hash2d(x / 2, y / 2, 857) % 12) - 6
+                px[y * TEX_SIZE + x] = tint(base, micro)
+            }
+        }
+        return createBitmap(px)
+    }
+
+    const val WARMUP_STEP_COUNT = 9
 
     fun warmUpStep(stepIndex: Int) {
         runSafeTextureWarmup {
@@ -707,11 +990,26 @@ object MinecraftBlockTextures {
                     brazierOn1
                 }
                 4 -> {
-                    brazierOn2
-                    gem1
-                    gem2
+                    citadelGrassTop
+                    citadelDirt
+                    citadelStone
                 }
                 5 -> {
+                    citadelMossStone
+                    crackedStone
+                }
+                6 -> {
+                    abyssGrassTop
+                    abyssDirt
+                    abyssStone
+                }
+                7 -> {
+                    abyssVeinStone
+                    brazierOn2
+                    gem1
+                }
+                8 -> {
+                    gem2
                     checkpointOff
                     checkpointOn
                     goalShrine
@@ -729,8 +1027,14 @@ object MinecraftBlockTextures {
                 LevelBiome.OBSIDIAN_CRAGS -> {
                     obsidianGrassTop; obsidianDirt; obsidianStone; obsidianEmberStone
                 }
+                LevelBiome.FORSAKEN_CITADEL -> {
+                    citadelGrassTop; citadelDirt; citadelStone; citadelMossStone
+                }
+                LevelBiome.SHATTERED_ABYSS -> {
+                    abyssGrassTop; abyssDirt; abyssStone; abyssVeinStone
+                }
             }
-            crate; spike; brazierOff; brazierOn1; brazierOn2; gem1; gem2; checkpointOff; checkpointOn; goalShrine
+            crackedStone; crate; spike; brazierOff; brazierOn1; brazierOn2; gem1; gem2; checkpointOff; checkpointOn; goalShrine
         }
     }
 

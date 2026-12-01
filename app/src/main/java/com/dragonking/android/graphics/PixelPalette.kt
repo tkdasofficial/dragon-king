@@ -171,4 +171,106 @@ object PixelPalette {
     const val OBSIDIAN_STONE_MID = 0xFF3A3854.toInt()
     const val OBSIDIAN_STONE_DARK = 0xFF232136.toInt()
     const val OBSIDIAN_MORTAR = 0xFF141221.toInt()
+
+    // Level 3 — The Forsaken Citadel Moonlit Fortress & Dungeon Palette
+    val CITADEL_SKY_BANDS = intArrayOf(
+        0xFF0B0E1A.toInt(), // Stormy midnight obsidian
+        0xFF12182B.toInt(), // High fortress indigo
+        0xFF1A233B.toInt(), // Storm slate blue
+        0xFF232F4A.toInt(), // Cold battlements blue-grey
+        0xFF2D3C59.toInt(), // Dungeon mist teal-slate
+        0xFF3E4C6B.toInt(), // Pale moonlit horizon
+        0xFF535D7D.toInt(), // Storm silver haze
+        0xFF6B6F8F.toInt()  // Spectral citadel fog
+    )
+    const val CITADEL_MOON_CORE = 0xFFF2F7FF.toInt()
+    const val CITADEL_MOON_INNER = 0xFFC5DCFF.toInt()
+    const val CITADEL_MOON_HALO = 0xFF7A9ECC.toInt()
+    const val CITADEL_CLOUD_TOP = 0xFFB4C3D9.toInt()
+    const val CITADEL_CLOUD_LIGHT = 0xFF8C9BB5.toInt()
+    const val CITADEL_CLOUD_MID = 0xFF5F6C85.toInt()
+    const val CITADEL_CLOUD_SHADOW = 0xFF3D475C.toInt()
+
+    const val CITADEL_MTN_FAR_LIT = 0xFF343F59.toInt()
+    const val CITADEL_MTN_FAR_SHADE = 0xFF1E263B.toInt()
+    const val CITADEL_MTN_FAR_RIM_LIT = 0xFF7E92B5.toInt()
+    const val CITADEL_MTN_FAR_RIM_SHADE = 0xFF475470.toInt()
+
+    const val CITADEL_MTN_MID_LIT = 0xFF283147.toInt()
+    const val CITADEL_MTN_MID_SHADE = 0xFF161B2B.toInt()
+    const val CITADEL_MTN_MID_RIM = 0xFF607499.toInt()
+
+    const val CITADEL_HILL_HIGHLIGHT = 0xFF6B809E.toInt()
+    const val CITADEL_HILL_BODY = 0xFF1B2130.toInt()
+    const val CITADEL_WALL_LIGHT = 0xFF465066.toInt()
+    const val CITADEL_WALL_MID = 0xFF2D3547.toInt()
+    const val CITADEL_WALL_DARK = 0xFF191E2B.toInt()
+
+    const val CITADEL_GRASS_RIM = 0xFF82B8A4.toInt()
+    const val CITADEL_GRASS_BRIGHT = 0xFF4D8576.toInt()
+    const val CITADEL_GRASS_MID = 0xFF2D5950.toInt()
+    const val CITADEL_GRASS_DARK = 0xFF1A3633.toInt()
+
+    const val CITADEL_DIRT_HIGHLIGHT = 0xFF586073.toInt()
+    const val CITADEL_DIRT_LIGHT = 0xFF424959.toInt()
+    const val CITADEL_DIRT_MID = 0xFF2E3442.toInt()
+    const val CITADEL_DIRT_DARK = 0xFF1D212B.toInt()
+
+    const val CITADEL_STONE_HIGHLIGHT = 0xFF939EB5.toInt()
+    const val CITADEL_STONE_LIGHT = 0xFF6E7891.toInt()
+    const val CITADEL_STONE_MID = 0xFF4B5369.toInt()
+    const val CITADEL_STONE_DARK = 0xFF2F3545.toInt()
+    const val CITADEL_MORTAR = 0xFF1A1E29.toInt()
+    const val CRACKED_FISSURE = 0xFFFF7A33.toInt()
+    const val CRACKED_DEEP = 0xFF120C14.toInt()
+
+    // Level 4 — The Shattered Abyss Dark Horror Obsidian & Blood-Eclipse Palette
+    val ABYSS_SKY_BANDS = intArrayOf(
+        0xFF06040A.toInt(), // Void zenith
+        0xFF0E0814.toInt(), // Abyssal night violet
+        0xFF190C1C.toInt(), // Deep storm bruise
+        0xFF261122.toInt(), // Blood-mist slate
+        0xFF361426.toInt(), // Horizon crimson shadow
+        0xFF471828.toInt(), // Ember-chasm haze
+        0xFF591D2A.toInt(), // Smoldering rift
+        0xFF32121D.toInt()  // Deep abyss horizon floor
+    )
+    const val ABYSS_ECLIPSE_CORE = 0xFF12060B.toInt()
+    const val ABYSS_ECLIPSE_RIM = 0xFFFF384F.toInt()
+    const val ABYSS_ECLIPSE_HALO = 0xFF9E1428.toInt()
+    const val ABYSS_CLOUD_TOP = 0xFF6B3A4D.toInt()
+    const val ABYSS_CLOUD_LIGHT = 0xFF4F283A.toInt()
+    const val ABYSS_CLOUD_MID = 0xFF361B2A.toInt()
+    const val ABYSS_CLOUD_SHADOW = 0xFF1E0E18.toInt()
+
+    const val ABYSS_MTN_FAR_LIT = 0xFF2B1826.toInt()
+    const val ABYSS_MTN_FAR_SHADE = 0xFF160B14.toInt()
+    const val ABYSS_MTN_FAR_RIM_LIT = 0xFF7D2E40.toInt()
+    const val ABYSS_MTN_FAR_RIM_SHADE = 0xFF401723.toInt()
+
+    const val ABYSS_MTN_MID_LIT = 0xFF21111C.toInt()
+    const val ABYSS_MTN_MID_SHADE = 0xFF10080F.toInt()
+    const val ABYSS_MTN_MID_RIM = 0xFFA6293D.toInt()
+
+    const val ABYSS_HILL_HIGHLIGHT = 0xFF6B2436.toInt()
+    const val ABYSS_HILL_BODY = 0xFF160B13.toInt()
+
+    const val ABYSS_TURF_RIM = 0xFF9C546B.toInt()
+    const val ABYSS_TURF_BRIGHT = 0xFF6E3548.toInt()
+    const val ABYSS_TURF_MID = 0xFF47202F.toInt()
+    const val ABYSS_TURF_DARK = 0xFF29111C.toInt()
+
+    const val ABYSS_DIRT_HIGHLIGHT = 0xFF4A3647.toInt()
+    const val ABYSS_DIRT_LIGHT = 0xFF382736.toInt()
+    const val ABYSS_DIRT_MID = 0xFF261A26.toInt()
+    const val ABYSS_DIRT_DARK = 0xFF170F17.toInt()
+
+    const val ABYSS_STONE_HIGHLIGHT = 0xFF7C768F.toInt()
+    const val ABYSS_STONE_LIGHT = 0xFF5A546B.toInt()
+    const val ABYSS_STONE_MID = 0xFF3C374A.toInt()
+    const val ABYSS_STONE_DARK = 0xFF24202E.toInt()
+    const val ABYSS_MORTAR = 0xFF13101A.toInt()
+    const val ABYSS_VEIN_CRIMSON = 0xFFE61E3A.toInt()
+    const val ABYSS_WATER_SURFACE = 0xCC4FE3FF.toInt()
+    const val ABYSS_WATER_FILL = 0x9E0F3A52.toInt()
 }

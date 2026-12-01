@@ -627,7 +627,7 @@ class GameEngineTest {
         assertEquals("level-2", vm.selectedLevelId.value)
         assertFalse(vm.nextLevelNotice.value)
 
-        // Clearing Level 2 and pressing Next shows the fallback notice when no Level 3 exists
+        // Clearing Level 2 advances to Level 3, and clearing Level 3 shows the fallback notice when no Level 4 exists
         vm.engine.grid[9][4] = TileType.GOAL
         vm.touchRight = true
         guard = 0
@@ -635,6 +635,43 @@ class GameEngineTest {
             vm.tick(GameConstants.FIXED_DT)
         }
         assertTrue("Should clear Level 2", vm.hudState.value.levelCleared)
+        vm.playNextLevel()
+        assertEquals("level-3", vm.engine.currentLevel.config.id)
+        assertEquals("level-3", vm.selectedLevelId.value)
+        assertFalse(vm.nextLevelNotice.value)
+
+        // Defeat Elite Warden so Level 3 Golden Gate unlocks, then clear Level 3 -> advances to Level 4
+        vm.engine.enemies.filter { it.isElite }.forEach { enemy ->
+            while (enemy.alive) {
+                enemy.hitInvulnTimer = 0f
+                com.dragonking.android.entities.enemies.basicenemy.BasicEnemyAi.applyDamage(enemy, 10, 1f)
+            }
+        }
+        vm.engine.grid[9][4] = TileType.GOAL
+        vm.touchRight = true
+        guard = 0
+        while (!vm.hudState.value.levelCleared && guard++ < 120) {
+            vm.tick(GameConstants.FIXED_DT)
+        }
+        assertTrue("Should clear Level 3", vm.hudState.value.levelCleared)
+        vm.playNextLevel()
+        assertEquals("level-4", vm.engine.currentLevel.config.id)
+        assertEquals("level-4", vm.selectedLevelId.value)
+        assertFalse(vm.nextLevelNotice.value)
+
+        // Defeat VORAK so Level 4 Golden Gate unlocks, clear Level 4, and verify fallback notice when no Level 5 exists
+        vm.engine.vorakBoss?.let { boss ->
+            boss.hp = 0
+            boss.isPermanentlyDefeated = true
+            boss.state = com.dragonking.android.entities.bosses.vorak.VorakBossState.DEFEATED
+        }
+        vm.engine.grid[58][4] = TileType.GOAL
+        vm.touchRight = true
+        guard = 0
+        while (!vm.hudState.value.levelCleared && guard++ < 120) {
+            vm.tick(GameConstants.FIXED_DT)
+        }
+        assertTrue("Should clear Level 4", vm.hudState.value.levelCleared)
         vm.playNextLevel()
         assertTrue("Next button should show fallback notice when no next level exists", vm.nextLevelNotice.value)
 
@@ -859,9 +896,11 @@ class GameEngineTest {
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)
         assertEquals(GamePlayMode.RANK, vm.selectedMode.value)
         assertEquals("level-1", vm.selectedLevelId.value)
-        assertEquals(2, LevelRegistry.all.size)
+        assertEquals(4, LevelRegistry.all.size)
         assertEquals("level-1", LevelRegistry.all.first().config.id)
         assertEquals("level-2", LevelRegistry.all[1].config.id)
+        assertEquals("level-3", LevelRegistry.all[2].config.id)
+        assertEquals("level-4", LevelRegistry.all[3].config.id)
 
         // Earn stars on Level 1 first to verify Mode Selection never wipes player progress
         vm.startGame()

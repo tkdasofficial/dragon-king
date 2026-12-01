@@ -42,7 +42,8 @@ object BasicEnemyAi {
         gridRevision: Int = 0,
         dragonAttacking: Boolean = false
     ) {
-        // 1. Dead state: terminal sink — zero movement, AI, detection, attacks, or revival permanently.
+        // 1. Authoritative non-ALIVE lifecycle sink: DYING -> DEAD -> CLEANUP.
+        // Zero movement, AI, detection, attacks, or revival permanently.
         if (enemy.isPermanentlyDead) {
             enemy.alive = false
             enemy.hp = 0
@@ -56,10 +57,38 @@ object BasicEnemyAi {
             enemy.trackedHeadRx = 0f
             enemy.trackedHeadRy = 0f
             enemy.aiState = BasicEnemyAiState.DEAD
-            if (enemy.animPlayer.clip.id != "death") {
-                enemy.animPlayer.forcePlay("death")
+
+            when (enemy.lifecycleState) {
+                EnemyLifecycleState.ALIVE -> {
+                    enemy.lifecycleState = EnemyLifecycleState.DYING
+                    enemy.corpseLingerTimer = 0f
+                    enemy.animPlayer.forcePlay("death")
+                    enemy.animPlayer.update(dt)
+                }
+                EnemyLifecycleState.DYING -> {
+                    if (enemy.animPlayer.clip.id != "death") {
+                        enemy.animPlayer.forcePlay("death")
+                    }
+                    enemy.animPlayer.update(dt)
+                    if (enemy.animPlayer.finished) {
+                        enemy.lifecycleState = EnemyLifecycleState.DEAD
+                        enemy.corpseLingerTimer = 0.85f
+                    }
+                }
+                EnemyLifecycleState.DEAD -> {
+                    if (enemy.animPlayer.clip.id != "death") {
+                        enemy.animPlayer.forcePlay("death")
+                    }
+                    if (!enemy.animPlayer.finished) {
+                        enemy.animPlayer.update(dt)
+                    }
+                    enemy.corpseLingerTimer = max(0f, enemy.corpseLingerTimer - dt)
+                    if (enemy.corpseLingerTimer <= 0f) {
+                        enemy.lifecycleState = EnemyLifecycleState.CLEANUP
+                    }
+                }
+                EnemyLifecycleState.CLEANUP -> Unit
             }
-            enemy.animPlayer.update(dt)
             return
         }
 
@@ -473,7 +502,19 @@ object BasicEnemyAi {
                 }
 
                 if (!enemy.hasHitPlayerThisSwing && p in strikeStart..strikeEnd) {
-                    if (checkSlashHitbox(enemy, cfg.meleeReachX, dragonX, dragonY, dragonWidth, dragonHeight, dragonDead)) {
+                    if (checkSlashHitbox(
+                            enemy = enemy,
+                            reachX = cfg.meleeReachX,
+                            dragonX = dragonX,
+                            dragonY = dragonY,
+                            dragonWidth = dragonWidth,
+                            dragonHeight = dragonHeight,
+                            dragonDead = dragonDead,
+                            grid = grid,
+                            levelCols = levelCols,
+                            levelRows = levelRows
+                        )
+                    ) {
                         enemy.hasHitPlayerThisSwing = true
                         onHitPlayer()
                     }
@@ -656,6 +697,8 @@ object BasicEnemyAi {
         if (enemy.hp <= 0) {
             enemy.hp = 0
             enemy.alive = false
+            enemy.lifecycleState = EnemyLifecycleState.DYING
+            enemy.corpseLingerTimer = 0f
             enemy.vx = 0f
             enemy.vy = 0f
             enemy.hitInvulnTimer = 0f
@@ -715,9 +758,12 @@ object BasicEnemyAi {
         dragonY: Float,
         dragonWidth: Float,
         dragonHeight: Float,
-        dragonDead: Boolean
+        dragonDead: Boolean,
+        grid: Array<Array<TileType>>,
+        levelCols: Int,
+        levelRows: Int
     ): Boolean {
-        if (dragonDead) return false
+        if (dragonDead || enemy.isPermanentlyDead) return false
         val cx = enemy.x + enemy.width * 0.5f
         val reach = max(22f, reachX)
         val strikeLeft = if (enemy.facingRight) cx - 2f else cx - reach
@@ -725,10 +771,22 @@ object BasicEnemyAi {
         val strikeTop = enemy.y - 6f
         val strikeBottom = enemy.y + enemy.height + 2f
 
-        return dragonX + dragonWidth > strikeLeft &&
+        val overlaps = dragonX + dragonWidth > strikeLeft &&
             dragonX < strikeRight &&
             dragonY + dragonHeight > strikeTop &&
             dragonY < strikeBottom
+        if (!overlaps) return false
+
+        // Prevent sword slashes from hitting the Dragon through solid castle stone walls
+        return BasicEnemyVisibility.hasLineOfSight(
+            grid = grid,
+            levelCols = levelCols,
+            levelRows = levelRows,
+            x0 = cx,
+            y0 = enemy.y + 6f,
+            x1 = dragonX + dragonWidth * 0.5f,
+            y1 = dragonY + dragonHeight * 0.5f
+        )
     }
 
     private val TRACKING_STATES = setOf(

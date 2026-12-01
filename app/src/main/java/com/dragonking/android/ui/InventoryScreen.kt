@@ -34,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
@@ -58,7 +57,6 @@ import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
 import com.dragonking.android.ui.theme.McXpGreen
-import com.dragonking.android.ui.theme.UiBorderGold
 import com.dragonking.android.ui.theme.UiBorderGoldSoft
 import com.dragonking.android.ui.theme.UiBorderSubtle
 import com.dragonking.android.ui.theme.UiEmeraldLight
@@ -132,9 +130,6 @@ fun InventoryPage(
 
     BackHandler { onClose() }
 
-    val equippedCosmeticName = PlayerCatalog.findItem(progression.equippedCosmeticId ?: "")?.name
-        ?: "None"
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -153,8 +148,8 @@ fun InventoryPage(
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             val vpW = maxWidth
-            val leftWidth = (vpW * 0.21f).coerceIn(138.dp, 190.dp)
-            val rightWidth = (vpW * 0.35f).coerceIn(252.dp, 336.dp)
+            val leftWidth = (vpW * 0.20f).coerceIn(136.dp, 184.dp)
+            val rightWidth = (vpW * 0.34f).coerceIn(248.dp, 324.dp)
 
             Column(
                 modifier = Modifier
@@ -167,7 +162,7 @@ fun InventoryPage(
                         borderWidth = 1.dp
                     )
             ) {
-                // Top Bar
+                // Clean Symmetric Top Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -194,13 +189,14 @@ fun InventoryPage(
                                 fontSize = 14.sp,
                                 letterSpacing = 0.9.sp
                             ),
-                            color = DragonGold
+                            color = DragonGold,
+                            maxLines = 1
                         )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         InventoryWalletChip(
                             icon = PixelHudIconKind.COIN,
@@ -229,13 +225,12 @@ fun InventoryPage(
                         .background(Color(0x40D8B154))
                 )
 
-                // Body: Left Categories | Center Item Grid | Right Character Preview & Details
+                // Body: Left Categories | Center Grid | Right Clean Stage & Details
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
-                    // LEFT: Categories
                     Column(
                         modifier = Modifier
                             .width(leftWidth)
@@ -246,10 +241,9 @@ fun InventoryPage(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         InventoryCategory.entries.forEach { category ->
-                            val isSelected = category == selectedCategory
                             InventoryCategoryButton(
                                 category = category,
-                                selected = isSelected,
+                                selected = category == selectedCategory,
                                 onClick = {
                                     selectedCategory = category
                                     val firstInCat = buildVisibleInventoryItems(progression, category).firstOrNull()
@@ -266,7 +260,7 @@ fun InventoryPage(
                             .background(UiBorderSubtle)
                     )
 
-                    // CENTER: Item Collection Grid
+                    // Center Collection Grid
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
@@ -316,7 +310,7 @@ fun InventoryPage(
                             .background(UiBorderSubtle)
                     )
 
-                    // RIGHT: Live Character Preview + Equipped Summary + Selected Item Details
+                    // Right Preview Stage + Clean Item Details
                     Column(
                         modifier = Modifier
                             .width(rightWidth)
@@ -325,11 +319,11 @@ fun InventoryPage(
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Top Preview Stage
+                        // Unobstructed 3D Dragon Preview Stage
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(0.47f)
+                                .weight(0.50f)
                                 .border(0.9.dp, UiBorderGoldSoft, RectangleShape)
                                 .testTag("inventory_character_preview")
                         ) {
@@ -344,42 +338,13 @@ fun InventoryPage(
                                 graphicsSettings = graphicsSettings,
                                 modifier = Modifier.fillMaxSize()
                             )
-
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .background(Color(0xB80A0D16))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "RED DRAGON",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = HudBodyFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        shadow = null
-                                    ),
-                                    color = DragonGold
-                                )
-                                Text(
-                                    text = "Look: $equippedCosmeticName",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = HudBodyFontFamily,
-                                        fontSize = 9.sp,
-                                        shadow = null
-                                    ),
-                                    color = UiTextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
 
-                        // Bottom Item Details & Equip / Unequip Action
+                        // Clean Details Panel
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(0.53f)
+                                .weight(0.50f)
                                 .dragonGlassPanel(
                                     cornerRadius = 0.dp,
                                     topColor = UiGlassCard,
@@ -387,7 +352,7 @@ fun InventoryPage(
                                     borderColor = UiBorderSubtle,
                                     borderWidth = 0.9.dp
                                 )
-                                .padding(10.dp)
+                                .padding(12.dp)
                                 .testTag("inventory_item_details"),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -408,15 +373,22 @@ fun InventoryPage(
                                     )
                                 }
                             } else {
+                                val badgeText = when {
+                                    selectedItem.isEquipped -> "EQUIPPED"
+                                    selectedItem.definition.stackable -> "x${selectedItem.quantity}"
+                                    else -> selectedItem.definition.rarityLabel
+                                }
+                                val badgeColor = if (selectedItem.isEquipped) McXpGreen else DragonGold
+
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
@@ -424,7 +396,7 @@ fun InventoryPage(
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontFamily = HudBodyFontFamily,
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 12.5.sp,
+                                                fontSize = 13.sp,
                                                 shadow = null
                                             ),
                                             color = UiTextPrimary,
@@ -433,46 +405,39 @@ fun InventoryPage(
                                             modifier = Modifier.weight(1f)
                                         )
                                         Text(
-                                            text = if (selectedItem.isEquipped) "EQUIPPED" else selectedItem.definition.rarityLabel,
+                                            text = badgeText,
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = HudBodyFontFamily,
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 9.sp,
+                                                fontSize = 9.5.sp,
+                                                letterSpacing = 0.4.sp,
                                                 shadow = null
                                             ),
-                                            color = if (selectedItem.isEquipped) McXpGreen else DragonGold
+                                            color = badgeColor,
+                                            maxLines = 1
                                         )
                                     }
-
-                                    Text(
-                                        text = "${selectedItem.definition.category.title} • Qty: ${selectedItem.quantity}",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = HudBodyFontFamily,
-                                            fontSize = 9.5.sp,
-                                            shadow = null
-                                        ),
-                                        color = DragonAmber
-                                    )
 
                                     Text(
                                         text = selectedItem.definition.description,
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontFamily = HudBodyFontFamily,
                                             fontSize = 10.5.sp,
-                                            lineHeight = 14.sp,
+                                            lineHeight = 14.5.sp,
                                             shadow = null
                                         ),
                                         color = UiTextSecondary
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                InventoryItemActionBar(
-                                    item = selectedItem,
-                                    onEquip = { onEquipItem(selectedItem.definition.id) },
-                                    onUnequip = { onUnequipItem(selectedItem.definition.id) }
-                                )
+                                if (selectedItem.definition.equipable) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    InventoryItemActionBar(
+                                        item = selectedItem,
+                                        onEquip = { onEquipItem(selectedItem.definition.id) },
+                                        onUnequip = { onUnequipItem(selectedItem.definition.id) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -490,6 +455,7 @@ private fun InventoryWalletChip(
 ) {
     Row(
         modifier = Modifier
+            .height(30.dp)
             .dragonGlassPanel(
                 cornerRadius = 0.dp,
                 topColor = UiGlassCard,
@@ -497,11 +463,11 @@ private fun InventoryWalletChip(
                 borderColor = UiBorderSubtle,
                 borderWidth = 0.8.dp
             )
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        PixelHudIcon(kind = icon, tint = tint, modifier = Modifier.size(14.dp))
+        PixelHudIcon(kind = icon, tint = tint, modifier = Modifier.size(13.dp))
         Text(
             text = value.toString(),
             style = MaterialTheme.typography.labelLarge.copy(
@@ -510,7 +476,8 @@ private fun InventoryWalletChip(
                 fontSize = 11.5.sp,
                 shadow = null
             ),
-            color = UiTextPrimary
+            color = UiTextPrimary,
+            maxLines = 1
         )
     }
 }
@@ -542,11 +509,11 @@ private fun InventoryCategoryButton(
     ) {
         Box(
             modifier = Modifier
-                .width(if (selected) 3.5.dp else 0.dp)
-                .height(34.dp)
-                .background(DragonGold)
+                .width(3.dp)
+                .height(32.dp)
+                .background(if (selected) DragonGold else Color.Transparent)
         )
-        Spacer(modifier = Modifier.width(if (selected) 10.dp else 13.5.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         PixelHudIcon(
             kind = icon,
             tint = if (selected) DragonGold else UiTextSecondary,
@@ -577,9 +544,9 @@ private fun InventoryItemCard(
     modifier: Modifier = Modifier
 ) {
     val def = entry.definition
-    Column(
+    Box(
         modifier = modifier
-            .aspectRatio(0.95f)
+            .aspectRatio(1f)
             .dragonGlassPanel(
                 cornerRadius = 0.dp,
                 topColor = if (selected) Color(0xEB27334E) else UiGlassCard,
@@ -592,63 +559,57 @@ private fun InventoryItemCard(
                 borderWidth = if (selected) 1.3.dp else 0.8.dp
             )
             .clickable(onClick = onClick)
-            .padding(6.dp)
-            .testTag("inventory_item_${def.id}"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+            .padding(7.dp)
+            .testTag("inventory_item_${def.id}")
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (entry.isEquipped) {
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xD90E2918), RectangleShape)
-                        .border(0.7.dp, UiEmeraldLight, RectangleShape)
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "EQ",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 8.sp,
-                            shadow = null
-                        ),
-                        color = McXpGreen
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.width(1.dp))
-            }
-
-            if (def.stackable) {
+        if (entry.isEquipped) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .background(Color(0xD90E2918), RectangleShape)
+                    .border(0.7.dp, UiEmeraldLight, RectangleShape)
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
                 Text(
-                    text = "x${entry.quantity}",
+                    text = "EQ",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
+                        fontSize = 8.sp,
                         shadow = null
                     ),
-                    color = DragonGold
+                    color = McXpGreen,
+                    maxLines = 1
                 )
             }
         }
 
+        if (def.stackable) {
+            Text(
+                text = "x${entry.quantity}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp,
+                    shadow = null
+                ),
+                color = DragonGold,
+                maxLines = 1,
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
+        }
+
         Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxSize()
+                .padding(top = 12.dp, bottom = 18.dp),
             contentAlignment = Alignment.Center
         ) {
             when (def.id) {
                 PlayerCatalog.CHAR_RED_DRAGON_ITEM_ID -> {
                     RedDragonVoxelPortrait(
                         graphicsSettings = graphicsSettings,
-                        modifier = Modifier.fillMaxSize(0.88f)
+                        modifier = Modifier.fillMaxSize(0.86f)
                     )
                 }
                 PlayerCatalog.COSMETIC_EMBER_AURA -> {
@@ -688,13 +649,15 @@ private fun InventoryItemCard(
                 fontFamily = HudBodyFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 9.5.sp,
-                lineHeight = 11.sp,
                 shadow = null
             ),
             color = if (selected) DragonGold else UiTextPrimary,
             textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
         )
     }
 }
@@ -762,37 +725,11 @@ private fun InventoryItemActionBar(
 ) {
     val def = item.definition
     when {
-        !def.equipable -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .dragonGlassPanel(
-                        cornerRadius = 0.dp,
-                        topColor = Color(0xCC171C27),
-                        bottomColor = Color(0xCC10141D),
-                        borderColor = UiBorderSubtle,
-                        borderWidth = 0.8.dp
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = stringResource(R.string.inventory_non_equipable),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        shadow = null
-                    ),
-                    color = UiTextMuted
-                )
-            }
-        }
         !item.isCompatibleWithActiveCharacter -> {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(48.dp)
                     .dragonGlassPanel(
                         cornerRadius = 0.dp,
                         topColor = Color(0xCC24171A),

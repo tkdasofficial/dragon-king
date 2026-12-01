@@ -140,5 +140,6 @@ data class EnemySpawnConfig(
     val patrolMinCol: Int,
     val patrolMaxCol: Int,
     val facingRight: Boolean = false,
-    val config: EnemyConfig = EnemyConfig()
+    val config: EnemyConfig = EnemyConfig(),
+    val isElite: Boolean = false
 )

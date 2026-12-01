@@ -2,14 +2,17 @@ package com.dragonking.android.core
 
 import com.dragonking.android.entities.enemies.basicenemy.EnemyController
 import com.dragonking.android.world.GameLevel
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * Centralized map gameplay runtime coordinating:
- * - Level grid construction & moving platform oscillation
+ * - Level grid construction, moving platforms, and Level 3+ shared mechanics
  * - Coin collection ([CoinManager])
  * - Silver & Golden Gate triggers ([GateCheckpointManager])
- * - Hazard triggers (spikes & pits) and entity lifecycle ([EnemyController], [CombatDamageManager])
+ * - Hazard triggers (spikes, swinging hazards, falling rocks, pits) and entity lifecycle ([EnemyController], [CombatDamageManager])
  */
 class MapGameplayManager {
     val coinManager = CoinManager()
@@ -17,6 +20,16 @@ class MapGameplayManager {
     val combatManager = CombatDamageManager()
     val enemyController = EnemyController()
     val movingPlatforms = mutableListOf<MovingPlatform>()
+    val collapsingPlatforms = mutableListOf<CollapsingPlatform>()
+    val swingingHazards = mutableListOf<SwingingHazard>()
+    val fallingRocks = mutableListOf<FallingRockHazard>()
+    val switches = mutableListOf<InteractiveSwitch>()
+    val lockedGates = mutableListOf<LockedGate>()
+    val destructibles = mutableListOf<DestructibleObject>()
+    val waterZones = mutableListOf<WaterZone>()
+    val windZones = mutableListOf<WindZone>()
+    val glideZones = mutableListOf<GlideZone>()
+    val trapCoordinator = TrapMechanismCoordinator()
 
     lateinit var grid: Array<Array<TileType>>
         private set
@@ -29,14 +42,80 @@ class MapGameplayManager {
     fun loadLevel(level: GameLevel) {
         grid = level.createGrid()
         enemyController.load(level.createEnemies())
+
         movingPlatforms.clear()
         movingPlatforms.addAll(level.createMovingPlatforms())
-        for (mp in movingPlatforms) {
-            mp.reset()
+        for (mp in movingPlatforms) mp.reset()
+
+        collapsingPlatforms.clear()
+        collapsingPlatforms.addAll(level.createCollapsingPlatforms())
+        for (cp in collapsingPlatforms) cp.reset()
+
+        swingingHazards.clear()
+        swingingHazards.addAll(level.createSwingingHazards())
+        for (sh in swingingHazards) sh.reset()
+
+        fallingRocks.clear()
+        fallingRocks.addAll(level.createFallingRocks())
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        for (rock in fallingRocks) {
+            rock.reset()
+            val rockCol = ((rock.x + rock.width * 0.5f) / ts).toInt().coerceIn(0, levelCols - 1)
+            val startCheckRow = ((rock.startY / ts).toInt() + 1).coerceIn(0, levelRows - 1)
+            var foundStopY = worldHeight + 16f
+            for (r in startCheckRow until levelRows) {
+                if (grid[r][rockCol].solid) {
+                    foundStopY = r * ts - rock.height
+                    break
+                }
+            }
+            rock.stopY = foundStopY
         }
+
+        switches.clear()
+        switches.addAll(level.createSwitches())
+        for (sw in switches) sw.reset()
+
+        lockedGates.clear()
+        lockedGates.addAll(level.createLockedGates())
+        for (gate in lockedGates) gate.reset()
+
+        destructibles.clear()
+        destructibles.addAll(level.createDestructibles())
+        for (obj in destructibles) obj.reset()
+
+        waterZones.clear()
+        waterZones.addAll(level.createWaterZones())
+        for (wz in waterZones) wz.reset()
+
+        windZones.clear()
+        windZones.addAll(level.createWindZones())
+        for (wz in windZones) wz.reset()
+
+        glideZones.clear()
+        glideZones.addAll(level.createGlideZones())
+
+        trapCoordinator.clearAndLoad(
+            crusherList = level.createCrushers(),
+            bladeList = level.createHiddenBlades(),
+            sawList = level.createRotatingBlades(),
+            plateList = level.createPressurePlates(),
+            doorList = level.createTimedDoors()
+        )
+
         coinManager.initializeFromGrid(grid)
         gateManager.initialize(grid, level.config, levelCols)
         combatManager.resetStats()
+    }
+
+    fun resetTransientMechanicsOnRespawn() {
+        for (i in collapsingPlatforms.indices) {
+            collapsingPlatforms[i].reset()
+        }
+        for (i in fallingRocks.indices) {
+            fallingRocks[i].reset()
+        }
+        trapCoordinator.resetTransientOnRespawn()
     }
 
     fun snapshotMovingPlatforms() {
@@ -45,6 +124,19 @@ class MapGameplayManager {
             mp.renderPrevX = mp.x
             mp.renderPrevY = mp.y
         }
+    }
+
+    fun snapshotMechanicsRenderPositions() {
+        for (i in swingingHazards.indices) {
+            val sh = swingingHazards[i]
+            sh.renderPrevBobX = sh.bobX
+            sh.renderPrevBobY = sh.bobY
+        }
+        for (i in fallingRocks.indices) {
+            val rock = fallingRocks[i]
+            rock.renderPrevY = rock.y
+        }
+        trapCoordinator.snapshotRenderPositions()
     }
 
     fun updateMovingPlatforms(dt: Float) {
@@ -91,6 +183,177 @@ class MapGameplayManager {
         }
     }
 
+    fun updateMechanics(
+        dt: Float,
+        animTime: Float,
+        standingCollapsingPlatformId: Int,
+        dragonX: Float,
+        dragonY: Float,
+        particles: Array<FireParticle>,
+        session: LevelSessionManager,
+        onHazardHit: () -> Unit,
+        onBurst: (Float, Float, ParticleKind, Int) -> Unit,
+        onShake: (Float) -> Unit
+    ) {
+        val dLeft = dragonX + 1f
+        val dRight = dragonX + GameConstants.DRAGON_WIDTH - 1f
+        val dTop = dragonY + 1f
+        val dBottom = dragonY + GameConstants.DRAGON_HEIGHT - 1f
+
+        // 1. Collapsing Platforms
+        for (i in collapsingPlatforms.indices) {
+            val cp = collapsingPlatforms[i]
+            when (cp.state) {
+                CollapsingPlatformState.INTACT -> {
+                    if (cp.id == standingCollapsingPlatformId) {
+                        cp.state = CollapsingPlatformState.SHAKING
+                        cp.timer = cp.shakeDelay
+                    }
+                }
+                CollapsingPlatformState.SHAKING -> {
+                    cp.timer = max(0f, cp.timer - dt)
+                    if (cp.timer <= 0f) {
+                        cp.state = CollapsingPlatformState.COLLAPSED
+                        cp.timer = cp.respawnDelay
+                        session.emit(GameplayEvent.PlatformCollapsed(cp.id))
+                        onBurst(cp.x + cp.width * 0.5f, cp.y + cp.height * 0.5f, ParticleKind.WOOD_ASH, 8)
+                    }
+                }
+                CollapsingPlatformState.COLLAPSED -> {
+                    cp.timer = max(0f, cp.timer - dt)
+                    if (cp.timer <= 0f) {
+                        cp.state = CollapsingPlatformState.INTACT
+                        cp.timer = 0f
+                    }
+                }
+            }
+        }
+
+        // 2. Swinging Pendulum Hazards
+        for (i in swingingHazards.indices) {
+            val sh = swingingHazards[i]
+            sh.angleRad = sh.maxAngleRad * sin(animTime * sh.speedRadPerSec + sh.phaseOffset)
+            sh.bobX = sh.pivotX + sin(sh.angleRad) * sh.lengthPx
+            sh.bobY = sh.pivotY + cos(sh.angleRad) * sh.lengthPx
+
+            val closestX = sh.bobX.coerceIn(dLeft, dRight)
+            val closestY = sh.bobY.coerceIn(dTop, dBottom)
+            val dx = sh.bobX - closestX
+            val dy = sh.bobY - closestY
+            val effectiveR = max(2f, sh.bobRadiusPx - 1.5f)
+            if (dx * dx + dy * dy <= effectiveR * effectiveR) {
+                onHazardHit()
+            }
+        }
+
+        // 3. Falling Rock Hazards (with warning telegraph)
+        for (i in fallingRocks.indices) {
+            val rock = fallingRocks[i]
+            when (rock.state) {
+                FallingRockState.IDLE -> {
+                    val inTriggerX = dragonX + GameConstants.DRAGON_WIDTH > rock.x - rock.triggerRangeX &&
+                        dragonX < rock.x + rock.width + rock.triggerRangeX
+                    if (inTriggerX && dragonY >= rock.startY - 16f) {
+                        rock.state = FallingRockState.WARNING
+                        rock.timer = rock.warningDelay
+                        rock.y = rock.startY
+                        rock.vy = 0f
+                    }
+                }
+                FallingRockState.WARNING -> {
+                    rock.timer = max(0f, rock.timer - dt)
+                    if (rock.timer <= 0f) {
+                        rock.state = FallingRockState.FALLING
+                        rock.vy = rock.fallSpeed
+                    }
+                }
+                FallingRockState.FALLING -> {
+                    rock.y += rock.fallSpeed * dt
+                    val hitsDragon = dRight > rock.x && dLeft < rock.x + rock.width &&
+                        dBottom > rock.y && dTop < rock.y + rock.height
+                    if (hitsDragon) {
+                        onHazardHit()
+                    }
+                    if (rock.y >= rock.stopY) {
+                        rock.y = rock.stopY
+                        rock.vy = 0f
+                        rock.state = FallingRockState.COOLDOWN
+                        rock.timer = rock.cooldownDelay
+                        onBurst(rock.x + rock.width * 0.5f, rock.y + rock.height, ParticleKind.WOOD_ASH, 8)
+                        onShake(0.08f)
+                    }
+                }
+                FallingRockState.COOLDOWN -> {
+                    rock.timer = max(0f, rock.timer - dt)
+                    if (rock.timer <= 0f) {
+                        rock.reset()
+                    }
+                }
+            }
+        }
+
+        // 4. Interactive Switches & Locked Gates
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        for (i in switches.indices) {
+            val sw = switches[i]
+            if (sw.activated) continue
+            val sx = sw.col * ts
+            val sy = sw.row * ts
+            var triggered = dragonX + GameConstants.DRAGON_WIDTH > sx - 2f &&
+                dragonX < sx + ts + 2f &&
+                dragonY + GameConstants.DRAGON_HEIGHT > sy - 2f &&
+                dragonY < sy + ts + 2f
+            if (!triggered) {
+                for (p in particles) {
+                    if (!p.active || p.kind != ParticleKind.FLAME) continue
+                    if (p.x >= sx - 3f && p.x <= sx + ts + 3f && p.y >= sy - 3f && p.y <= sy + ts + 3f) {
+                        triggered = true
+                        break
+                    }
+                }
+            }
+            if (triggered) {
+                sw.activated = true
+                for (g in lockedGates.indices) {
+                    if (lockedGates[g].id == sw.targetGateId) {
+                        lockedGates[g].isOpen = true
+                    }
+                }
+                onBurst(sx + ts * 0.5f, sy + ts * 0.5f, ParticleKind.SPARK, 12)
+                session.emit(GameplayEvent.SwitchActivated(sw.id, sw.targetGateId))
+            }
+        }
+
+        for (i in lockedGates.indices) {
+            val gate = lockedGates[i]
+            if (gate.isOpen && gate.openProgress < 1f) {
+                gate.openProgress = min(1f, gate.openProgress + dt * 3f)
+            }
+        }
+
+        // 5. Water tides, Wind gusts & Level 4 torture mechanisms
+        for (i in waterZones.indices) {
+            waterZones[i].step(animTime)
+        }
+        for (i in windZones.indices) {
+            val wz = windZones[i]
+            val gustStarted = wz.step(animTime)
+            if (gustStarted) {
+                session.emit(GameplayEvent.WindGustStarted(wz.id, wz.isStorm))
+            }
+        }
+        trapCoordinator.step(
+            dt = dt,
+            dragonX = dragonX,
+            dragonY = dragonY,
+            session = session,
+            onHazardHit = onHazardHit,
+            onShake = onShake,
+            onBurst = onBurst,
+            onTrapTriggered = {}
+        )
+    }
+
     fun evaluatePlayerTriggers(
         prevDragonX: Float,
         dragonX: Float,
@@ -98,7 +361,8 @@ class MapGameplayManager {
         session: LevelSessionManager,
         onSparkBurst: (Float, Float, Int) -> Unit,
         onSpikeHit: () -> Unit,
-        onVictory: (Float, Float) -> Unit
+        onVictory: (Float, Float) -> Unit,
+        goalLocked: Boolean = false
     ): Boolean {
         val cleared = gateManager.evaluateGateCrossings(
             grid = grid,
@@ -109,7 +373,8 @@ class MapGameplayManager {
             dragonY = dragonY,
             session = session,
             onGateBurst = { bx, by -> onSparkBurst(bx, by, 12) },
-            onVictory = onVictory
+            onVictory = onVictory,
+            goalLocked = goalLocked
         )
         if (cleared) return true
 

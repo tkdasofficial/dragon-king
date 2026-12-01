@@ -70,7 +70,8 @@ class GateCheckpointManager {
         dragonY: Float,
         session: LevelSessionManager,
         onGateBurst: (Float, Float) -> Unit,
-        onVictory: (Float, Float) -> Unit
+        onVictory: (Float, Float) -> Unit,
+        goalLocked: Boolean = false
     ): Boolean {
         val ts = GameConstants.TILE_SIZE
         val sweepMinCol = (min(prevDragonX, dragonX) / ts).toInt().coerceIn(0, levelCols - 1)
@@ -110,7 +111,7 @@ class GateCheckpointManager {
                         }
                         onGateBurst(c * ts + 8f, r * ts + 4f)
                     }
-                } else if (tile == TileType.GOAL) {
+                } else if (tile == TileType.GOAL && !goalLocked) {
                     val gateExitX = (c + 1) * ts.toFloat()
                     val gateArchTop = (r - 2) * ts - 10f
                     val gateArchBottom = (r + 1) * ts.toFloat()
@@ -125,10 +126,12 @@ class GateCheckpointManager {
             }
         }
 
-        val finishExitX = (finishLineCol + 1) * ts.toFloat()
-        if (prevDragonX < finishExitX && dragonX >= finishExitX) {
-            onVictory(finishLineX, dragonY + GameConstants.DRAGON_HEIGHT * 0.5f)
-            return true
+        if (!goalLocked) {
+            val finishExitX = (finishLineCol + 1) * ts.toFloat()
+            if (prevDragonX < finishExitX && dragonX >= finishExitX) {
+                onVictory(finishLineX, dragonY + GameConstants.DRAGON_HEIGHT * 0.5f)
+                return true
+            }
         }
         return false
     }

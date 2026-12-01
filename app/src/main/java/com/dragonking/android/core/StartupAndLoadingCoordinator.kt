@@ -1,6 +1,9 @@
 package com.dragonking.android.core
 
 import com.dragonking.android.audio.RetroSoundPlayer
+import com.dragonking.android.entities.bosses.BossAssetPathResolver
+import com.dragonking.android.entities.bosses.BossRegistry
+import com.dragonking.android.entities.bosses.WorkspaceFileBossPathResolver
 import com.dragonking.android.entities.dragons.DragonRegistry
 import com.dragonking.android.graphics.MinecraftBlockTextures
 import com.dragonking.android.graphics.PixelRenderer
@@ -94,13 +97,17 @@ class StartupAndLoadingCoordinator(
     private val settingsRepository: SettingsRepository,
     private val playerDataRepository: PlayerDataRepository,
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val hooks: LoadingExecutionHooks = DefaultLoadingExecutionHooks
+    private val hooks: LoadingExecutionHooks = DefaultLoadingExecutionHooks,
+    private val bossAssetResolver: BossAssetPathResolver = WorkspaceFileBossPathResolver()
 ) {
     suspend fun initializeStartupCore(): CoreStartupResult = withContext(workerDispatcher) {
         val loadedSettings = settingsRepository.loadInitial()
         val loadedBundle = playerDataRepository.loadInitialBundle()
         check(LevelRegistry.all.isNotEmpty()) { "No playable levels registered." }
         check(DragonRegistry.RED_DRAGON.id.isNotBlank()) { "Primary dragon definition missing." }
+        check(BossRegistry.VORAK.id == "VORAK" && BossRegistry.VORAK.displayName == "VORAK") {
+            "VORAK boss registration missing."
+        }
         CoreStartupResult(settings = loadedSettings, bundle = loadedBundle)
     }
 
@@ -123,6 +130,10 @@ class StartupAndLoadingCoordinator(
         hooks.onCompileSprites()
         check(SpriteAtlas.dragonIdle1.pixels.isNotEmpty()) { "Dragon sprite compilation failed." }
         check(SpriteAtlas.tileGrassTop.pixels.isNotEmpty()) { "Terrain sprite compilation failed." }
+        val loadedBosses = BossRegistry.preloadAll(bossAssetResolver)
+        check(loadedBosses[BossRegistry.VORAK.id]?.isLoaded == true) {
+            "VORAK boss assets failed to load."
+        }
         yield()
         onProgress(MainLoadingUiState(0.30f, 30, StartupLoadingStep.SPRITES))
 

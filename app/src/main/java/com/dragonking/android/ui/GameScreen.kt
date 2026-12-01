@@ -687,6 +687,307 @@ private fun PlayingHudAndBannerLayer(
                     color = Color(0xFFE0FAFF)
                 )
             }
+        } else if (hud.bossActive && !hud.isDead && !hud.levelCleared) {
+            val maxHp = hud.bossMaxHp.coerceAtLeast(1)
+            val segSpan = maxHp / 3
+            val rem = maxHp - segSpan * 3
+            val segLimits = intArrayOf(segSpan, segSpan, segSpan + rem)
+            var consumed = 0
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 48.dp)
+                    .widthIn(min = 210.dp, max = 278.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0xEB220B14),
+                        bottomColor = Color(0xEB10050A),
+                        borderColor = Color(0xFFE61E3A),
+                        borderWidth = 1.1.dp
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("vorak_boss_hp_hud"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = hud.bossName.ifBlank { stringResource(R.string.boss_vorak_name) },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            letterSpacing = 1.1.sp
+                        ),
+                        color = DragonGold
+                    )
+                    Text(
+                        text = "${hud.bossHp}/${hud.bossMaxHp}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        ),
+                        color = UiTextPrimary
+                    )
+                }
+                if (hud.bossTitle.isNotBlank()) {
+                    Text(
+                        text = hud.bossTitle,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 8.5.sp,
+                            letterSpacing = 0.7.sp
+                        ),
+                        color = UiCrimsonLight,
+                        maxLines = 1
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    for (segIdx in 0..2) {
+                        val span = segLimits[segIdx].coerceAtLeast(1)
+                        val segFill = ((hud.bossHp - consumed).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                        consumed += span
+                        val isCurrentPhaseSeg = (hud.bossPhase == 1 && segIdx == 2) ||
+                            (hud.bossPhase == 2 && segIdx == 1) ||
+                            (hud.bossPhase >= 3 && segIdx == 0)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(7.dp)
+                                .background(Color(0xAA0C060A))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(segFill)
+                                    .height(7.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            if (isCurrentPhaseSeg) {
+                                                listOf(Color(0xFFFF384F), DragonAmber)
+                                            } else {
+                                                listOf(DragonCrimson, Color(0xFFB3243B))
+                                            }
+                                        )
+                                    )
+                            )
+                        }
+                    }
+                }
+                if (hud.goalLocked) {
+                    Text(
+                        text = stringResource(R.string.goal_locked_boss_hint),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontSize = 8.5.sp,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = UiCrimsonLight,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else if (hud.eliteActive && hud.distancePercent >= 74 && !hud.isDead && !hud.levelCleared) {
+            val hpFraction = if (hud.eliteMaxHp > 0) {
+                (hud.eliteHp.toFloat() / hud.eliteMaxHp.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 48.dp)
+                    .widthIn(min = 180.dp, max = 240.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0xE6261219),
+                        bottomColor = Color(0xE614090D),
+                        borderColor = DragonCrimson,
+                        borderWidth = 1.dp
+                    )
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .testTag("elite_boss_hp_hud"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.boss_citadel_warden),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.9.sp
+                        ),
+                        color = DragonGold
+                    )
+                    Text(
+                        text = "${hud.eliteHp}/${hud.eliteMaxHp}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        ),
+                        color = UiTextPrimary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .background(Color(0xAA0C080D))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(hpFraction)
+                            .height(6.dp)
+                            .background(Brush.horizontalGradient(listOf(DragonCrimson, DragonAmber)))
+                    )
+                }
+                if (hud.goalLocked && hud.distancePercent >= 84) {
+                    Text(
+                        text = stringResource(R.string.goal_locked_elite_hint),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontSize = 8.5.sp,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = UiCrimsonLight,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Underwater Oxygen Gauge (Level 4 Drowned Depths)
+        if ((hud.isUnderwater || hud.oxygenRatio < 0.99f) && !hud.isDead && !hud.levelCleared) {
+            val o2Color = if (hud.oxygenRatio < 0.30f) UiCrimsonLight else Color(0xFF4FE3FF)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 50.dp, start = 4.dp)
+                    .width(136.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0xCC102230),
+                        bottomColor = Color(0xCC09131C),
+                        borderColor = o2Color,
+                        borderWidth = 0.9.dp
+                    )
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .testTag("oxygen_hud_bar"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.hud_oxygen_label),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp
+                    ),
+                    color = o2Color
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(5.dp)
+                        .background(Color(0xAA080D14))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(hud.oxygenRatio.coerceIn(0f, 1f))
+                            .height(5.dp)
+                            .background(o2Color)
+                    )
+                }
+            }
+        }
+
+        // Traversal & Storm Telemetry Chips
+        if (!hud.isDead && !hud.levelCleared) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 56.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (hud.isGliding) {
+                    Text(
+                        text = stringResource(R.string.hud_gliding_badge),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            letterSpacing = 0.8.sp
+                        ),
+                        color = Color(0xFF8BE9FD),
+                        modifier = Modifier
+                            .dragonGlassPanel(
+                                cornerRadius = 0.dp,
+                                topColor = Color(0xCC112030),
+                                bottomColor = Color(0xCC0B1420),
+                                borderColor = Color(0xFF8BE9FD),
+                                borderWidth = 0.8.dp
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("gliding_hud_badge")
+                    )
+                }
+                if (hud.isFreefalling) {
+                    Text(
+                        text = stringResource(R.string.hud_freefall_badge),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            letterSpacing = 0.8.sp
+                        ),
+                        color = DragonAmber,
+                        modifier = Modifier
+                            .dragonGlassPanel(
+                                cornerRadius = 0.dp,
+                                topColor = Color(0xCC241812),
+                                bottomColor = Color(0xCC140D0A),
+                                borderColor = DragonAmber,
+                                borderWidth = 0.8.dp
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("freefall_hud_badge")
+                    )
+                }
+                if (hud.windWarning > 0.1f || kotlin.math.abs(hud.windForceX) > 8f) {
+                    Text(
+                        text = stringResource(R.string.hud_wind_warning),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            letterSpacing = 0.8.sp
+                        ),
+                        color = UiCrimsonLight,
+                        modifier = Modifier
+                            .dragonGlassPanel(
+                                cornerRadius = 0.dp,
+                                topColor = Color(0xCC2A1216),
+                                bottomColor = Color(0xCC16090B),
+                                borderColor = DragonCrimson,
+                                borderWidth = 0.8.dp
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("wind_warning_hud_badge")
+                    )
+                }
+            }
         }
     }
 }

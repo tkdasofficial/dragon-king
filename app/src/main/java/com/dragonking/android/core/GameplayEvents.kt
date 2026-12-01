@@ -9,7 +9,20 @@ sealed interface GameplayEvent {
     data class CoinCollected(val coinId: String, val amount: Int = 1) : GameplayEvent
     data class EnemyDefeated(val enemyId: Int) : GameplayEvent
     data class CrateBurned(val row: Int, val col: Int) : GameplayEvent
+    data class HiddenPassageOpened(val row: Int, val col: Int) : GameplayEvent
     data class BrazierLit(val row: Int, val col: Int) : GameplayEvent
+    data class SwitchActivated(val switchId: Int, val gateId: Int) : GameplayEvent
+    data class PlatformCollapsed(val platformId: Int) : GameplayEvent
+    data class EliteDefeated(val enemyId: Int) : GameplayEvent
+    data class BossAwakened(val bossId: String, val title: String) : GameplayEvent
+    data class BossPhaseChanged(val bossId: String, val phase: Int, val title: String) : GameplayEvent
+    data class BossDefeated(val bossId: String, val coins: Int, val gems: Int, val xp: Int) : GameplayEvent
+    data class ObjectDamaged(val objectId: Int, val stage: DestructionStage) : GameplayEvent
+    data class ObjectDestroyed(val objectId: Int, val material: DestructibleMaterial) : GameplayEvent
+    data class TrapTriggered(val trapId: Int) : GameplayEvent
+    data class WindGustStarted(val zoneId: Int, val isStorm: Boolean) : GameplayEvent
+    data class SplashEntered(val zoneId: Int) : GameplayEvent
+    data class EnvironmentalRumble(val strength: Float) : GameplayEvent
     data class CheckpointActivated(val col: Int, val spawnX: Float, val spawnY: Float) : GameplayEvent
     data class PlayerJumped(val jumpNumber: Int) : GameplayEvent
     data object PlayerLanded : GameplayEvent

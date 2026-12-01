@@ -413,7 +413,7 @@ private fun LobbyProfilePanel(
         Row(
             modifier = Modifier
                 .width(150.dp)
-                .height(40.dp)
+                .height(45.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
@@ -427,11 +427,11 @@ private fun LobbyProfilePanel(
                 )
                 .padding(start = 5.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(33.dp)
                     .background(UiGlassInset, RectangleShape)
                     .border(width = 1.dp, color = UiBorderGold, shape = RectangleShape),
                 contentAlignment = Alignment.Center
@@ -439,13 +439,13 @@ private fun LobbyProfilePanel(
                 PixelHudIcon(
                     kind = PixelHudIconKind.DRAGON_CREST,
                     tint = DragonCrimson,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 horizontalAlignment = Alignment.Start
             ) {
                 Text(
@@ -453,8 +453,8 @@ private fun LobbyProfilePanel(
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 10.5.sp,
-                        lineHeight = 12.sp,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
                         letterSpacing = 0.35.sp
                     ),
                     color = UiTextPrimary,
@@ -469,7 +469,7 @@ private fun LobbyProfilePanel(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(4.5.dp)
+                            .size(5.dp)
                             .background(McXpGreen, RectangleShape)
                     )
                     Text(
@@ -477,8 +477,8 @@ private fun LobbyProfilePanel(
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = HudBodyFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            lineHeight = 10.5.sp,
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
                             letterSpacing = 0.3.sp,
                             shadow = null
                         ),

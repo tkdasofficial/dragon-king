@@ -84,8 +84,20 @@ fun LevelLoadingScreen(
     )
 
     val isObsidian = state.biome == LevelBiome.OBSIDIAN_CRAGS
-    val primaryGlow = if (isObsidian) DragonCrimson else UiEmeraldLight
-    val secondaryGlow = if (isObsidian) DragonAmber else DragonGold
+    val isCitadel = state.biome == LevelBiome.FORSAKEN_CITADEL
+    val isAbyss = state.biome == LevelBiome.SHATTERED_ABYSS
+    val primaryGlow = when {
+        isAbyss -> Color(0xFFE61E3A)
+        isObsidian -> DragonCrimson
+        isCitadel -> Color(0xFF6B8FFF)
+        else -> UiEmeraldLight
+    }
+    val secondaryGlow = when {
+        isAbyss -> Color(0xFF7B3CE0)
+        isObsidian -> DragonAmber
+        isCitadel -> Color(0xFFB5CCFF)
+        else -> DragonGold
+    }
 
     val stepLabelRes = when (state.step) {
         LevelLoadingStep.VALIDATE_LEVEL -> R.string.level_loading_step_validate
@@ -153,7 +165,12 @@ fun LevelLoadingScreen(
                                 fontSize = 10.5.sp,
                                 letterSpacing = 1.6.sp
                             ),
-                            color = if (isObsidian) UiCrimsonLight else McXpGreen
+                            color = when {
+                                isAbyss -> Color(0xFFFF5C74)
+                                isObsidian -> UiCrimsonLight
+                                isCitadel -> Color(0xFFA8C5FF)
+                                else -> McXpGreen
+                            }
                         )
                         val stageTitle = stringResource(
                             R.string.level_loading_stage_label,
@@ -216,9 +233,21 @@ fun LevelLoadingScreen(
 
                     DragonLoadingProgressBar(
                         progress = animatedProgress,
-                        accentStart = if (isObsidian) DragonCrimson else UiGoldDeep,
-                        accentMid = if (isObsidian) DragonAmber else UiGoldMid,
-                        accentEnd = if (isObsidian) DragonGold else UiGoldLight,
+                        accentStart = when {
+                            isObsidian -> DragonCrimson
+                            isCitadel -> Color(0xFF3E63B8)
+                            else -> UiGoldDeep
+                        },
+                        accentMid = when {
+                            isObsidian -> DragonAmber
+                            isCitadel -> Color(0xFF7CA4FF)
+                            else -> UiGoldMid
+                        },
+                        accentEnd = when {
+                            isObsidian -> DragonGold
+                            isCitadel -> Color(0xFFDCEBFF)
+                            else -> UiGoldLight
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(12.dp)

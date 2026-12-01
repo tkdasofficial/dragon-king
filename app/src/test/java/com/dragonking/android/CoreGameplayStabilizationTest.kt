@@ -337,8 +337,8 @@ class CoreGameplayStabilizationTest {
     }
 
     @Test
-    fun `level 1 and level 2 run cleanly through centralized blueprint architecture with no level 3`() {
-        assertEquals(listOf("level-1", "level-2"), LevelRegistry.all.map { it.config.id })
+    fun `levels 1 through 4 run cleanly through centralized blueprint architecture`() {
+        assertEquals(listOf("level-1", "level-2", "level-3", "level-4"), LevelRegistry.all.map { it.config.id })
         for (level in LevelRegistry.all) {
             val engine = GameEngine(level)
             val events = mutableListOf<GameplayEvent>()

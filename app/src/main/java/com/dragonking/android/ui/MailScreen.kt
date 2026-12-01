@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -35,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
@@ -48,15 +46,11 @@ import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
 import com.dragonking.android.progression.GameReward
 import com.dragonking.android.progression.MailEntryState
-import com.dragonking.android.ui.theme.DragonAmber
-import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
 import com.dragonking.android.ui.theme.McCrimsonBottom
 import com.dragonking.android.ui.theme.McCrimsonFace
-import com.dragonking.android.ui.theme.McCrimsonTop
 import com.dragonking.android.ui.theme.McXpGreen
-import com.dragonking.android.ui.theme.UiBorderGold
 import com.dragonking.android.ui.theme.UiBorderGoldSoft
 import com.dragonking.android.ui.theme.UiBorderSubtle
 import com.dragonking.android.ui.theme.UiCrimsonLight
@@ -120,7 +114,7 @@ fun MailPage(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            val leftWidth = (maxWidth * 0.38f).coerceIn(248.dp, 344.dp)
+            val leftWidth = (maxWidth * 0.36f).coerceIn(240.dp, 320.dp)
 
             Row(
                 modifier = Modifier
@@ -133,14 +127,13 @@ fun MailPage(
                         borderWidth = 1.dp
                     )
             ) {
-                // LEFT SIDE: System Mail List + Bottom Delete / Claim All Actions
+                // LEFT SIDE: Mail List + Equal-Height Bottom Actions
                 Column(
                     modifier = Modifier
                         .width(leftWidth)
                         .fillMaxHeight()
                         .background(Color(0xDB0B0E16))
                 ) {
-                    // Left Header
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -163,10 +156,11 @@ fun MailPage(
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontFamily = HudBodyFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.5.sp,
-                                    letterSpacing = 0.8.sp
+                                    fontSize = 14.sp,
+                                    letterSpacing = 0.9.sp
                                 ),
-                                color = DragonGold
+                                color = DragonGold,
+                                maxLines = 1
                             )
                         }
                         if (unreadCount > 0) {
@@ -184,7 +178,8 @@ fun MailPage(
                                         fontSize = 8.5.sp,
                                         shadow = null
                                     ),
-                                    color = UiCrimsonLight
+                                    color = UiCrimsonLight,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -197,7 +192,6 @@ fun MailPage(
                             .background(Color(0x40D8B154))
                     )
 
-                    // Scrollable Mail List (Newest at top, Oldest at bottom)
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -248,7 +242,7 @@ fun MailPage(
                             .background(UiBorderSubtle)
                     )
 
-                    // Bottom Left Actions: Delete (Red) & Claim All (Gold / Disabled Grey)
+                    // Equal-Weight Bottom Action Bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -260,14 +254,16 @@ fun MailPage(
                                 label = stringResource(R.string.mail_delete),
                                 icon = PixelHudIconKind.DELETE,
                                 iconTint = UiTextPrimary,
-                                topColor = McCrimsonTop.copy(alpha = 0.25f).let { Color(0xEB6B1F2B) },
+                                topColor = Color(0xEB6B1F2B),
                                 bottomColor = McCrimsonBottom,
                                 borderColor = UiCrimsonLight,
                                 textColor = UiTextPrimary,
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 tag = "mail_delete_button",
                                 onClick = { pendingDeleteMail = selectedMail },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
                             )
                         } else {
                             DisabledStatusButton(
@@ -280,16 +276,18 @@ fun MailPage(
                         if (hasAnyClaimable) {
                             DragonGoldActionButton(
                                 label = stringResource(R.string.mail_claim_all),
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 tag = "mail_claim_all_button",
                                 onClick = onClaimAllMails,
-                                modifier = Modifier.weight(1.1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
                             )
                         } else {
                             DisabledStatusButton(
                                 label = stringResource(R.string.mail_claim_all),
                                 tag = "mail_claim_all_button",
-                                modifier = Modifier.weight(1.1f)
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
@@ -302,13 +300,12 @@ fun MailPage(
                         .background(UiBorderSubtle)
                 )
 
-                // RIGHT SIDE: Selected Mail Full Content & Individual Claim
+                // RIGHT SIDE: Selected Mail Detail Pane
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
-                    // Right Header with Close X
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -317,17 +314,30 @@ fun MailPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = selectedMail?.message?.category?.label ?: stringResource(R.string.mail_content_header),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp,
-                                letterSpacing = 0.8.sp,
-                                shadow = null
-                            ),
-                            color = UiTextSecondary
-                        )
+                        if (selectedMail != null) {
+                            Box(
+                                modifier = Modifier
+                                    .background(Color(0x24D8B154), RectangleShape)
+                                    .border(0.7.dp, UiBorderGoldSoft, RectangleShape)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = selectedMail.message.category.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = HudBodyFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = 0.6.sp,
+                                        shadow = null
+                                    ),
+                                    color = DragonGold,
+                                    maxLines = 1
+                                )
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+
                         DragonCloseIconButton(
                             onClick = onClose,
                             visualSize = 32.dp,
@@ -375,7 +385,6 @@ fun MailPage(
             }
         }
 
-        // Delete Confirmation Dialog
         pendingDeleteMail?.let { target ->
             Box(
                 modifier = Modifier
@@ -415,7 +424,7 @@ private fun MailListItemCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .height(54.dp)
             .dragonGlassPanel(
                 cornerRadius = 0.dp,
                 topColor = if (selected) Color(0xEB27334E) else UiGlassCard,
@@ -424,56 +433,66 @@ private fun MailListItemCard(
                 borderWidth = if (selected) 1.2.dp else 0.8.dp
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
             .testTag("mail_item_${msg.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Read/Unread Indicator
+        // Flush left accent bar for unread / selected state
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .width(3.dp)
+                .fillMaxHeight()
                 .background(
-                    color = if (!entry.isRead) UiCrimsonLight else Color(0xFF394256),
-                    shape = RectangleShape
+                    when {
+                        !entry.isRead -> UiCrimsonLight
+                        selected -> DragonGold
+                        else -> Color.Transparent
+                    }
                 )
         )
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = msg.title,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = if (!entry.isRead || selected) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 11.5.sp,
-                    shadow = null
-                ),
-                color = if (selected) DragonGold else UiTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${msg.senderLabel} • ${msg.receivedDateLabel}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontSize = 9.5.sp,
-                    shadow = null
-                ),
-                color = UiTextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = msg.title,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = if (!entry.isRead || selected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = 11.5.sp,
+                        shadow = null
+                    ),
+                    color = if (selected) DragonGold else UiTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = msg.receivedDateLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontSize = 9.5.sp,
+                        shadow = null
+                    ),
+                    color = UiTextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
-        if (hasAttachment) {
-            PixelHudIcon(
-                kind = if (entry.hasUnclaimedRewards) PixelHudIconKind.GIFT else PixelHudIconKind.CHECK,
-                tint = if (entry.hasUnclaimedRewards) DragonGold else McXpGreen,
-                modifier = Modifier.size(16.dp)
-            )
+            if (hasAttachment) {
+                PixelHudIcon(
+                    kind = if (entry.hasUnclaimedRewards) PixelHudIconKind.GIFT else PixelHudIconKind.CHECK,
+                    tint = if (entry.hasUnclaimedRewards) DragonGold else McXpGreen,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }
@@ -516,7 +535,7 @@ private fun MailDetailContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "FROM: ${msg.senderLabel}",
+                    text = msg.senderLabel,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
@@ -540,7 +559,7 @@ private fun MailDetailContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(UiBorderSubtle)
+                    .background(Color(0x33D8B154))
             )
 
             Text(
@@ -548,7 +567,7 @@ private fun MailDetailContent(
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontFamily = HudBodyFontFamily,
                     fontSize = 12.sp,
-                    lineHeight = 18.sp,
+                    lineHeight = 18.5.sp,
                     shadow = null
                 ),
                 color = UiTextSecondary,
@@ -558,7 +577,7 @@ private fun MailDetailContent(
 
         if (attachment != null && attachment.hasAnyReward) {
             Spacer(modifier = Modifier.height(12.dp))
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .dragonGlassPanel(
@@ -568,25 +587,11 @@ private fun MailDetailContent(
                         borderColor = if (entry.hasUnclaimedRewards) UiBorderGoldSoft else UiBorderSubtle,
                         borderWidth = 0.9.dp
                     )
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.mail_attachments_header),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.6.sp,
-                            shadow = null
-                        ),
-                        color = DragonGold
-                    )
+                Box(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     MailRewardChips(reward = attachment)
                 }
 
@@ -594,18 +599,18 @@ private fun MailDetailContent(
                     DragonGoldActionButton(
                         label = stringResource(R.string.mail_claim_individual),
                         icon = PixelHudIconKind.GIFT,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         tag = "mail_individual_claim_button",
                         onClick = onClaim,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .width(116.dp)
                             .height(48.dp)
                     )
                 } else {
                     DisabledStatusButton(
                         label = stringResource(R.string.mail_rewards_claimed),
                         tag = "mail_individual_claim_button",
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.width(116.dp)
                     )
                 }
             }
@@ -679,7 +684,9 @@ private fun MailDeleteConfirmDialog(
                 fontSize = 11.5.sp,
                 tag = "mail_delete_cancel_button",
                 onClick = onCancel,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
             )
             DragonTacticalButton(
                 label = stringResource(R.string.mail_delete),
@@ -690,7 +697,9 @@ private fun MailDeleteConfirmDialog(
                 fontSize = 11.5.sp,
                 tag = "mail_delete_confirm_button",
                 onClick = onConfirmDelete,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
             )
         }
     }

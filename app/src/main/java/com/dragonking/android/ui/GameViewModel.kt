@@ -15,6 +15,10 @@ import com.dragonking.android.core.MainLoadingUiState
 import com.dragonking.android.core.StartupAndLoadingCoordinator
 import com.dragonking.android.core.StartupBannerUiState
 import com.dragonking.android.core.StartupTimingConfig
+import com.dragonking.android.entities.bosses.AndroidAssetBossPathResolver
+import com.dragonking.android.entities.bosses.BossAssetPathResolver
+import com.dragonking.android.entities.bosses.CompositeBossAssetPathResolver
+import com.dragonking.android.entities.bosses.WorkspaceFileBossPathResolver
 import com.dragonking.android.entities.dragons.reddragon.VoxelDragonRasterizer
 import com.dragonking.android.graphics.CompatibilityEvaluation
 import com.dragonking.android.graphics.DeviceCapabilityDetector
@@ -129,7 +133,15 @@ class GameViewModel(
     private val loadingHooks: LoadingExecutionHooks = DefaultLoadingExecutionHooks
 ) {
     private val appContextOrNull: Context? = appContext?.applicationContext
-    val engine = GameEngine()
+    private val bossAssetResolver: BossAssetPathResolver = appContextOrNull?.assets?.let { assets ->
+        CompositeBossAssetPathResolver(
+            listOf(
+                AndroidAssetBossPathResolver(assets),
+                WorkspaceFileBossPathResolver()
+            )
+        )
+    } ?: WorkspaceFileBossPathResolver()
+    val engine = GameEngine(bossAssetResolver = bossAssetResolver)
     val renderer = PixelRenderer()
     val framePerformanceMonitor = FramePerformanceMonitor()
     private val soundPlayer = RetroSoundPlayer()
@@ -141,7 +153,8 @@ class GameViewModel(
         settingsRepository = settingsRepository,
         playerDataRepository = playerDataRepository,
         workerDispatcher = workerDispatcher,
-        hooks = loadingHooks
+        hooks = loadingHooks,
+        bossAssetResolver = bossAssetResolver
     )
     private var startupJob: Job? = null
     private var levelLoadJob: Job? = null
@@ -501,6 +514,61 @@ class GameViewModel(
                 is GameplayEvent.BrazierLit -> {
                     braziersDelta++
                     soundPlayer.play(SoundCue.ENVIRONMENT)
+                }
+                is GameplayEvent.HiddenPassageOpened -> {
+                    soundPlayer.play(SoundCue.CRATE_BURN)
+                }
+                is GameplayEvent.SwitchActivated -> {
+                    soundPlayer.play(SoundCue.ENVIRONMENT)
+                    haptics.trigger(VibrationEventId.REWARD_COLLECTED, vib)
+                }
+                is GameplayEvent.PlatformCollapsed -> {
+                    soundPlayer.play(SoundCue.LANDING)
+                }
+                is GameplayEvent.EliteDefeated -> {
+                    soundPlayer.play(SoundCue.VICTORY)
+                    haptics.trigger(VibrationEventId.ENEMY_DEFEATED, vib)
+                }
+                is GameplayEvent.BossAwakened -> {
+                    soundPlayer.play(SoundCue.BOSS_ROAR)
+                    haptics.trigger(VibrationEventId.ENEMY_DEFEATED, vib)
+                }
+                is GameplayEvent.BossPhaseChanged -> {
+                    soundPlayer.play(SoundCue.BOSS_ROAR)
+                    haptics.trigger(VibrationEventId.ENEMY_DEFEATED, vib)
+                }
+                is GameplayEvent.BossDefeated -> {
+                    enemiesDelta++
+                    coinsDelta += ev.coins
+                    soundPlayer.play(SoundCue.VICTORY)
+                    haptics.trigger(VibrationEventId.LEVEL_COMPLETED, vib)
+                    if (ev.gems > 0) {
+                        updateProgression { state ->
+                            state.copy(wallet = state.wallet.copy(gems = state.wallet.gems + ev.gems))
+                        }
+                    }
+                }
+                is GameplayEvent.ObjectDamaged -> {
+                    soundPlayer.play(SoundCue.CRACK_BREAK)
+                }
+                is GameplayEvent.ObjectDestroyed -> {
+                    soundPlayer.play(SoundCue.CRACK_BREAK)
+                    haptics.trigger(VibrationEventId.LANDING, vib)
+                }
+                is GameplayEvent.TrapTriggered -> {
+                    soundPlayer.play(SoundCue.TRAP_TRIGGER)
+                }
+                is GameplayEvent.WindGustStarted -> {
+                    soundPlayer.play(SoundCue.WIND_GUST)
+                }
+                is GameplayEvent.SplashEntered -> {
+                    soundPlayer.play(SoundCue.SPLASH)
+                }
+                is GameplayEvent.EnvironmentalRumble -> {
+                    soundPlayer.play(SoundCue.RUMBLE)
+                    if (ev.strength >= 2.2f) {
+                        haptics.trigger(VibrationEventId.TAKING_DAMAGE, vib)
+                    }
                 }
                 is GameplayEvent.CheckpointActivated -> {
                     soundPlayer.play(SoundCue.ENVIRONMENT)
@@ -886,6 +954,7 @@ class GameViewModel(
 
     private fun applyRuntimeSettings(s: GameSettings, persist: Boolean) {
         _soundEnabled.value = s.sound.masterEnabled
+        engine.graphicsQuality = s.graphics.quality
         renderer.viewDistance = s.controls.viewDistance
         renderer.graphicsSettings = s.graphics
         refreshCompatibilityEvaluation()

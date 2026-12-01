@@ -195,43 +195,43 @@
     <string name="characters_close">Close Characters</string>
     <string name="characters_drag_rotate_hint">DRAG TO ROTATE 360°</string>
     <string name="characters_stats_header">CHARACTER STATISTICS</string>
-    <string name="characters_skills_header">SKILLS (%1$d / %2$d UNLOCKED)</string>
+    <string name="characters_skills_header">SKILLS (%1$d/%2$d)</string>
     <string name="characters_upgrade_header">PROGRESSION</string>
-    <string name="characters_upgrade_lv2">UPGRADE TO LEVEL 2</string>
-    <string name="characters_upgrade_lv3">UPGRADE TO LEVEL 3</string>
-    <string name="characters_upgrade_unavailable_tag">UNAVAILABLE</string>
-    <string name="characters_upgrade_unavailable_note">Character upgrade system is not yet implemented.</string>
-    <string name="characters_max_level">MAX LEVEL REACHED (3/3)</string>
+    <string name="characters_upgrade_lv2">UPGRADE • LV. 2</string>
+    <string name="characters_upgrade_lv3">UPGRADE • LV. 3</string>
+    <string name="characters_upgrade_unavailable_tag">LOCKED</string>
+    <string name="characters_upgrade_unavailable_note">Coming soon</string>
+    <string name="characters_max_level">MAX LEVEL (3/3)</string>
     <string name="characters_equip">EQUIP</string>
     <string name="characters_equipped">EQUIPPED</string>
     <string name="inventory_title">INVENTORY</string>
     <string name="inventory_close">Close Inventory</string>
-    <string name="inventory_select_item_hint">Select an item to view details</string>
+    <string name="inventory_select_item_hint">Select an item</string>
     <string name="inventory_empty_title">NO %1$s</string>
-    <string name="inventory_empty_body">No items are currently unlocked in this category.</string>
-    <string name="inventory_non_equipable">NON-EQUIPPABLE ITEM</string>
-    <string name="inventory_incompatible">INCOMPATIBLE WITH ACTIVE CHARACTER</string>
+    <string name="inventory_empty_body">No unlocked items in this category.</string>
+    <string name="inventory_non_equipable">CURRENCY</string>
+    <string name="inventory_incompatible">INCOMPATIBLE</string>
     <string name="inventory_equip">EQUIP</string>
     <string name="inventory_unequip">UNEQUIP</string>
     <string name="events_title">EVENTS</string>
     <string name="events_close">Close Events</string>
-    <string name="events_view_details">VIEW DETAILS</string>
+    <string name="events_view_details">DETAILS</string>
     <string name="events_daily_login_title">DAILY LOGIN • DAY %1$d</string>
     <string name="events_daily_reset_hint">Resets daily at 00:00 local time</string>
     <string name="events_daily_missions_header">DAILY MISSIONS</string>
     <string name="events_claim">CLAIM</string>
     <string name="events_claimed">CLAIMED</string>
     <string name="events_in_progress">IN PROGRESS</string>
-    <string name="events_read_more">READ MORE</string>
-    <string name="events_back_to_news">BACK TO NEWS</string>
-    <string name="mail_title">SYSTEM MAIL</string>
+    <string name="events_read_more">READ</string>
+    <string name="events_back_to_news">BACK</string>
+    <string name="mail_title">MAIL</string>
     <string name="mail_close">Close Mail</string>
-    <string name="mail_empty_inbox">No official messages in your mailbox.</string>
-    <string name="mail_no_message_selected">Select a message to read</string>
+    <string name="mail_empty_inbox">Mailbox is empty.</string>
+    <string name="mail_no_message_selected">Select a message</string>
     <string name="mail_content_header">MESSAGE</string>
     <string name="mail_delete">DELETE</string>
     <string name="mail_claim_all">CLAIM ALL</string>
-    <string name="mail_attachments_header">REWARD ATTACHMENTS</string>
+    <string name="mail_attachments_header">REWARDS</string>
     <string name="mail_claim_individual">CLAIM</string>
     <string name="mail_rewards_claimed">CLAIMED</string>
     <string name="mail_delete_confirm_title">DELETE MESSAGE?</string>
@@ -285,4 +285,16 @@
     <string name="guest_create_submit">CREATE GUEST ACCOUNT</string>
     <string name="guest_create_back">BACK</string>
     <string name="guest_privacy_note">Saved locally on this device. No network connection required.</string>
+
+    <!-- Level 3: The Forsaken Citadel -->
+    <string name="boss_citadel_warden">CITADEL WARDEN</string>
+    <string name="goal_locked_elite_hint">DEFEAT CITADEL WARDEN TO UNLOCK GOLDEN GATE</string>
+
+    <!-- Level 4: The Shattered Abyss & VORAK -->
+    <string name="boss_vorak_name">VORAK</string>
+    <string name="goal_locked_boss_hint">DEFEAT VORAK TO UNLOCK GOLDEN GATE</string>
+    <string name="hud_oxygen_label">O2</string>
+    <string name="hud_gliding_badge">GLIDING</string>
+    <string name="hud_freefall_badge">FREEFALL</string>
+    <string name="hud_wind_warning">STORM GUST</string>
 </resources>

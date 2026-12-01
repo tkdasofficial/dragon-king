@@ -1,6 +1,8 @@
 package com.dragonking.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -143,8 +145,8 @@ fun CharactersPage(
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             val vpW = maxWidth
-            val leftGridWidth = (vpW * 0.29f).coerceIn(204.dp, 280.dp)
-            val rightDetailsWidth = (vpW * 0.38f).coerceIn(270.dp, 368.dp)
+            val leftGridWidth = (vpW * 0.27f).coerceIn(196.dp, 260.dp)
+            val rightDetailsWidth = (vpW * 0.36f).coerceIn(260.dp, 344.dp)
 
             Row(
                 modifier = Modifier.fillMaxSize(),
@@ -163,11 +165,13 @@ fun CharactersPage(
                             borderColor = UiBorderGoldSoft,
                             borderWidth = 1.dp
                         )
-                        .padding(12.dp)
-                        .testTag("characters_selection_panel"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .testTag("characters_selection_panel")
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -184,7 +188,8 @@ fun CharactersPage(
                                 fontSize = 13.5.sp,
                                 letterSpacing = 0.9.sp
                             ),
-                            color = DragonGold
+                            color = DragonGold,
+                            maxLines = 1
                         )
                     }
 
@@ -195,16 +200,15 @@ fun CharactersPage(
                             .background(Color(0x40D8B154))
                     )
 
-                    // Two cards per row (clean empty second slot preserved for future dragons)
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .padding(12.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val rows = characters.chunked(2)
-                        rows.forEach { rowItems ->
+                        characters.chunked(2).forEach { rowItems ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -230,40 +234,10 @@ fun CharactersPage(
                     }
                 }
 
-                // CENTER-RIGHT: Open Live 3D/2.5D Dragon Preview Stage
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .padding(bottom = 8.dp),
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .dragonGlassPanel(
-                                cornerRadius = 0.dp,
-                                topColor = Color(0x99121723),
-                                bottomColor = Color(0xAA0A0E16),
-                                borderColor = UiBorderSubtle,
-                                borderWidth = 0.8.dp
-                            )
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.characters_drag_rotate_hint),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontSize = 9.5.sp,
-                                letterSpacing = 0.5.sp,
-                                shadow = null
-                            ),
-                            color = UiTextSecondary,
-                            maxLines = 1
-                        )
-                    }
-                }
+                // CENTER: Unobstructed 3D Dragon Preview Stage
+                Spacer(modifier = Modifier.weight(1f))
 
-                // FAR-RIGHT: Character Information, Skills, Progression & Equip Button
+                // FAR-RIGHT: Clean Character Stats, Skills, Upgrade & Equip CTA
                 Column(
                     modifier = Modifier
                         .width(rightDetailsWidth)
@@ -275,66 +249,56 @@ fun CharactersPage(
                             borderColor = UiBorderGoldSoft,
                             borderWidth = 1.dp
                         )
-                        .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 12.dp)
                         .testTag("characters_details_panel")
                 ) {
-                    // Top Identity Header + Close Button
+                    // Header matched cleanly to Left Panel 48dp height
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .padding(start = 14.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = selectedCharacter.name.uppercase(),
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontFamily = HudBodyFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
+                                    fontSize = 14.5.sp,
                                     letterSpacing = 0.8.sp
                                 ),
                                 color = UiTextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("character_detail_name")
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .testTag("character_detail_name")
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RectangleShape)
+                                    .background(Color(0xD90E1A14))
+                                    .border(0.8.dp, McXpGreen.copy(alpha = 0.65f), RectangleShape)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RectangleShape)
-                                        .background(Color(0xD90E1A14))
-                                        .border(0.9.dp, McXpGreen.copy(alpha = 0.65f), RectangleShape)
-                                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "LEVEL $currentLevel",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = HudBodyFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 9.5.sp,
-                                            letterSpacing = 0.4.sp,
-                                            shadow = null
-                                        ),
-                                        color = McXpGreen,
-                                        modifier = Modifier.testTag("character_detail_level")
-                                    )
-                                }
                                 Text(
-                                    text = selectedCharacter.title,
+                                    text = "LV. $currentLevel",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HudBodyFontFamily,
-                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = 0.4.sp,
                                         shadow = null
                                     ),
-                                    color = DragonGold,
+                                    color = McXpGreen,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    modifier = Modifier.testTag("character_detail_level")
                                 )
                             }
                         }
@@ -355,18 +319,16 @@ fun CharactersPage(
                             .background(Color(0x40D8B154))
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Scrollable Middle Details: Stats, 3 Skill Slots, Upgrade Interface
+                    // Compact, Perfectly Aligned Details Body
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // A. Actual Current Character Statistics
-                        CharacterSectionTitle(text = stringResource(R.string.characters_stats_header))
+                        // A. 4-Column Stat Strip
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -397,47 +359,48 @@ fun CharactersPage(
                             )
                         }
 
-                        // B. Skills (Max 3 Slots)
-                        CharacterSectionTitle(
-                            text = stringResource(
-                                R.string.characters_skills_header,
-                                selectedCharacter.skills.count { it.isUnlockedAt(currentLevel) },
-                                selectedCharacter.skills.size
-                            )
-                        )
+                        // B. Concise Skills List (Max 3 Slots)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = stringResource(
+                                    R.string.characters_skills_header,
+                                    selectedCharacter.skills.count { it.isUnlockedAt(currentLevel) },
+                                    selectedCharacter.skills.size
+                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = HudBodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.7.sp,
+                                    shadow = null
+                                ),
+                                color = DragonGold,
+                                maxLines = 1
+                            )
+
                             selectedCharacter.skills.forEach { skill ->
-                                val unlocked = skill.isUnlockedAt(currentLevel)
                                 CharacterSkillRow(
                                     skillName = skill.name,
-                                    description = skill.description,
                                     unlockLevel = skill.unlockLevel,
-                                    unlocked = unlocked
+                                    unlocked = skill.isUnlockedAt(currentLevel)
                                 )
                             }
                         }
 
-                        // C. Character Progression / Upgrade Section
-                        CharacterSectionTitle(text = stringResource(R.string.characters_upgrade_header))
-                        CharacterUpgradeSection(
+                        // C. Sleek Single-Row Upgrade Status
+                        CharacterUpgradeRow(
                             currentLevel = currentLevel,
                             maxLevel = selectedCharacter.maxLevel,
-                            nextBonusSummary = when (currentLevel) {
-                                1 -> selectedCharacter.level2BonusSummary
-                                2 -> selectedCharacter.level3BonusSummary
-                                else -> ""
-                            },
                             showUnavailableNotice = upgradeUnavailableNotice,
-                            onUpgradeAttempt = { upgradeUnavailableNotice = true }
+                            onUpgradeAttempt = { upgradeUnavailableNotice = !upgradeUnavailableNotice }
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Bottom-Right Equip Action
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                    // Bottom Equip CTA
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
                     ) {
                         if (isEquipped) {
                             DragonTacticalButton(
@@ -484,9 +447,9 @@ private fun CharacterSelectionCard(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by androidx.compose.animation.core.animateFloatAsState(
+    val scale by animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(80),
+        animationSpec = tween(80),
         label = "char_card_scale"
     )
 
@@ -515,7 +478,6 @@ private fun CharacterSelectionCard(
             )
             .testTag("character_card_${character.id}")
     ) {
-        // Prominent 3D voxel Red Dragon portrait
         RedDragonVoxelPortrait(
             graphicsSettings = graphicsSettings,
             modifier = Modifier
@@ -523,7 +485,6 @@ private fun CharacterSelectionCard(
                 .padding(bottom = 14.dp, top = 2.dp)
         )
 
-        // Minimal clean name strip at bottom of 16:9 card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -553,22 +514,6 @@ private fun CharacterSelectionCard(
 }
 
 @Composable
-private fun CharacterSectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontFamily = HudBodyFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-            letterSpacing = 0.7.sp,
-            shadow = null
-        ),
-        color = DragonGold,
-        maxLines = 1
-    )
-}
-
-@Composable
 private fun CharacterStatTile(
     label: String,
     value: String,
@@ -577,6 +522,7 @@ private fun CharacterStatTile(
 ) {
     Column(
         modifier = modifier
+            .height(48.dp)
             .dragonGlassPanel(
                 cornerRadius = 0.dp,
                 topColor = UiGlassCard,
@@ -584,9 +530,9 @@ private fun CharacterStatTile(
                 borderColor = UiBorderSubtle,
                 borderWidth = 0.8.dp
             )
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.Center
     ) {
         Text(
             text = value,
@@ -599,6 +545,7 @@ private fun CharacterStatTile(
             color = accentColor,
             maxLines = 1
         )
+        Spacer(modifier = Modifier.height(1.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
@@ -616,13 +563,13 @@ private fun CharacterStatTile(
 @Composable
 private fun CharacterSkillRow(
     skillName: String,
-    description: String,
     unlockLevel: Int,
     unlocked: Boolean
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(36.dp)
             .dragonGlassPanel(
                 cornerRadius = 0.dp,
                 topColor = if (unlocked) Color(0xCC1A2538) else Color(0x99111520),
@@ -630,15 +577,15 @@ private fun CharacterSkillRow(
                 borderColor = if (unlocked) UiBorderGoldSoft else UiBorderSubtle,
                 borderWidth = 0.8.dp
             )
-            .padding(horizontal = 9.dp, vertical = 7.dp),
+            .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(22.dp)
                 .background(
-                    if (unlocked) Color(0x28FFB300) else Color(0x22FFFFFF),
+                    if (unlocked) Color(0x28FFB300) else Color(0x18FFFFFF),
                     RectangleShape
                 )
                 .border(
@@ -651,163 +598,131 @@ private fun CharacterSkillRow(
             PixelHudIcon(
                 kind = if (unlocked) PixelHudIconKind.FLAME else PixelHudIconKind.LOCK,
                 tint = if (unlocked) DragonAmber else UiTextMuted,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(12.dp)
             )
         }
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = skillName,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        shadow = null
-                    ),
-                    color = if (unlocked) UiTextPrimary else UiTextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (unlocked) "UNLOCKED" else "LV. $unlockLevel",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
-                        shadow = null
-                    ),
-                    color = if (unlocked) McXpGreen else UiTextMuted
-                )
-            }
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
-                    shadow = null
-                ),
-                color = if (unlocked) UiTextSecondary else UiTextMuted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = skillName,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                shadow = null
+            ),
+            color = if (unlocked) UiTextPrimary else UiTextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+
+        Text(
+            text = if (unlocked) "ACTIVE" else "LV. $unlockLevel",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.sp,
+                letterSpacing = 0.4.sp,
+                shadow = null
+            ),
+            color = if (unlocked) McXpGreen else UiTextMuted,
+            maxLines = 1
+        )
     }
 }
 
 @Composable
-private fun CharacterUpgradeSection(
+private fun CharacterUpgradeRow(
     currentLevel: Int,
     maxLevel: Int,
-    nextBonusSummary: String,
     showUnavailableNotice: Boolean,
     onUpgradeAttempt: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .dragonGlassPanel(
-                cornerRadius = 0.dp,
-                topColor = UiGlassCard,
-                bottomColor = UiGlassInset,
-                borderColor = UiBorderSubtle,
-                borderWidth = 0.8.dp
-            )
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        if (currentLevel < maxLevel) {
-            val targetLevel = currentLevel + 1
-            val buttonLabel = if (targetLevel == 2) {
-                stringResource(R.string.characters_upgrade_lv2)
-            } else {
-                stringResource(R.string.characters_upgrade_lv3)
-            }
+    if (currentLevel < maxLevel) {
+        val targetLevel = currentLevel + 1
+        val buttonLabel = if (targetLevel == 2) {
+            stringResource(R.string.characters_upgrade_lv2)
+        } else {
+            stringResource(R.string.characters_upgrade_lv3)
+        }
+        val statusLabel = if (showUnavailableNotice) {
+            stringResource(R.string.characters_upgrade_unavailable_note).uppercase()
+        } else {
+            stringResource(R.string.characters_upgrade_unavailable_tag)
+        }
 
-            Text(
-                text = nextBonusSummary,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontSize = 10.sp,
-                    lineHeight = 13.5.sp,
-                    shadow = null
-                ),
-                color = UiTextSecondary
-            )
-
-            // Unavailable upgrade action button (honestly labeled, no fake economy)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = Color(0xCC1B212E),
+                    bottomColor = Color(0xCC121620),
+                    borderColor = UiBorderSubtle,
+                    borderWidth = 0.9.dp
+                )
+                .clickable(onClick = onUpgradeAttempt)
+                .padding(horizontal = 12.dp)
+                .testTag("character_upgrade_lv${targetLevel}_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .dragonGlassPanel(
-                        cornerRadius = 0.dp,
-                        topColor = Color(0xCC1E2430),
-                        bottomColor = Color(0xCC141821),
-                        borderColor = UiBorderSubtle,
-                        borderWidth = 0.9.dp
-                    )
-                    .clickable(onClick = onUpgradeAttempt)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("character_upgrade_lv${targetLevel}_button"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PixelHudIcon(
-                        kind = PixelHudIconKind.LOCK,
-                        tint = UiTextMuted,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = buttonLabel,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
-                            letterSpacing = 0.5.sp,
-                            shadow = null
-                        ),
-                        color = UiTextMuted
-                    )
-                }
+                PixelHudIcon(
+                    kind = PixelHudIconKind.LOCK,
+                    tint = UiTextMuted,
+                    modifier = Modifier.size(14.dp)
+                )
                 Text(
-                    text = stringResource(R.string.characters_upgrade_unavailable_tag),
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    text = buttonLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.5.sp,
                         shadow = null
                     ),
-                    color = DragonAmber
+                    color = UiTextSecondary,
+                    maxLines = 1
                 )
             }
-
-            if (showUnavailableNotice) {
-                Text(
-                    text = stringResource(R.string.characters_upgrade_unavailable_note),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontSize = 9.5.sp,
-                        lineHeight = 13.sp,
-                        shadow = null
-                    ),
-                    color = DragonAmber,
-                    modifier = Modifier.testTag("character_upgrade_unavailable_note")
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp,
+                    letterSpacing = 0.4.sp,
+                    shadow = null
+                ),
+                color = DragonAmber,
+                maxLines = 1,
+                modifier = if (showUnavailableNotice) {
+                    Modifier.testTag("character_upgrade_unavailable_note")
+                } else {
+                    Modifier
+                }
+            )
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = UiGlassCard,
+                    bottomColor = UiGlassInset,
+                    borderColor = UiBorderSubtle,
+                    borderWidth = 0.8.dp
                 )
-            }
-        } else {
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
             Text(
                 text = stringResource(R.string.characters_max_level),
                 style = MaterialTheme.typography.labelLarge.copy(
@@ -816,7 +731,8 @@ private fun CharacterUpgradeSection(
                     fontSize = 11.sp,
                     shadow = null
                 ),
-                color = McXpGreen
+                color = McXpGreen,
+                maxLines = 1
             )
         }
     }

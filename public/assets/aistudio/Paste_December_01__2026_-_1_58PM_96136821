@@ -1,0 +1,873 @@
+DRAGON KING — LEVEL 4 COMPLETE IMPLEMENTATION
+
+Level Name: THE SHATTERED ABYSS
+
+Task: Fully design, implement, integrate, optimize, and validate Level 4 of Dragon King, including its complete map, vertical traversal, complex obstacles, traps, enemies, checkpoints, environmental mechanics, final Boss Arena, and VORAK Boss encounter.
+
+Level 4 must be significantly more complex, longer, harder, and more varied than Level 3. Do not simply extend a straight horizontal platforming path. Build a large, interconnected 2.5D environment with substantial vertical exploration, multiple routes, dangerous drops, climbing sections, underwater traversal, gliding, complex traps, and a mandatory final Boss battle.
+
+The objective is to make Level 4 feel like a major progression milestone in Dragon King.
+
+---
+
+1. FIRST: INSPECT THE EXISTING PROJECT
+
+Before implementation:
+
+- Inspect the existing game architecture and current Level 1, Level 2, and Level 3 implementations.
+- Understand the existing 12-row map/grid system, tile dimensions, camera behavior, physics, collision handling, enemy systems, checkpoint system, rendering pipeline, and level loading architecture.
+- Reuse existing shared gameplay systems wherever possible.
+- Extend the shared engine properly if new mechanics require additional functionality.
+- Do not create isolated temporary implementations that will cause problems in future levels.
+- Preserve all existing levels and their layouts, gameplay behavior, and performance optimizations.
+
+Level 1, Level 2, and Level 3 must remain fully functional after Level 4 is added.
+
+2. LEVEL SIZE AND WORLD STRUCTURE
+
+Target specifications:
+
+- Total traversable route length: approximately 6,500–7,500 pixels.
+- Vertical elevation range: approximately 1,800–2,200 pixels.
+- Seven major sections.
+- Five checkpoints.
+- Approximately 25–30 regular enemy placements.
+- One final Boss encounter: VORAK.
+- Difficulty: EXTREME.
+
+These are design targets, not reasons to force an incompatible map structure. Adapt dimensions to the existing engine while preserving the intended scale and complexity.
+
+IMPORTANT MAP REQUIREMENTS:
+
+- Do not make the entire level a straight horizontal path.
+- Create substantial upward and downward exploration.
+- Include multiple interconnected elevations.
+- Add tall towers, deep underground chambers, enormous vertical drops, suspended platforms, narrow passages, and floating structures.
+- Include optional routes, hidden passages, secret areas, and risk/reward paths.
+- Some routes should reconnect to the main route.
+- Ensure that all required progression routes remain accessible.
+- Avoid dead ends that permanently trap the player.
+- The camera must follow both horizontal and vertical player movement smoothly.
+- The world must maintain consistent collision and physics across different elevations.
+
+3. COMPLETE LEVEL MAP — SEVEN SECTIONS
+
+SECTION 1: FORSAKEN ENTRANCE
+
+Purpose: Introduce the dangerous environment and establish the atmosphere.
+
+Environment:
+
+- An enormous ruined fortress entrance.
+- Dark stone structures and broken architecture.
+- Distant crimson energy.
+- Stormy skies, lightning, fog, smoke, and atmospheric particles.
+- Deep chasms visible beneath broken structures.
+
+Gameplay:
+
+- Begin with a relatively straightforward path.
+- Gradually introduce broken floors, gaps, small platforms, and environmental hazards.
+- Add enemy ambush positions.
+- Introduce the first basic traps.
+- Include a few optional exploration paths.
+
+Obstacles:
+
+- Broken stone floors.
+- Ground spikes.
+- Small collapsing platforms.
+- Hidden enemy ambushes.
+- Falling debris.
+- Narrow passages.
+
+Enemies: Approximately 3–4 placements.
+
+SECTION 2: THE VERTICAL RUINS
+
+Purpose: Introduce major vertical platforming.
+
+This section must be significantly different from conventional horizontal platforming.
+
+Environment:
+
+- Enormous ruined towers.
+- Extremely tall stone walls.
+- Broken staircases.
+- Suspended platforms.
+- Deep vertical gaps.
+- Ruined structures extending far above the player's starting elevation.
+
+Gameplay:
+
+- The player must climb through multiple levels of stairs and platforms.
+- Create several distinct upward routes.
+- Include moving platforms that transport the player vertically.
+- Add narrow ledges and difficult jumps.
+- Some staircases must be broken, requiring the player to jump between separated sections.
+- Include routes that temporarily descend before continuing upward.
+- Create a checkpoint after completing the main vertical challenge.
+
+Obstacles:
+
+- Broken staircases.
+- Narrow ledges.
+- Vertical moving platforms.
+- Collapsing platforms.
+- Wall-mounted hazards.
+- Falling rocks.
+- Large gaps between platforms.
+
+Enemies: Approximately 4–5 placements.
+
+IMPORTANT:
+The camera must smoothly track vertical movement. Do not simulate vertical progression by simply moving the character inside a fixed horizontal camera.
+
+SECTION 3: THE VOIDFALL
+
+Purpose: Create a dramatic high-altitude freefall challenge.
+
+The player reaches an extremely high structure where the normal path ends. Progress requires jumping into a massive abyss.
+
+Environment:
+
+- A gigantic bottomless-looking void.
+- Floating ruins and broken stone islands.
+- Dark storm clouds.
+- Crimson energy formations.
+- Distant structures at different elevations.
+
+Gameplay:
+
+- The player must perform a long controlled fall.
+- Allow horizontal directional control during freefall.
+- Place multiple floating platforms at different heights.
+- Require mid-air adjustments to reach safe landing areas.
+- Include optional floating routes with additional rewards.
+- Some platforms may collapse after landing.
+- Provide a lower recovery route if the player misses certain optional platforms.
+- Make the final landing area challenging but fair.
+
+Obstacles:
+
+- Floating obstacles.
+- Falling debris.
+- Moving airborne platforms.
+- Narrow landing zones.
+- Dangerous energy barriers.
+- Air currents.
+- Long-distance jumps between floating structures.
+
+Checkpoint: Place a checkpoint after successful completion of the major fall sequence.
+
+IMPORTANT:
+Freefall must use real movement and physics, not a scripted visual animation that removes player control.
+
+SECTION 4: THE DROWNED DEPTHS
+
+Purpose: Introduce underwater exploration and swimming.
+
+Environment:
+
+- A massive underground flooded temple.
+- Ancient submerged architecture.
+- Dark water and limited visibility.
+- Broken pillars, underwater tunnels, and submerged chambers.
+- Dangerous aquatic environmental details.
+
+Gameplay:
+
+- Implement actual underwater swimming controls.
+- Allow the player to move vertically and horizontally underwater.
+- Create underwater routes and hidden passages.
+- Include sections where the player must alternate between underwater movement and normal platforming.
+- Introduce changing water levels.
+- Include air pockets or breathing/rest areas.
+- Provide clear underwater entry and exit points.
+- Add a checkpoint after the major underwater traversal challenge.
+
+Obstacles:
+
+- Submerged spikes.
+- Rotating underwater hazards.
+- Narrow underwater passages.
+- Moving barriers.
+- Water currents.
+- Collapsing underwater structures.
+- Environmental enemies or hazards where supported.
+
+Swimming must be a functional gameplay mechanic, not merely a visual water effect.
+
+If an oxygen or breathing system is introduced, it must be fair, readable, and properly integrated with the HUD. Do not make it unnecessarily punishing.
+
+SECTION 5: THE TORTURE MECHANISM
+
+Purpose: Deliver the most complex trap-focused section.
+
+Environment:
+
+- A gigantic ancient mechanical fortress.
+- Massive gears, chains, crushing mechanisms, and moving structures.
+- Dark industrial architecture.
+- Crimson-lit mechanisms and dangerous machinery.
+
+Gameplay:
+
+- Require observation, timing, and precise movement.
+- Introduce multiple traps that interact with each other.
+- Create sequences where the player must understand the timing of different mechanisms.
+- Include switches, pressure plates, and mechanisms that activate doors or platforms.
+- Some traps should require the player to wait for a safe opening.
+- Others should require fast reactions and carefully timed jumps.
+- Include alternative routes around certain trap sequences.
+
+Obstacles and traps:
+
+1. False Floors: Floors that collapse after the player steps on them.
+2. Timed Crushers: Heavy structures that rapidly move downward.
+3. Hidden Blades: Blades concealed inside walls or floors.
+4. Pressure Plates: Trigger traps or activate mechanisms.
+5. Collapsing Bridges: Bridges that progressively break.
+6. Chain Traps: Moving chains that obstruct or endanger the player.
+7. Falling Rocks: Rocks triggered by environmental mechanisms.
+8. Moving Walls: Walls that close passages or create timed escape challenges.
+9. Rotating Blades: Rotating mechanical hazards.
+10. Timed Doors: Doors that open for a limited duration.
+11. Moving Platforms: Platforms controlled by mechanical systems.
+12. Multi-Stage Traps: Several hazards activated through a single mechanism.
+
+TRAP IDENTIFICATION RULE:
+
+Traps must have subtle but recognizable visual indicators.
+
+Examples:
+
+- Small cracks in suspicious floors.
+- Slight mechanical movement before activation.
+- Shadows of concealed blades.
+- Pressure plates with distinctive shapes.
+- Chains that appear connected to moving mechanisms.
+- Dust or particles falling from unstable structures.
+- Unusual markings near dangerous areas.
+
+Experienced players should be able to recognize these indicators. New players may initially miss them, but traps must never cause completely unavoidable or invisible unfair damage.
+
+Checkpoint: Place a checkpoint after completing this section.
+
+SECTION 6: ASCENSION OF THE ABYSS
+
+Purpose: Create the largest and most demanding vertical traversal section.
+
+The player must climb toward an enormous fortress located at an extreme elevation.
+
+Environment:
+
+- Massive suspended ruins.
+- Extremely tall towers.
+- Broken bridges between distant structures.
+- Floating stone formations.
+- Powerful atmospheric wind.
+- Dark clouds and distant crimson energy.
+
+Gameplay:
+
+- Build multiple vertical climbing sequences.
+- Include several different staircases and platform arrangements.
+- Require long jumps between suspended structures.
+- Add moving platforms and collapsing bridges.
+- Introduce strong wind currents that influence airborne movement.
+- Include controlled gliding or flying sections.
+- Allow the player to choose between different upward routes.
+- Some paths should temporarily descend before reaching higher structures.
+- Include secret areas and optional reward paths.
+- Add a final checkpoint before the Boss Arena.
+
+Obstacles:
+
+- Strong wind currents.
+- Long-distance jumps.
+- Suspended platforms.
+- Collapsing bridges.
+- Falling rocks.
+- Moving aerial hazards.
+- Rotating obstacles.
+- Narrow high-altitude pathways.
+- Timed platform sequences.
+
+GLIDING / FLIGHT:
+
+Implement a functional gliding or controlled flight mechanic for designated sections.
+
+- The player must retain directional control.
+- Flight must have consistent physics.
+- Wind should influence movement where appropriate.
+- The player must be able to land safely on designated platforms.
+- Do not make flight permanently available if it would undermine normal platforming difficulty.
+
+SECTION 7: THE ABYSSAL THRONE — FINAL BOSS ARENA
+
+Purpose: Deliver the final encounter of Level 4.
+
+Create a massive, visually intimidating Boss Arena at the end of the level.
+
+Environment:
+
+- A gigantic ruined throne chamber.
+- Dark obsidian architecture.
+- Crimson energy formations.
+- Deep abyssal background.
+- Large stone platforms.
+- Atmospheric fog, particles, and lighting.
+- A dedicated entrance area for VORAK.
+- Enough horizontal and vertical space for the Boss to move and attack.
+
+The Boss Arena platform must be considerably larger than a normal platform.
+
+It must accommodate VORAK's full body, movement, weapon, attack animations, and combat effects without clipping into the environment or exceeding the playable boundaries.
+
+The arena must provide enough space for the player to dodge attacks while keeping the encounter challenging.
+
+4. VORAK — FINAL BOSS INTEGRATION
+
+VORAK is the mandatory final Boss of Level 4.
+
+His assets and source code have already been imported into the project's centralized Boss directory.
+
+Expected organization:
+
+Bosses/
+└── Vorak/
+├── Animations/
+├── Models/
+├── Textures/
+├── Audio/
+├── Config/
+└── ...
+
+Inspect the imported VORAK files and integrate the existing character, animations, and available systems.
+
+Do not unnecessarily recreate or replace the existing Boss model or animations.
+
+Boss Size
+
+- VORAK must be approximately 3–3.5 times taller than the normal player character.
+- His body must have a massive, intimidating silhouette.
+- His weapon must be proportionate to his size.
+- Ensure that all body parts and weapon animations render correctly.
+- The Boss must fit properly inside the expanded Boss Arena.
+- Prevent visual clipping, body intersections, incorrect weapon positioning, and animation alignment problems.
+
+Boss HP — IMPORTANT
+
+VORAK must have approximately 15 times the HP of a standard normal enemy.
+
+Use the existing enemy HP configuration and scaling architecture to determine the correct baseline.
+
+For example:
+
+- Standard normal enemy HP = 1x.
+- VORAK total HP = 15x standard normal enemy HP.
+
+Do not create a separate arbitrary HP system that conflicts with the existing enemy architecture.
+
+Store Boss Properties in VORAK's Own Configuration
+
+VORAK's HP and other Boss-specific properties must be stored in his own dedicated Boss configuration/rules/settings files inside:
+
+"Bosses/Vorak/Config/"
+
+Use the existing project conventions for enemy configuration and adapt them for Bosses.
+
+The configuration should centrally manage:
+
+- Boss ID and name.
+- Maximum HP.
+- Current HP state during combat.
+- Damage values.
+- Attack properties.
+- Movement and attack speeds.
+- Attack cooldowns.
+- Defense and stagger behavior.
+- Phase thresholds.
+- Phase-specific behavior.
+- Animation references.
+- Boss size and collision dimensions.
+- Reward and defeat settings.
+
+Do not hardcode Boss HP, attack damage, or phase rules across unrelated gameplay files.
+
+The Boss configuration must be the authoritative source for VORAK's combat properties.
+
+Future Bosses should be able to use the same centralized Boss architecture with their own configuration.
+
+Three Combat Phases
+
+Divide VORAK's total 15x HP into three distinct combat phases.
+
+- Phase 1: First 5x HP segment.
+- Phase 2: Second 5x HP segment.
+- Phase 3: Final 5x HP segment.
+
+The Boss Health Bar should clearly communicate the three phases.
+
+When a phase ends:
+
+- Trigger the appropriate transition animation.
+- Update the Boss's combat behavior.
+- Change the attack patterns.
+- Preserve the correct remaining HP.
+- Prevent unintended damage during transition animations.
+
+Phase 1 — The Abyssal King
+
+- Heavy hammer attacks.
+- Ground slams.
+- Shockwave attacks.
+- Basic movement and attack combinations.
+- Clearly readable attack preparation animations.
+
+Phase 2 — The Awakened Destroyer
+
+- Increased aggression.
+- Faster attack combinations.
+- Larger shockwaves.
+- Additional area attacks.
+- More dangerous movement patterns.
+- Reduced recovery windows where appropriate.
+
+Phase 3 — The Final Destruction
+
+- Maximum aggression.
+- More complex attack combinations.
+- Stronger environmental pressure.
+- More demanding dodge timing.
+- Limited but fair attack opportunities for the player.
+
+IMPORTANT:
+Do not make VORAK difficult only by increasing damage or attack speed. His attacks must remain readable and avoidable through skillful movement.
+
+Boss Defeat
+
+When VORAK's HP reaches zero:
+
+- Immediately stop all attacks and damage output.
+- Disable his combat AI.
+- Trigger the proper defeat/death animation.
+- Prevent him from returning to an active state.
+- Ensure the death animation completes correctly.
+- Trigger the Boss Defeated event exactly once.
+- Award the appropriate level completion rewards.
+- Activate the final victory entrance only after the defeat sequence is complete.
+
+Prevent duplicate rewards, repeated defeat events, or accidental Boss revival.
+
+5. MANDATORY BOSS DEFEAT AND LEVEL COMPLETION RULE
+
+THIS IS A CRITICAL PROGRESSION REQUIREMENT.
+
+VORAK must be defeated before Level 4 can be completed.
+
+Reaching the final entrance, victory gate, exit checkpoint, or any other end-of-level trigger must NOT complete the level while VORAK is alive.
+
+Required progression:
+
+1. The player completes the first six sections.
+2. The player reaches the final Boss Arena.
+3. VORAK appears and the Boss encounter begins.
+4. The player must defeat VORAK.
+5. VORAK's death sequence completes.
+6. The game confirms that the Boss is permanently defeated for this Level 4 run.
+7. Only then does the final victory entrance become active.
+8. The player enters the activated victory entrance.
+9. The Level 4 victory sequence and rewards are triggered.
+10. Level 5 unlocks according to the existing progression system.
+
+Victory Entrance Rules
+
+- Before VORAK is defeated, the victory entrance must remain inactive and locked.
+- Touching or reaching the entrance while VORAK is alive must not trigger victory.
+- Attempting to cross the entrance before defeating VORAK must not bypass the Boss encounter.
+- The entrance must visually communicate its inactive state.
+- After VORAK is defeated, activate the entrance through the proper progression event.
+- Only entering the activated entrance should trigger normal Level 4 completion.
+
+Implement this using a reliable progression state or event-based condition, not merely a visual lock.
+
+The level completion system must verify the Boss defeat state independently of the player's position.
+
+No alternate route, checkpoint, collision trigger, save-state manipulation, or accidental event should allow the player to bypass VORAK and complete Level 4.
+
+6. ENEMY PLACEMENT AND DIFFICULTY
+
+Use the existing shared enemy system and its available archetypes:
+
+- GUARD
+- SKIRMISHER
+- BRUTE
+- SENTINEL
+
+Target approximately 25–30 regular enemy placements across the first six sections.
+
+Requirements:
+
+- Use varied enemy placements and combinations.
+- Introduce enemies in locations that complement the terrain and obstacles.
+- Create ambush encounters where appropriate.
+- Use vertical and aerial placement where supported.
+- Add enemies near difficult traversal sequences selectively.
+- Do not place enemies in ways that create unavoidable damage.
+- Ensure enemy AI, damage, collision, death, cleanup, and reward behavior remain reliable.
+
+Level 4 should be substantially harder than Level 3, but difficulty must come from combined mechanics, terrain, traps, enemy placement, and timing rather than unfair damage.
+
+7. CHECKPOINT SYSTEM
+
+Implement five checkpoints distributed across the level.
+
+Suggested placement:
+
+1. After The Vertical Ruins.
+2. After The Voidfall.
+3. After The Drowned Depths.
+4. After The Torture Mechanism.
+5. Before The Abyssal Throne.
+
+Requirements:
+
+- Checkpoints must activate only when reached correctly.
+- Death must respawn the player at the most recently activated checkpoint.
+- Preserve appropriate level progress and checkpoint state.
+- Reset local hazards and enemies according to the existing respawn rules.
+- Do not accidentally reset previously completed permanent progression.
+- The Boss encounter must behave consistently after player death and respawn.
+- Prevent checkpoint triggers from bypassing the Boss requirement.
+
+If the player dies during the VORAK encounter, respawn them at the designated pre-Boss checkpoint, with VORAK's encounter state reset according to the existing Boss retry design.
+
+8. MULTIPLE ROUTES AND SECRET AREAS
+
+Create meaningful alternate routes.
+
+Examples:
+
+- High-risk routes with additional coins or rewards.
+- Hidden passages inside ruined structures.
+- Optional floating platforms.
+- Secret underwater passages.
+- Hidden rooms behind mechanical structures.
+- Alternate routes around certain traps.
+- Optional exploration chambers.
+
+Requirements:
+
+- Optional routes must reconnect to the main route.
+- No optional route should permanently block level completion.
+- Rewards must be awarded only once according to the existing reward system.
+- Hidden routes should have subtle visual clues.
+- Do not create inaccessible rewards or impossible jumps.
+
+9. ENVIRONMENT AND HORROR ATMOSPHERE
+
+The entire level must have a dangerous, dark, horror-inspired atmosphere.
+
+Use a consistent visual identity across all seven sections while allowing each section to have its own environmental style.
+
+Visual elements:
+
+- Dark ruins.
+- Massive broken architecture.
+- Deep abyss backgrounds.
+- Crimson glowing energy.
+- Storms and lightning.
+- Fog and smoke.
+- Falling dust and debris.
+- Suspended chains.
+- Damaged mechanical structures.
+- Underwater darkness.
+- Distant mysterious silhouettes.
+
+Lighting:
+
+- Use appropriate dark lighting.
+- Ensure the player, enemies, platforms, and traps remain visible.
+- Do not make important gameplay objects invisible because of darkness.
+- Preserve visual clarity at every graphics preset.
+
+Audio:
+
+- Use appropriate ambient environmental sounds where existing audio systems support them.
+- Add distinct audio cues for trap activation, collapsing platforms, underwater movement, and Boss transitions.
+- Do not make audio mandatory for identifying critical hazards.
+
+10. CAMERA, PHYSICS AND NEW MOVEMENT SYSTEMS
+
+This level requires more advanced traversal than previous levels.
+
+Implement or extend the following systems:
+
+Vertical Camera
+
+- Smooth horizontal and vertical camera tracking.
+- Proper camera boundaries.
+- Stable transitions between different elevations.
+- No sudden camera jumps or incorrect player positioning.
+- Ensure the player remains visible during long falls and climbing.
+
+Freefall
+
+- Real physics-based falling.
+- Directional control during falling.
+- Consistent acceleration and landing behavior.
+- Correct collision detection.
+- Reliable death and recovery handling.
+
+Swimming
+
+- Dedicated underwater movement.
+- Horizontal and vertical control.
+- Appropriate underwater movement physics.
+- Reliable water entry and exit.
+- Correct interaction with submerged obstacles.
+
+Gliding
+
+- Controlled directional movement.
+- Consistent air resistance and wind influence.
+- Proper landing detection.
+- Limited to designated gameplay areas where appropriate.
+
+Environmental Interactions
+
+- Pressure plates.
+- Switches.
+- Doors.
+- Moving platforms.
+- Collapsing platforms.
+- Timed mechanisms.
+- Multi-stage trap activation.
+
+IMPORTANT:
+All gameplay mechanics must remain independent of rendering FPS and graphics quality. A change from 30 FPS to 60 FPS or 90 FPS must not alter physics, damage, jump height, trap timing, enemy behavior, or movement speed.
+
+11. GRAPHICS QUALITY AND PERFORMANCE
+
+Ensure Level 4 works with all existing graphics presets:
+
+- Smooth.
+- Standard.
+- HD.
+- Full HD.
+- HDR.
+- Ultra HDR.
+- Extreme.
+
+Apply quality settings consistently across:
+
+- Environment.
+- Backgrounds.
+- Player.
+- Enemies.
+- VORAK.
+- Platforms.
+- Water.
+- Traps.
+- Particles.
+- Lighting.
+- Shadows.
+- Reflections where supported.
+- Boss effects.
+- UI and HUD.
+
+Requirements:
+
+- Preserve existing graphics quality architecture.
+- Do not let high graphics settings break the map or gameplay.
+- Use appropriate optimization for large vertical environments.
+- Avoid unnecessary asset duplication.
+- Load and unload section-specific assets efficiently where possible.
+- Prevent memory leaks.
+- Avoid excessive particle generation.
+- Optimize underwater rendering and Boss effects.
+- Preserve stable performance on lower-end Android devices.
+- Keep collision and gameplay logic active even when visual details are reduced.
+- Use graceful fallbacks for unsupported rendering features.
+
+Do not claim genuine HDR output unless the rendering pipeline and target device actually support it.
+
+12. MAP AND GAMEPLAY VALIDATION
+
+The complete map must be validated before declaring Level 4 finished.
+
+Check:
+
+- Every main route is connected.
+- All required platforms are reachable.
+- All intended jumps are physically possible.
+- All vertical routes work.
+- All falling sequences have valid outcomes.
+- All swimming routes are traversable.
+- All gliding routes can be completed.
+- All traps activate and reset correctly.
+- All switches and doors work.
+- All checkpoints activate correctly.
+- All alternate routes reconnect.
+- All secret areas are accessible.
+- No invisible walls block normal progression.
+- No collision gaps allow the player to fall through the map unintentionally.
+- No platform traps the player permanently.
+- No route bypasses required progression.
+- No Boss Arena boundary allows VORAK or the player to escape the intended combat area.
+- The final victory entrance cannot activate before VORAK is defeated.
+
+Test both normal progression and repeated death/respawn scenarios.
+
+13. VORAK BOSS VALIDATION
+
+Test all three Boss phases.
+
+Verify:
+
+- Boss HP starts at the configured maximum.
+- Total HP equals 15x the standard normal enemy HP baseline.
+- Phase thresholds are correct.
+- The Boss Health Bar displays correctly.
+- Damage is applied exactly once per valid hit.
+- Boss attacks do not continue after death.
+- Phase transitions do not duplicate or remove HP incorrectly.
+- Animations remain correctly synchronized.
+- Boss collision dimensions match his actual size.
+- His weapon does not clip through the arena or player unexpectedly.
+- The Boss can be defeated through normal gameplay.
+- Defeat events and rewards trigger exactly once.
+- The victory entrance remains locked until the complete Boss defeat sequence finishes.
+
+Test the Boss encounter after player death and checkpoint respawn.
+
+14. REGRESSION TESTING
+
+Do not break previous levels or existing systems.
+
+Run regression tests for:
+
+- Level 1.
+- Level 2.
+- Level 3.
+- Player movement and controls.
+- Jumping and landing.
+- Enemy AI.
+- Enemy damage and death lifecycle.
+- Checkpoints.
+- Coins and rewards.
+- Pause and resume.
+- Graphics presets.
+- FPS selection.
+- Loading screens.
+- Level progression.
+- Save and restore behavior.
+
+Test Level 4 independently and ensure all existing levels remain unaffected.
+
+Fix root causes rather than applying superficial workarounds.
+
+15. BUG PREVENTION AND CODE QUALITY
+
+This is a critical requirement.
+
+Do not leave known gameplay bugs, broken asset references, incomplete systems, or placeholder mechanics.
+
+Pay particular attention to:
+
+- Null or missing asset references.
+- Incorrect animation paths.
+- Duplicate event execution.
+- Uninitialized Boss configuration.
+- Incorrect HP calculations.
+- Collision inconsistencies.
+- Physics instability.
+- Camera boundary errors.
+- Respawn bugs.
+- Stuck enemy or Boss states.
+- Broken moving platforms.
+- Trap activation errors.
+- Underwater movement bugs.
+- Gliding and falling control errors.
+- Memory leaks.
+- Frame-rate-dependent gameplay.
+- Level completion bypasses.
+- Duplicate rewards.
+- Save-state inconsistencies.
+
+Use centralized state management and reliable event handling.
+
+Every new mechanic must have appropriate state transitions, cleanup, and recovery behavior.
+
+Do not silently ignore implementation errors.
+
+16. TESTING AND DEBUG APK BUILD
+
+After implementation:
+
+1. Run a complete project audit.
+2. Run all available automated tests.
+3. Add tests for new movement mechanics, traps, checkpoints, Boss HP, Boss phases, and mandatory victory conditions.
+4. Run regression tests for Levels 1–3.
+5. Fix all identified errors.
+6. Verify asset loading and references.
+7. Build the Android Debug APK.
+8. Preserve the existing package ID, versioning conventions, and signing configuration.
+9. Verify that the APK was actually generated and report its exact location and file size.
+10. If a build or test cannot be completed because of environment limitations, clearly report the limitation instead of claiming success.
+
+Provide a detailed final report containing:
+
+- Implemented features.
+- Map dimensions and section structure.
+- Enemy placements.
+- Checkpoint locations.
+- New movement mechanics.
+- Trap systems.
+- VORAK configuration and HP.
+- Boss phase behavior.
+- Automated test results.
+- Regression test results.
+- Build status and APK details.
+- Any remaining issues or features not verified on physical hardware.
+
+STRICT IMPLEMENTATION RULES
+
+- Do not implement Level 5.
+- Do not start backend integration.
+- Do not implement Season Pass.
+- Do not redesign unrelated screens.
+- Do not remove or replace existing working systems unnecessarily.
+- Do not simplify Level 4 into a straight horizontal level.
+- Do not replace VORAK with an existing regular enemy.
+- Do not use a placeholder Boss model or placeholder animations.
+- Do not make VORAK optional.
+- Do not allow Level 4 completion without defeating VORAK.
+- Do not hardcode Boss HP separately from his configuration.
+- Do not introduce unnecessary third-party dependencies.
+- Do not sacrifice gameplay reliability for visual effects.
+
+Complete the entire Level 4 implementation, integration, validation, optimization, and Debug APK build. Do not stop after producing an audit, architecture plan, or partial prototype.
+
+FINAL ACCEPTANCE CRITERIA
+
+Level 4 is considered complete only when:
+
+1. All seven sections are implemented.
+2. The map contains meaningful horizontal and vertical exploration.
+3. Climbing, freefall, swimming, and gliding work correctly.
+4. Complex traps and environmental obstacles work correctly.
+5. All five checkpoints work.
+6. Enemies are properly placed and functional.
+7. VORAK is integrated using his existing imported assets and animations.
+8. VORAK has 15x standard normal enemy HP, stored in his own Boss configuration.
+9. All three Boss phases work correctly.
+10. VORAK must be defeated before the victory entrance activates.
+11. The player cannot complete Level 4 by reaching the final entrance while VORAK is alive.
+12. All existing levels remain functional.
+13. No known critical gameplay, progression, or rendering bugs remain.
+14. The Debug APK is successfully built, or any build limitation is explicitly documented.
+
+The final experience must feel like a major leap in scale, vertical exploration, complexity, difficulty, and Boss encounter design compared with Level 3.

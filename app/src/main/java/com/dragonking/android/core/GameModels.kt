@@ -6,6 +6,7 @@ enum class TileType(val solid: Boolean, val burnable: Boolean = false, val letha
     DIRT(solid = true),
     STONE(solid = true),
     MOSS_STONE(solid = true),
+    CRACKED_STONE(solid = true, burnable = true),
     CRATE(solid = true, burnable = true),
     SPIKE(solid = false, lethal = true),
     BRAZIER_OFF(solid = false),
@@ -18,7 +19,124 @@ enum class TileType(val solid: Boolean, val burnable: Boolean = false, val letha
 
 enum class LevelBiome {
     EMERALD_FOOTHILLS,
-    OBSIDIAN_CRAGS
+    OBSIDIAN_CRAGS,
+    FORSAKEN_CITADEL,
+    SHATTERED_ABYSS
+}
+
+enum class CollapsingPlatformState {
+    INTACT,
+    SHAKING,
+    COLLAPSED
+}
+
+data class CollapsingPlatform(
+    val id: Int,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float = 10f,
+    val shakeDelay: Float = 0.48f,
+    val respawnDelay: Float = 2.6f,
+    val isFalseFloor: Boolean = false
+) {
+    var state: CollapsingPlatformState = CollapsingPlatformState.INTACT
+    var timer: Float = 0f
+
+    val isSolid: Boolean
+        get() = state != CollapsingPlatformState.COLLAPSED
+
+    fun reset() {
+        state = CollapsingPlatformState.INTACT
+        timer = 0f
+    }
+}
+
+data class SwingingHazard(
+    val id: Int,
+    val pivotX: Float,
+    val pivotY: Float,
+    val lengthPx: Float,
+    val maxAngleRad: Float,
+    val speedRadPerSec: Float,
+    val phaseOffset: Float = 0f,
+    val bobRadiusPx: Float = 6f
+) {
+    var angleRad: Float = 0f
+    var bobX: Float = pivotX
+    var bobY: Float = pivotY + lengthPx
+    var renderPrevBobX: Float = bobX
+    var renderPrevBobY: Float = bobY
+
+    fun reset() {
+        angleRad = maxAngleRad * kotlin.math.sin(phaseOffset)
+        bobX = pivotX + kotlin.math.sin(angleRad) * lengthPx
+        bobY = pivotY + kotlin.math.cos(angleRad) * lengthPx
+        renderPrevBobX = bobX
+        renderPrevBobY = bobY
+    }
+}
+
+enum class FallingRockState {
+    IDLE,
+    WARNING,
+    FALLING,
+    COOLDOWN
+}
+
+data class FallingRockHazard(
+    val id: Int,
+    val x: Float,
+    val startY: Float,
+    val width: Float = 14f,
+    val height: Float = 14f,
+    val triggerRangeX: Float = 42f,
+    val warningDelay: Float = 0.55f,
+    val fallSpeed: Float = 148f,
+    val cooldownDelay: Float = 2.6f
+) {
+    var y: Float = startY
+    var vy: Float = 0f
+    var stopY: Float = 176f
+    var state: FallingRockState = FallingRockState.IDLE
+    var timer: Float = 0f
+    var renderPrevY: Float = startY
+
+    fun reset() {
+        y = startY
+        vy = 0f
+        state = FallingRockState.IDLE
+        timer = 0f
+        renderPrevY = startY
+    }
+}
+
+data class InteractiveSwitch(
+    val id: Int,
+    val col: Int,
+    val row: Int,
+    val targetGateId: Int
+) {
+    var activated: Boolean = false
+
+    fun reset() {
+        activated = false
+    }
+}
+
+data class LockedGate(
+    val id: Int,
+    val col: Int,
+    val topRow: Int,
+    val bottomRow: Int
+) {
+    var isOpen: Boolean = false
+    var openProgress: Float = 0f
+
+    fun reset() {
+        isOpen = false
+        openProgress = 0f
+    }
 }
 
 data class MovingPlatform(
@@ -102,7 +220,23 @@ data class HudSnapshot(
     val elapsedSeconds: Int = 0,
     val victoryStars: Int = 0,
     val hasCheckpoint: Boolean = false,
-    val checkpointActivatedRecently: Boolean = false
+    val checkpointActivatedRecently: Boolean = false,
+    val goalLocked: Boolean = false,
+    val eliteActive: Boolean = false,
+    val eliteHp: Int = 0,
+    val eliteMaxHp: Int = 0,
+    val bossActive: Boolean = false,
+    val bossName: String = "",
+    val bossTitle: String = "",
+    val bossHp: Int = 0,
+    val bossMaxHp: Int = 0,
+    val bossPhase: Int = 1,
+    val isUnderwater: Boolean = false,
+    val oxygenRatio: Float = 1f,
+    val isGliding: Boolean = false,
+    val isFreefalling: Boolean = false,
+    val windForceX: Float = 0f,
+    val windWarning: Float = 0f
 ) {
     val enemiesDefeated: Int get() = slimesDefeated
 }

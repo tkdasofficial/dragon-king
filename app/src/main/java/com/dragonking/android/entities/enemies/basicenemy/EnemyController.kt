@@ -68,8 +68,10 @@ class EnemyController {
         dragonAttacking: Boolean = false
     ) {
         for (i in enemies.indices) {
+            val enemy = enemies[i]
+            if (enemy.lifecycleState == EnemyLifecycleState.CLEANUP) continue
             BasicEnemyAi.update(
-                enemy = enemies[i],
+                enemy = enemy,
                 dt = dt,
                 grid = grid,
                 levelCols = levelCols,

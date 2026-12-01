@@ -175,3 +175,10 @@ enum class BasicEnemyAiState {
     HIT,
     DEAD
 }
+
+enum class EnemyLifecycleState {
+    ALIVE,
+    DYING,
+    DEAD,
+    CLEANUP
+}

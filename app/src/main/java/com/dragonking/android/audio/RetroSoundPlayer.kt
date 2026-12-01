@@ -22,6 +22,12 @@ enum class SoundCue(val channel: SoundChannelId) {
     DEATH(SoundChannelId.CHARACTER_SOUNDS),
     ENEMY_DEFEAT(SoundChannelId.ENEMY_SOUNDS),
     ENVIRONMENT(SoundChannelId.ENVIRONMENT_SOUNDS),
+    RUMBLE(SoundChannelId.ENVIRONMENT_SOUNDS),
+    SPLASH(SoundChannelId.ENVIRONMENT_SOUNDS),
+    CRACK_BREAK(SoundChannelId.COMBAT_SOUNDS),
+    TRAP_TRIGGER(SoundChannelId.ENVIRONMENT_SOUNDS),
+    WIND_GUST(SoundChannelId.ENVIRONMENT_SOUNDS),
+    BOSS_ROAR(SoundChannelId.ENEMY_SOUNDS),
     UI_CLICK(SoundChannelId.UI_SOUNDS),
     VICTORY(SoundChannelId.REWARD_SOUNDS)
 }
@@ -218,6 +224,12 @@ class RetroSoundPlayer {
         SoundCue.DEATH to synthSweep(startHz = 220f, endHz = 68f, durationSec = 0.34f, amp = 0.32f),
         SoundCue.ENEMY_DEFEAT to synthTwoTone(hz1 = 330f, hz2 = 660f, durationSec = 0.12f, amp = 0.25f),
         SoundCue.ENVIRONMENT to synthTwoTone(hz1 = 523f, hz2 = 784f, durationSec = 0.13f, amp = 0.20f),
+        SoundCue.RUMBLE to synthSweep(startHz = 95f, endHz = 42f, durationSec = 0.26f, amp = 0.28f),
+        SoundCue.SPLASH to synthNoiseBurst(durationSec = 0.14f, amp = 0.19f),
+        SoundCue.CRACK_BREAK to synthNoiseBurst(durationSec = 0.16f, amp = 0.25f),
+        SoundCue.TRAP_TRIGGER to synthTwoTone(hz1 = 440f, hz2 = 220f, durationSec = 0.11f, amp = 0.21f),
+        SoundCue.WIND_GUST to synthSweep(startHz = 180f, endHz = 340f, durationSec = 0.20f, amp = 0.14f),
+        SoundCue.BOSS_ROAR to synthSweep(startHz = 145f, endHz = 56f, durationSec = 0.36f, amp = 0.31f),
         SoundCue.UI_CLICK to synthSweep(startHz = 660f, endHz = 880f, durationSec = 0.035f, amp = 0.14f),
         SoundCue.VICTORY to synthTwoTone(hz1 = 587f, hz2 = 1175f, durationSec = 0.28f, amp = 0.26f)
     )

@@ -14,6 +14,8 @@ enum class PlayerMovementState {
     JUMPING,
     AIRBORNE,
     FALLING,
+    SWIMMING,
+    GLIDING,
     LANDING,
     DEAD,
     RESPAWNING
@@ -46,8 +48,21 @@ class PlayerMovementController {
     var jumpsRemaining: Int = GameConstants.MAX_JUMPS
     var doubleJumpWingBoostTimer: Float = 0f
     var ridingPlatformId: Int = -1
+    var standingCollapsingPlatformId: Int = -1
+    var isUnderwater: Boolean = false
+    var activeWaterZoneId: Int = -1
+    var oxygenSeconds: Float = MAX_OXYGEN_SEC
+    var isGliding: Boolean = false
+    var isFreefalling: Boolean = false
+    var currentWindForceX: Float = 0f
+    var currentWindForceY: Float = 0f
+    var currentWindWarning: Float = 0f
+    private var oxygenDrainDamageTimer: Float = 0f
     private var firstJumpElapsed: Float = 99f
     private var firstJumpUncutVy: Float = 0f
+
+    val oxygenRatio: Float
+        get() = (oxygenSeconds / MAX_OXYGEN_SEC).coerceIn(0f, 1f)
 
     fun reset(spawnX: Float, spawnY: Float, groundedInitially: Boolean = false) {
         x = spawnX
@@ -64,6 +79,16 @@ class PlayerMovementController {
         jumpsRemaining = GameConstants.MAX_JUMPS
         doubleJumpWingBoostTimer = 0f
         ridingPlatformId = -1
+        standingCollapsingPlatformId = -1
+        isUnderwater = false
+        activeWaterZoneId = -1
+        oxygenSeconds = MAX_OXYGEN_SEC
+        oxygenDrainDamageTimer = 0f
+        isGliding = false
+        isFreefalling = false
+        currentWindForceX = 0f
+        currentWindForceY = 0f
+        currentWindWarning = 0f
         firstJumpElapsed = 99f
         firstJumpUncutVy = 0f
     }
@@ -83,6 +108,16 @@ class PlayerMovementController {
         jumpsRemaining = GameConstants.MAX_JUMPS
         doubleJumpWingBoostTimer = 0f
         ridingPlatformId = -1
+        standingCollapsingPlatformId = -1
+        isUnderwater = false
+        activeWaterZoneId = -1
+        oxygenSeconds = MAX_OXYGEN_SEC
+        oxygenDrainDamageTimer = 0f
+        isGliding = false
+        isFreefalling = false
+        currentWindForceX = 0f
+        currentWindForceY = 0f
+        currentWindWarning = 0f
         firstJumpElapsed = 99f
         firstJumpUncutVy = 0f
     }
@@ -91,6 +126,8 @@ class PlayerMovementController {
         vx = 0f
         vy = 0f
         jumpBufferTimer = 0f
+        isGliding = false
+        isFreefalling = false
         movementState = if (onGround) PlayerMovementState.GROUNDED else PlayerMovementState.AIRBORNE
     }
 
@@ -100,6 +137,10 @@ class PlayerMovementController {
         jumpBufferTimer = 0f
         coyoteTimer = 0f
         ridingPlatformId = -1
+        standingCollapsingPlatformId = -1
+        isUnderwater = false
+        isGliding = false
+        isFreefalling = false
         onGround = false
         movementState = PlayerMovementState.DEAD
     }
@@ -109,6 +150,7 @@ class PlayerMovementController {
         vx = if (facingRight) -80f else 80f
         onGround = false
         coyoteTimer = 0f
+        isGliding = false
         movementState = PlayerMovementState.JUMPING
     }
 
@@ -122,9 +164,19 @@ class PlayerMovementController {
         worldWidth: Float,
         movingPlatforms: List<MovingPlatform>,
         session: LevelSessionManager,
-        onDoubleJumpBurst: (Float, Float) -> Unit
+        onDoubleJumpBurst: (Float, Float) -> Unit,
+        collapsingPlatforms: List<CollapsingPlatform> = emptyList(),
+        lockedGates: List<LockedGate> = emptyList(),
+        destructibles: List<DestructibleObject> = emptyList(),
+        timedDoors: List<TimedDoor> = emptyList(),
+        waterZones: List<WaterZone> = emptyList(),
+        windZones: List<WindZone> = emptyList(),
+        glideZones: List<GlideZone> = emptyList(),
+        onOxygenDepletedTick: () -> Unit = {},
+        onSplashEntered: (Int) -> Unit = {}
     ) {
         val wasOnGround = onGround
+        val wasUnderwater = isUnderwater
 
         if (doubleJumpWingBoostTimer > 0f) {
             doubleJumpWingBoostTimer = max(0f, doubleJumpWingBoostTimer - dt)
@@ -141,11 +193,102 @@ class PlayerMovementController {
             }
         }
 
-        // 1. Horizontal Movement (snappy ground traction, responsive air control)
+        // 0b. Evaluate active Water, Wind, and Glide zones around Dragon center
+        val centerX = x + GameConstants.DRAGON_WIDTH * 0.5f
+        val centerY = y + GameConstants.DRAGON_HEIGHT * 0.5f
+        val waterZone = waterZones.firstOrNull { it.containsCenter(centerX, centerY) }
+        val windZone = windZones.firstOrNull { it.containsCenter(centerX, centerY) }
+        val glideZone = glideZones.firstOrNull { it.containsCenter(centerX, centerY) }
+
+        currentWindForceX = windZone?.forceX ?: 0f
+        currentWindForceY = windZone?.forceY ?: 0f
+        currentWindWarning = windZone?.warningIntensity ?: 0f
+
+        if (waterZone != null) {
+            isUnderwater = true
+            activeWaterZoneId = waterZone.id
+            isGliding = false
+            isFreefalling = false
+            if (!wasUnderwater) {
+                vy *= 0.42f
+                onSplashEntered(waterZone.id)
+                session.emit(GameplayEvent.SplashEntered(waterZone.id))
+            }
+
+            // Air recharge near surface or inside air pockets
+            val nearSurface = (centerY - waterZone.surfaceY) <= 10f
+            val inAirPocket = waterZone.airPockets.any { ap ->
+                val adx = centerX - ap.x
+                val ady = centerY - ap.y
+                adx * adx + ady * ady <= ap.radius * ap.radius
+            }
+            if (nearSurface || inAirPocket) {
+                oxygenSeconds = min(MAX_OXYGEN_SEC, oxygenSeconds + dt * 4.2f)
+                oxygenDrainDamageTimer = 0f
+            } else {
+                oxygenSeconds = max(0f, oxygenSeconds - dt)
+                if (oxygenSeconds <= 0f) {
+                    oxygenDrainDamageTimer += dt
+                    if (oxygenDrainDamageTimer >= 1.25f) {
+                        oxygenDrainDamageTimer = 0f
+                        onOxygenDepletedTick()
+                    }
+                }
+            }
+
+            // 4-way swimming locomotion + water currents + crisp surface exit jump
+            val moveDir = (if (input.moveRight) 1f else 0f) - (if (input.moveLeft) 1f else 0f)
+            if (moveDir != 0f) {
+                facingRight = moveDir > 0f
+                vx += moveDir * 240f * dt
+            } else {
+                vx *= (1f - min(1f, dt * 6.5f))
+            }
+            vx = (vx + waterZone.currentVx * dt * 2.2f).coerceIn(-96f, 96f)
+
+            if (input.jumpJustPressed || input.jumpHeld) {
+                if (nearSurface && input.jumpJustPressed) {
+                    vy = GameConstants.JUMP_VELOCITY * 0.84f
+                    isUnderwater = false
+                    jumpsRemaining = GameConstants.MAX_JUMPS - 1
+                } else {
+                    vy = max(-86f, vy - 260f * dt)
+                }
+            } else {
+                vy = min(56f, vy + (34f + waterZone.currentVy) * dt)
+            }
+
+            prevX = x
+            x = (x + vx * dt).coerceIn(0f, worldWidth - GameConstants.DRAGON_WIDTH)
+            resolveHorizontalCollisions(grid, levelRows, levelCols, movingPlatforms, lockedGates, destructibles, timedDoors)
+
+            prevY = y
+            y += vy * dt
+            standingCollapsingPlatformId = -1
+            val landedWater = resolveVerticalCollisions(
+                grid, levelRows, levelCols, movingPlatforms, collapsingPlatforms, lockedGates, destructibles, timedDoors
+            )
+            onGround = landedWater
+            jumpsRemaining = GameConstants.MAX_JUMPS
+            coyoteTimer = GameConstants.COYOTE_TIME
+            movementState = PlayerMovementState.SWIMMING
+            return
+        } else {
+            isUnderwater = false
+            activeWaterZoneId = -1
+            oxygenSeconds = min(MAX_OXYGEN_SEC, oxygenSeconds + dt * 5.0f)
+            oxygenDrainDamageTimer = 0f
+        }
+
+        // 1. Horizontal Movement (snappy ground traction, responsive air/glide control + fair wind push)
         val moveDir = (if (input.moveRight) 1f else 0f) - (if (input.moveLeft) 1f else 0f)
         if (moveDir != 0f) {
             facingRight = moveDir > 0f
-            val accel = if (onGround) GameConstants.MOVE_ACCEL_GROUND else GameConstants.MOVE_ACCEL_AIR
+            val accel = when {
+                onGround -> GameConstants.MOVE_ACCEL_GROUND
+                glideZone != null && input.jumpHeld -> GameConstants.MOVE_ACCEL_AIR * 1.35f
+                else -> GameConstants.MOVE_ACCEL_AIR
+            }
             vx += moveDir * accel * dt
             vx = vx.coerceIn(-GameConstants.MAX_RUN_SPEED, GameConstants.MAX_RUN_SPEED)
         } else {
@@ -156,6 +299,10 @@ class PlayerMovementController {
                 vx -= sign(vx) * decel * dt
             }
         }
+        if (currentWindForceX != 0f) {
+            val windScale = if (onGround) 0.24f else if (glideZone != null && input.jumpHeld) 0.95f else 0.65f
+            vx = (vx + currentWindForceX * windScale * dt).coerceIn(-GameConstants.MAX_RUN_SPEED * 1.32f, GameConstants.MAX_RUN_SPEED * 1.32f)
+        }
 
         // 2. Coyote Time, Controlled Jump Buffer & Deterministic Double Jump
         if (onGround) {
@@ -163,6 +310,7 @@ class PlayerMovementController {
             jumpsRemaining = GameConstants.MAX_JUMPS
             firstJumpElapsed = 99f
             firstJumpUncutVy = 0f
+            isGliding = false
         } else {
             if (coyoteTimer > 0f) {
                 coyoteTimer = max(0f, coyoteTimer - dt)
@@ -189,9 +337,9 @@ class PlayerMovementController {
 
         var jumpedThisStep = false
         if (jumpBufferTimer > 0f && coyoteTimer > 0f) {
-            // Deterministic primary jump velocity — invariant across tap durations & FPS
             vy = GameConstants.JUMP_VELOCITY
             onGround = false
+            isGliding = false
             coyoteTimer = 0f
             jumpBufferTimer = 0f
             ridingPlatformId = -1
@@ -215,32 +363,46 @@ class PlayerMovementController {
             firstJumpElapsed = 99f
             firstJumpUncutVy = 0f
             doubleJumpWingBoostTimer = GameConstants.DOUBLE_JUMP_WING_BOOST_TIME
+            isGliding = false
             movementState = PlayerMovementState.JUMPING
             jumpedThisStep = true
             onDoubleJumpBurst(x + GameConstants.DRAGON_WIDTH * 0.5f, y + GameConstants.DRAGON_HEIGHT - 2f)
             session.emit(GameplayEvent.PlayerJumped(jumpNumber = 2))
         }
 
-        // 3. Asymmetric Gravity (crisp apex + fast fall)
-        val gravity = if (vy < 0f) GameConstants.GRAVITY_UP else GameConstants.GRAVITY_DOWN
-        vy = min(GameConstants.MAX_FALL_SPEED, vy + gravity * dt)
+        // 3. Asymmetric Gravity + Designated Glide Zone Wing Lift + Updraft Wind
+        isGliding = glideZone != null && !onGround && input.jumpHeld && !jumpedThisStep && vy >= -22f
+        if (isGliding && glideZone != null) {
+            val glideGravity = GameConstants.GRAVITY_DOWN * 0.22f
+            val windLift = currentWindForceY * glideZone.liftMultiplier * 1.35f
+            vy = min(56f, vy + (glideGravity + windLift) * dt).coerceAtLeast(-118f)
+        } else {
+            val gravity = if (vy < 0f) GameConstants.GRAVITY_UP else GameConstants.GRAVITY_DOWN
+            val windLift = if (!onGround) currentWindForceY * 0.55f else 0f
+            vy = min(GameConstants.MAX_FALL_SPEED, vy + (gravity + windLift) * dt)
+        }
 
-        // 4. Move & Resolve X Collisions (swept against solid tiles and strictly side-blocking platforms)
+        // 4. Move & Resolve X Collisions (swept against solid tiles, closed gates/doors, destructibles, side-blocking platforms)
         prevX = x
         x += vx * dt
         x = x.coerceIn(0f, worldWidth - GameConstants.DRAGON_WIDTH)
-        resolveHorizontalCollisions(grid, levelRows, levelCols, movingPlatforms)
+        resolveHorizontalCollisions(grid, levelRows, levelCols, movingPlatforms, lockedGates, destructibles, timedDoors)
 
         // 5. Move & Resolve Y Collisions + Downward Support Probe (only top surfaces restore ground!)
         prevY = y
         y += vy * dt
-        var landedOnSurface = resolveVerticalCollisions(grid, levelRows, levelCols, movingPlatforms)
+        standingCollapsingPlatformId = -1
+        var landedOnSurface = resolveVerticalCollisions(
+            grid, levelRows, levelCols, movingPlatforms, collapsingPlatforms, lockedGates, destructibles, timedDoors
+        )
         if (!landedOnSurface && !jumpedThisStep && vy >= 0f) {
-            landedOnSurface = probeSurfaceSupport(grid, levelRows, levelCols, movingPlatforms)
+            landedOnSurface = probeSurfaceSupport(grid, levelRows, levelCols, movingPlatforms, collapsingPlatforms, destructibles)
         }
 
         if (landedOnSurface) {
             onGround = true
+            isGliding = false
+            isFreefalling = false
             jumpsRemaining = GameConstants.MAX_JUMPS
             coyoteTimer = GameConstants.COYOTE_TIME
             movementState = if (!wasOnGround) {
@@ -252,7 +414,10 @@ class PlayerMovementController {
         } else {
             onGround = false
             ridingPlatformId = -1
+            standingCollapsingPlatformId = -1
+            isFreefalling = !isGliding && vy > 135f
             movementState = when {
+                isGliding -> PlayerMovementState.GLIDING
                 vy < -40f -> PlayerMovementState.JUMPING
                 vy <= 35f -> PlayerMovementState.AIRBORNE
                 else -> PlayerMovementState.FALLING
@@ -264,7 +429,10 @@ class PlayerMovementController {
         grid: Array<Array<TileType>>,
         levelRows: Int,
         levelCols: Int,
-        movingPlatforms: List<MovingPlatform>
+        movingPlatforms: List<MovingPlatform>,
+        lockedGates: List<LockedGate>,
+        destructibles: List<DestructibleObject>,
+        timedDoors: List<TimedDoor>
     ) {
         val ts = GameConstants.TILE_SIZE
         val leftCol = (x / ts).toInt().coerceIn(0, levelCols - 1)
@@ -286,9 +454,66 @@ class PlayerMovementController {
             }
         }
 
+        for (gate in lockedGates) {
+            if (gate.isOpen) continue
+            val gxLeft = gate.col * ts.toFloat()
+            val gxRight = (gate.col + 1) * ts.toFloat()
+            val gyTop = gate.topRow * ts.toFloat()
+            val gyBottom = (gate.bottomRow + 1) * ts.toFloat()
+            val overlapsY = y + GameConstants.DRAGON_HEIGHT > gyTop && y < gyBottom
+            val overlapsX = x + GameConstants.DRAGON_WIDTH > gxLeft && x < gxRight
+            if (overlapsX && overlapsY) {
+                if (vx > 0f) {
+                    x = gxLeft - GameConstants.DRAGON_WIDTH
+                    vx = 0f
+                } else if (vx < 0f) {
+                    x = gxRight
+                    vx = 0f
+                }
+            }
+        }
+
+        for (door in timedDoors) {
+            if (door.isOpen || door.openProgress > 0.65f) continue
+            val dxLeft = door.col * ts.toFloat()
+            val dxRight = (door.col + 1) * ts.toFloat()
+            val dyTop = door.topRow * ts.toFloat()
+            val dyBottom = (door.bottomRow + 1) * ts.toFloat()
+            if (x + GameConstants.DRAGON_WIDTH > dxLeft && x < dxRight &&
+                y + GameConstants.DRAGON_HEIGHT > dyTop && y < dyBottom
+            ) {
+                if (vx > 0f) {
+                    x = dxLeft - GameConstants.DRAGON_WIDTH
+                    vx = 0f
+                } else if (vx < 0f) {
+                    x = dxRight
+                    vx = 0f
+                }
+            }
+        }
+
+        val feetY = y + GameConstants.DRAGON_HEIGHT
+        for (obj in destructibles) {
+            if (!obj.isSolid) continue
+            val overlapX = x + GameConstants.DRAGON_WIDTH > obj.x && x < obj.x + obj.width
+            val overlapSideY = if (obj.isFloatingPlatform) {
+                feetY > obj.y + 4.5f && y < obj.y + obj.height - 1f
+            } else {
+                feetY > obj.y + 2f && y < obj.y + obj.height - 1f
+            }
+            if (overlapX && overlapSideY) {
+                if (vx > 0f && prevX + GameConstants.DRAGON_WIDTH <= obj.x + 4.5f) {
+                    x = obj.x - GameConstants.DRAGON_WIDTH
+                    vx = 0f
+                } else if (vx < 0f && prevX >= obj.x + obj.width - 4.5f) {
+                    x = obj.x + obj.width
+                    vx = 0f
+                }
+            }
+        }
+
         // Only collide horizontally against moving platform sides when the player's feet are
         // genuinely below the platform's landing surface (prevents edge-landing rejection).
-        val feetY = y + GameConstants.DRAGON_HEIGHT
         for (mp in movingPlatforms) {
             val overlapX = x + GameConstants.DRAGON_WIDTH > mp.x && x < mp.x + mp.width
             val overlapSideY = feetY > mp.y + 4.5f && y < mp.y + mp.height - 1f
@@ -308,7 +533,11 @@ class PlayerMovementController {
         grid: Array<Array<TileType>>,
         levelRows: Int,
         levelCols: Int,
-        movingPlatforms: List<MovingPlatform>
+        movingPlatforms: List<MovingPlatform>,
+        collapsingPlatforms: List<CollapsingPlatform>,
+        lockedGates: List<LockedGate>,
+        destructibles: List<DestructibleObject>,
+        timedDoors: List<TimedDoor>
     ): Boolean {
         val ts = GameConstants.TILE_SIZE
         val leftCol = (x / ts).toInt().coerceIn(0, levelCols - 1)
@@ -340,6 +569,24 @@ class PlayerMovementController {
             }
         }
 
+        for (gate in lockedGates) {
+            if (gate.isOpen) continue
+            val gxLeft = gate.col * ts.toFloat()
+            val gxRight = (gate.col + 1) * ts.toFloat()
+            val gyTop = gate.topRow * ts.toFloat()
+            val gyBottom = (gate.bottomRow + 1) * ts.toFloat()
+            if (x + GameConstants.DRAGON_WIDTH > gxLeft && x < gxRight &&
+                y + GameConstants.DRAGON_HEIGHT > gyTop && y < gyBottom
+            ) {
+                if (vy >= 0f && prevFeet <= gyTop + 4.5f) {
+                    if (gyTop < bestFloorY) bestFloorY = gyTop
+                    landed = true
+                } else if (vy < 0f && prevY >= gyBottom - 4.5f) {
+                    if (gyBottom > bestCeilingY) bestCeilingY = gyBottom
+                }
+            }
+        }
+
         if (landed) {
             y = bestFloorY - GameConstants.DRAGON_HEIGHT
             vy = 0f
@@ -362,6 +609,7 @@ class PlayerMovementController {
                     y = mp.y - GameConstants.DRAGON_HEIGHT
                     vy = 0f
                     ridingPlatformId = mp.id
+                    standingCollapsingPlatformId = -1
                     bestFloorY = mp.y
                     landed = true
                 }
@@ -375,18 +623,85 @@ class PlayerMovementController {
             }
         }
 
+        for (cp in collapsingPlatforms) {
+            if (!cp.isSolid) continue
+            val overlapX = x + GameConstants.DRAGON_WIDTH > cp.x + 0.25f && x < cp.x + cp.width - 0.25f
+            if (!overlapX) continue
+            val currentFeet = y + GameConstants.DRAGON_HEIGHT
+            val overlapsTop = currentFeet >= cp.y - 0.5f && y < cp.y + cp.height
+            if (vy >= 0f && overlapsTop && prevFeet <= cp.y + 5.5f) {
+                if (!landed || cp.y <= bestFloorY) {
+                    y = cp.y - GameConstants.DRAGON_HEIGHT
+                    vy = 0f
+                    ridingPlatformId = -1
+                    standingCollapsingPlatformId = cp.id
+                    bestFloorY = cp.y
+                    landed = true
+                }
+            }
+        }
+
+        for (door in timedDoors) {
+            if (door.isOpen || door.openProgress > 0.65f) continue
+            val gxLeft = door.col * ts.toFloat()
+            val gxRight = (door.col + 1) * ts.toFloat()
+            val gyTop = door.topRow * ts.toFloat()
+            val gyBottom = (door.bottomRow + 1) * ts.toFloat()
+            if (x + GameConstants.DRAGON_WIDTH > gxLeft && x < gxRight &&
+                y + GameConstants.DRAGON_HEIGHT > gyTop && y < gyBottom
+            ) {
+                if (vy >= 0f && prevFeet <= gyTop + 4.5f) {
+                    if (!landed || gyTop < bestFloorY) {
+                        y = gyTop - GameConstants.DRAGON_HEIGHT
+                        vy = 0f
+                        bestFloorY = gyTop
+                        landed = true
+                    }
+                } else if (vy < 0f && prevY >= gyBottom - 4.5f) {
+                    y = gyBottom
+                    vy = 0f
+                }
+            }
+        }
+
+        for (obj in destructibles) {
+            if (!obj.isSolid) continue
+            val overlapX = x + GameConstants.DRAGON_WIDTH > obj.x + 0.25f && x < obj.x + obj.width - 0.25f
+            if (!overlapX) continue
+            val currentFeet = y + GameConstants.DRAGON_HEIGHT
+            val overlapsTop = currentFeet >= obj.y - 0.5f && y < obj.y + obj.height
+            if (vy >= 0f && overlapsTop && prevFeet <= obj.y + 5.5f) {
+                if (!landed || obj.y <= bestFloorY) {
+                    y = obj.y - GameConstants.DRAGON_HEIGHT
+                    vy = 0f
+                    ridingPlatformId = -1
+                    bestFloorY = obj.y
+                    landed = true
+                }
+            } else {
+                val overlapsBottom = currentFeet > obj.y && y < obj.y + obj.height
+                if (vy < 0f && overlapsBottom && prevY >= obj.y + obj.height - 5.5f) {
+                    y = obj.y + obj.height
+                    vy = 0f
+                    firstJumpUncutVy = 0f
+                }
+            }
+        }
+
         return landed
     }
 
     /**
      * Probes ~1.5px below the player's feet so standing still on flat ground, floating platforms,
-     * or descending moving platforms preserves grounded contact without waiting for gravity penetration.
+     * destructible platforms, collapsing ledges, or descending moving platforms preserves grounded contact.
      */
     private fun probeSurfaceSupport(
         grid: Array<Array<TileType>>,
         levelRows: Int,
         levelCols: Int,
-        movingPlatforms: List<MovingPlatform>
+        movingPlatforms: List<MovingPlatform>,
+        collapsingPlatforms: List<CollapsingPlatform>,
+        destructibles: List<DestructibleObject>
     ): Boolean {
         val ts = GameConstants.TILE_SIZE
         val feetY = y + GameConstants.DRAGON_HEIGHT
@@ -419,6 +734,35 @@ class PlayerMovementController {
             }
         }
 
+        for (cp in collapsingPlatforms) {
+            if (!cp.isSolid) continue
+            val overlapX = x + GameConstants.DRAGON_WIDTH > cp.x + 0.25f && x < cp.x + cp.width - 0.25f
+            if (!overlapX) continue
+            if (feetY >= cp.y - 1.0f && feetY <= cp.y + 2.0f) {
+                y = cp.y - GameConstants.DRAGON_HEIGHT
+                vy = 0f
+                ridingPlatformId = -1
+                standingCollapsingPlatformId = cp.id
+                return true
+            }
+        }
+
+        for (obj in destructibles) {
+            if (!obj.isSolid) continue
+            val overlapX = x + GameConstants.DRAGON_WIDTH > obj.x + 0.25f && x < obj.x + obj.width - 0.25f
+            if (!overlapX) continue
+            if (feetY >= obj.y - 1.0f && feetY <= obj.y + 2.0f) {
+                y = obj.y - GameConstants.DRAGON_HEIGHT
+                vy = 0f
+                ridingPlatformId = -1
+                return true
+            }
+        }
+
         return false
+    }
+
+    companion object {
+        const val MAX_OXYGEN_SEC = 11.0f
     }
 }

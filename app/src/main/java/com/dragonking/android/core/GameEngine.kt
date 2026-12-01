@@ -1,8 +1,18 @@
 package com.dragonking.android.core
 
+import com.dragonking.android.entities.bosses.BossAssetPathResolver
+import com.dragonking.android.entities.bosses.BossRegistry
+import com.dragonking.android.entities.bosses.WorkspaceFileBossPathResolver
+import com.dragonking.android.entities.bosses.vorak.VorakAssetLoader
+import com.dragonking.android.entities.bosses.vorak.VorakBossAi
+import com.dragonking.android.entities.bosses.vorak.VorakBossEntity
+import com.dragonking.android.entities.bosses.vorak.VorakBossState
+import com.dragonking.android.entities.bosses.vorak.VorakConfigLoader
+import com.dragonking.android.entities.bosses.vorak.VorakImpactEvent
 import com.dragonking.android.entities.dragons.DragonRegistry
 import com.dragonking.android.entities.dragons.reddragon.RedDragonModel
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
+import com.dragonking.android.settings.GraphicsQuality
 import com.dragonking.android.world.GameLevel
 import com.dragonking.android.world.LevelRegistry
 import kotlin.math.abs
@@ -13,14 +23,18 @@ import kotlin.random.Random
 /**
  * Modular 2D platformer simulation engine with fixed-timestep physics (FPS-independent across
  * 30/60/90 FPS), delegating locomotion/collision to [PlayerMovementController], map triggers/coins/gates
- * to [MapGameplayManager], combat to [CombatDamageManager], enemies to [EnemyController], and
+ * to [MapGameplayManager], combat to [CombatDamageManager], enemies to [EnemyController],
+ * boss/destruction/atmosphere to [VorakBossAi] & [EnvironmentalReactionManager], and
  * run telemetry/events to [LevelSessionManager].
  */
 class GameEngine(
-    initialLevel: GameLevel = LevelRegistry.defaultLevel
+    initialLevel: GameLevel = LevelRegistry.defaultLevel,
+    private val bossAssetResolver: BossAssetPathResolver = WorkspaceFileBossPathResolver()
 ) {
     var currentLevel: GameLevel = initialLevel
         private set
+
+    var graphicsQuality: GraphicsQuality = GraphicsQuality.HD
 
     val playerController = PlayerMovementController()
     val mapManager = MapGameplayManager()
@@ -102,12 +116,40 @@ class GameEngine(
     val particles = Array(GameConstants.MAX_PARTICLES) { FireParticle() }
     val enemies: MutableList<BasicEnemy> get() = mapManager.enemyController.enemies
     val movingPlatforms: MutableList<MovingPlatform> get() = mapManager.movingPlatforms
+    val collapsingPlatforms: MutableList<CollapsingPlatform> get() = mapManager.collapsingPlatforms
+    val swingingHazards: MutableList<SwingingHazard> get() = mapManager.swingingHazards
+    val fallingRocks: MutableList<FallingRockHazard> get() = mapManager.fallingRocks
+    val switches: MutableList<InteractiveSwitch> get() = mapManager.switches
+    val lockedGates: MutableList<LockedGate> get() = mapManager.lockedGates
+    val destructibles: MutableList<DestructibleObject> get() = mapManager.destructibles
+    val waterZones: MutableList<WaterZone> get() = mapManager.waterZones
+    val windZones: MutableList<WindZone> get() = mapManager.windZones
+    val glideZones: MutableList<GlideZone> get() = mapManager.glideZones
+    val trapCrushers: MutableList<TrapCrusher> get() = mapManager.trapCoordinator.crushers
+    val hiddenBlades: MutableList<HiddenBlade> get() = mapManager.trapCoordinator.hiddenBlades
+    val rotatingBlades: MutableList<RotatingBlade> get() = mapManager.trapCoordinator.rotatingBlades
+    val pressurePlates: MutableList<PressurePlate> get() = mapManager.trapCoordinator.pressurePlates
+    val timedDoors: MutableList<TimedDoor> get() = mapManager.trapCoordinator.timedDoors
+
+    val debrisPool = DebrisFragmentPool()
+    val groundCrackPool = GroundCrackPool()
+    val atmospherePool = AtmosphericParticlePool()
+
+    var vorakBoss: VorakBossEntity? = null
+        private set
+
+    val isGoalLocked: Boolean
+        get() = (currentLevel.config.requireEliteDefeat &&
+            enemies.any { it.isElite && !it.isPermanentlyDead }) ||
+            (currentLevel.config.requireBossDefeat && vorakBoss?.isPermanentlyDefeated != true)
 
     private var accumulator: Double = 0.0
     private var renderPrevDragonX = 32f
     private var renderPrevDragonY = 140f
     private var renderPrevCameraX = 0f
     private var renderPrevCameraY = 0f
+    private var lastVirtualWidth: Int = 340
+    private var lastVirtualHeight: Int = GameConstants.VIRTUAL_HEIGHT
     private var pendingJumpPress = false
     private var pendingJumpRelease = false
     private var pendingFirePress = false
@@ -133,6 +175,18 @@ class GameEngine(
     val renderCameraY: Float
         get() = renderPrevCameraY + (cameraY - renderPrevCameraY) * renderAlpha
 
+    val renderVorakX: Float
+        get() {
+            val b = vorakBoss ?: return 0f
+            return b.prevX + (b.x - b.prevX) * renderAlpha
+        }
+
+    val renderVorakY: Float
+        get() {
+            val b = vorakBoss ?: return 0f
+            return b.prevY + (b.y - b.prevY) * renderAlpha
+        }
+
     init {
         resetLevel()
     }
@@ -153,6 +207,12 @@ class GameEngine(
             groundedInitially = false
         )
 
+        debrisPool.clear()
+        groundCrackPool.clear()
+        atmospherePool.reset()
+        initializeVorakIfConfigured()
+        seedAmbientSuspendedFragments()
+
         fireTimer = 0f
         fireSpawnAccum = 0f
         ambientMouthOpen = false
@@ -164,13 +224,10 @@ class GameEngine(
         runTimeSeconds = 0f
         isDead = false
         levelCleared = false
-        cameraX = 0f
-        cameraY = 0f
+        smoothedCamLead = 24f
+        snapCameraToPlayer(lastVirtualWidth, lastVirtualHeight)
         renderPrevDragonX = dragonX
         renderPrevDragonY = dragonY
-        renderPrevCameraX = 0f
-        renderPrevCameraY = 0f
-        smoothedCamLead = 24f
         screenShakeTimer = 0f
         accumulator = 0.0
         pendingJumpPress = false
@@ -194,6 +251,7 @@ class GameEngine(
         playerController.respawnAt(sx, sy)
         renderPrevDragonX = sx
         renderPrevDragonY = sy
+        snapCameraToPlayer(lastVirtualWidth, lastVirtualHeight)
         fireTimer = 0f
         ambientMouthOpen = false
         invulnTimer = GameConstants.INVULN_TIME
@@ -203,6 +261,8 @@ class GameEngine(
         pendingFirePress = false
         prevFireHeldInStep = false
         for (p in particles) p.active = false
+        mapManager.resetTransientMechanicsOnRespawn()
+        vorakBoss?.resetEncounterPreservingPermanentDefeat()
         mapManager.enemyController.relocateAwayFromSpawn(sx, GameConstants.DRAGON_WIDTH)
         sessionManager.emit(GameplayEvent.PlayerRespawned(sx, sy))
     }
@@ -230,6 +290,8 @@ class GameEngine(
         virtualHeight: Int = GameConstants.VIRTUAL_HEIGHT,
         holdToJump: Boolean = false
     ) {
+        lastVirtualWidth = virtualWidth
+        lastVirtualHeight = virtualHeight
         val clampedDt = min(rawDeltaSeconds, GameConstants.MAX_FRAME_DELTA).toDouble()
         accumulator += clampedDt
         if (input.jumpJustPressed) pendingJumpPress = true
@@ -246,6 +308,9 @@ class GameEngine(
             renderPrevCameraY = cameraY
             mapManager.enemyController.snapshotRenderPositions()
             mapManager.snapshotMovingPlatforms()
+            mapManager.snapshotMechanicsRenderPositions()
+            debrisPool.snapshotRenderPositions()
+            vorakBoss?.snapshotRenderPositions()
 
             val stepInput = input.copy(
                 jumpJustPressed = pendingJumpPress,
@@ -273,6 +338,35 @@ class GameEngine(
         }
 
         updateParticles(dt)
+        for (i in destructibles.indices) {
+            if (destructibles[i].step(dt)) {
+                sessionManager.emit(GameplayEvent.ObjectDestroyed(destructibles[i].id, destructibles[i].material))
+            }
+        }
+        groundCrackPool.step(dt)
+        debrisPool.step(
+            dt = dt,
+            animTime = animTime,
+            grid = grid,
+            levelRows = levelRows,
+            levelCols = levelCols,
+            windForceX = playerController.currentWindForceX,
+            windForceY = playerController.currentWindForceY,
+            dragonX = dragonX,
+            dragonY = dragonY,
+            onFallingFragmentHitPlayer = { damageOrRespawn(fellInPit = false) }
+        )
+        atmospherePool.step(
+            dt = dt,
+            cameraX = cameraX,
+            cameraY = cameraY,
+            virtualWidth = virtualWidth,
+            virtualHeight = virtualHeight,
+            windZones = windZones,
+            waterZones = waterZones,
+            quality = graphicsQuality,
+            isAbyssBiome = currentLevel.config.biome == LevelBiome.SHATTERED_ABYSS
+        )
 
         if (isDead || levelCleared) {
             return
@@ -288,7 +382,7 @@ class GameEngine(
         // 0. Step rail-guided Moving Platforms
         mapManager.updateMovingPlatforms(dt)
 
-        // 1–5. Player movement, deterministic jump & double-jump, swept tile & moving-platform collisions
+        // 1–5. Player movement, deterministic jump & double-jump, swim/glide/wind & swept collisions
         playerController.step(
             dt = dt,
             input = input,
@@ -299,8 +393,37 @@ class GameEngine(
             worldWidth = worldWidth,
             movingPlatforms = movingPlatforms,
             session = sessionManager,
-            onDoubleJumpBurst = { cx, cy -> spawnBurst(cx, cy, ParticleKind.SPARK, 7) }
+            onDoubleJumpBurst = { cx, cy -> spawnBurst(cx, cy, ParticleKind.SPARK, 7) },
+            collapsingPlatforms = collapsingPlatforms,
+            lockedGates = lockedGates,
+            destructibles = destructibles,
+            timedDoors = timedDoors,
+            waterZones = waterZones,
+            windZones = windZones,
+            glideZones = glideZones,
+            onOxygenDepletedTick = { damageOrRespawn(fellInPit = false) },
+            onSplashEntered = { zoneId ->
+                spawnBurst(dragonX + GameConstants.DRAGON_WIDTH * 0.5f, dragonY + GameConstants.DRAGON_HEIGHT, ParticleKind.SMOKE, 6)
+            }
         )
+
+        // 5b. Step collapsing platforms, swinging pendulums, falling rocks, switches, locked gates & L4 torture traps
+        mapManager.updateMechanics(
+            dt = dt,
+            animTime = animTime,
+            standingCollapsingPlatformId = playerController.standingCollapsingPlatformId,
+            dragonX = dragonX,
+            dragonY = dragonY,
+            particles = particles,
+            session = sessionManager,
+            onHazardHit = { damageOrRespawn(fellInPit = false) },
+            onBurst = { bx, by, kind, count -> spawnBurst(bx, by, kind, count) },
+            onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) }
+        )
+
+        if (isDead || levelCleared) {
+            return
+        }
 
         // 6. Pit Fall Check
         if (dragonY > worldHeight + 8f) {
@@ -365,7 +488,8 @@ class GameEngine(
             session = sessionManager,
             onSparkBurst = { bx, by, count -> spawnBurst(bx, by, ParticleKind.SPARK, count) },
             onSpikeHit = { damageOrRespawn(fellInPit = false) },
-            onVictory = { gx, gy -> triggerVictory(gx, gy) }
+            onVictory = { gx, gy -> triggerVictory(gx, gy) },
+            goalLocked = isGoalLocked
         )
         if (clearedByTrigger || levelCleared || isDead) {
             return
@@ -414,6 +538,54 @@ class GameEngine(
             gridRevision = mapManager.combatManager.gridRevision,
             dragonAttacking = fireTimer > 0f
         )
+
+        // 11. VORAK Boss AI, Flame Hits & Environmental Impact Reactions
+        vorakBoss?.let { boss ->
+            resolveFlameHitsOnVorak(boss)
+            VorakBossAi.step(
+                boss = boss,
+                dt = dt,
+                grid = grid,
+                levelRows = levelRows,
+                levelCols = levelCols,
+                dragonX = dragonX,
+                dragonY = dragonY,
+                dragonW = GameConstants.DRAGON_WIDTH,
+                dragonH = GameConstants.DRAGON_HEIGHT,
+                dragonDead = isDead,
+                destructibles = destructibles,
+                onAwakened = {
+                    sessionManager.emit(GameplayEvent.BossAwakened(boss.config.id, boss.phaseTitle))
+                },
+                onAttackHitPlayer = { damage ->
+                    damageOrRespawn(fellInPit = false, damageAmount = damage)
+                },
+                onImpactWave = { impact ->
+                    dispatchVorakImpact(boss, impact)
+                },
+                onDefeatCompleted = {
+                    spawnBurst(boss.x + boss.width * 0.5f, boss.y + boss.height * 0.5f, ParticleKind.SPARK, 24)
+                    val reward = boss.config.reward
+                    sessionManager.emit(
+                        GameplayEvent.BossDefeated(
+                            bossId = boss.config.id,
+                            coins = reward.coins,
+                            gems = reward.gems,
+                            xp = reward.xp
+                        )
+                    )
+                }
+            )
+            VorakBossAi.checkBodyContactWithPlayer(
+                boss = boss,
+                dragonX = dragonX,
+                dragonY = dragonY,
+                dragonW = GameConstants.DRAGON_WIDTH,
+                dragonH = GameConstants.DRAGON_HEIGHT,
+                dragonDead = isDead,
+                onHitPlayer = { damageOrRespawn(fellInPit = false) }
+            )
+        }
     }
 
     private fun spawnFireBreathParticle() {
@@ -512,13 +684,156 @@ class GameEngine(
                 onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) },
                 onSpawnBurst = { bx, by, kind, count -> spawnBurst(bx, by, kind, count) }
             )
+
+            if (p.active && p.kind == ParticleKind.FLAME && p.deadlyToEnemies) {
+                for (i in destructibles.indices) {
+                    val obj = destructibles[i]
+                    if (!obj.isSolid || !obj.breakableByFlame) continue
+                    if (p.x >= obj.x - 1f && p.x <= obj.x + obj.width + 1f &&
+                        p.y >= obj.y - 1f && p.y <= obj.y + obj.height + 1f
+                    ) {
+                        val prevStage = obj.stage
+                        val broke = obj.applyDamage(1.35f, force = 1.5f, shakeStrength = 0.1f)
+                        p.active = false
+                        spawnBurst(p.x, p.y, ParticleKind.WOOD_ASH, 4)
+                        if (obj.stage != prevStage) {
+                            sessionManager.emit(GameplayEvent.ObjectDamaged(obj.id, obj.stage))
+                            EnvironmentalReactionManager.spawnFragmentsForObject(
+                                obj, count = 3, fragmentPool = debrisPool, quality = graphicsQuality
+                            )
+                        }
+                        if (broke) {
+                            sessionManager.emit(GameplayEvent.ObjectDestroyed(obj.id, obj.material))
+                        }
+                        break
+                    }
+                }
+            }
         }
     }
 
-    private fun damageOrRespawn(fellInPit: Boolean) {
+    private fun resolveFlameHitsOnVorak(boss: VorakBossEntity) {
+        if (boss.state == VorakBossState.DYING || boss.state == VorakBossState.DEFEATED || boss.isPermanentlyDefeated) {
+            return
+        }
+        val playerCenterX = dragonX + GameConstants.DRAGON_WIDTH * 0.5f
+        for (p in particles) {
+            if (!p.active || !p.deadlyToEnemies || p.kind != ParticleKind.FLAME) continue
+            if (p.x >= boss.x - 2f && p.x <= boss.x + boss.width + 2f &&
+                p.y >= boss.y && p.y <= boss.y + boss.height
+            ) {
+                val took = VorakBossAi.applyFlameDamage(
+                    boss = boss,
+                    damage = 1,
+                    playerCenterX = playerCenterX,
+                    onPhaseChanged = { phase, title ->
+                        sessionManager.emit(GameplayEvent.BossPhaseChanged(boss.config.id, phase, title))
+                    },
+                    onImpactWave = { impact ->
+                        dispatchVorakImpact(boss, impact)
+                    }
+                )
+                p.active = false
+                if (took) {
+                    spawnBurst(p.x, p.y, ParticleKind.SPARK, 5)
+                    screenShakeTimer = max(screenShakeTimer, 0.08f)
+                }
+                break
+            }
+        }
+    }
+
+    private fun dispatchVorakImpact(boss: VorakBossEntity, impact: VorakImpactEvent) {
+        EnvironmentalReactionManager.triggerImpactWave(
+            impactX = impact.x,
+            impactY = impact.y,
+            radius = impact.radius,
+            destructionForce = impact.destructionForce,
+            phaseMultiplier = impact.phaseMultiplier,
+            bossPhase = boss.currentPhase,
+            allowCracks = impact.allowGroundCracks,
+            quality = graphicsQuality,
+            grid = grid,
+            levelRows = levelRows,
+            levelCols = levelCols,
+            destructibles = destructibles,
+            fragmentPool = debrisPool,
+            crackPool = groundCrackPool,
+            shakeStrength = impact.shakeStrength,
+            onCameraShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) },
+            onBurst = { bx, by, kind, count -> spawnBurst(bx, by, kind, count) },
+            onObjectDamaged = { obj -> sessionManager.emit(GameplayEvent.ObjectDamaged(obj.id, obj.stage)) },
+            onObjectDestroyed = { obj -> sessionManager.emit(GameplayEvent.ObjectDestroyed(obj.id, obj.material)) },
+            onRumble = { strength -> sessionManager.emit(GameplayEvent.EnvironmentalRumble(strength)) }
+        )
+    }
+
+    private fun initializeVorakIfConfigured() {
+        val cfg = currentLevel.config
+        if (cfg.bossId != BossRegistry.VORAK.id) {
+            vorakBoss = null
+            return
+        }
+        val bundle = VorakAssetLoader.load(bossAssetResolver)
+        val vorakConfig = VorakConfigLoader.load(bossAssetResolver)
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        vorakBoss = VorakBossEntity(
+            config = vorakConfig,
+            bundle = bundle,
+            spawnX = cfg.bossSpawnCol * ts,
+            spawnY = (cfg.bossSpawnRow + 1) * ts - vorakConfig.hitboxHeight,
+            triggerX = cfg.bossTriggerCol * ts,
+            arenaMinX = cfg.bossArenaMinCol * ts,
+            arenaMaxX = cfg.bossArenaMaxCol * ts,
+            pursuitMinX = cfg.bossPursuitMinCol * ts,
+            maxWorldX = worldWidth - ts
+        ).apply { resetAll() }
+    }
+
+    private fun seedAmbientSuspendedFragments() {
+        if (currentLevel.config.biome != LevelBiome.SHATTERED_ABYSS) return
+        var seeded = 0
+        for (i in destructibles.indices) {
+            val obj = destructibles[i]
+            if (obj.material == DestructibleMaterial.ABYSSAL_CRYSTAL && seeded < 10) {
+                debrisPool.spawn(
+                    x = obj.x + obj.width * 0.5f + ((seeded % 3) - 1) * 9f,
+                    y = obj.y - 10f - (seeded % 2) * 8f,
+                    vx = 0f,
+                    vy = 0f,
+                    size = 3.2f,
+                    angularVel = if (seeded % 2 == 0) 0.9f else -0.9f,
+                    material = DestructibleMaterial.ABYSSAL_CRYSTAL,
+                    maxLife = 999f,
+                    suspended = true,
+                    canHurtPlayer = false,
+                    quality = graphicsQuality
+                )
+                seeded++
+            }
+        }
+    }
+
+    private fun snapCameraToPlayer(virtualWidth: Int, virtualHeight: Int) {
+        val targetCamX = (dragonX + GameConstants.DRAGON_WIDTH * 0.5f + smoothedCamLead - virtualWidth * 0.42f)
+            .coerceIn(0f, max(0f, worldWidth - virtualWidth))
+        cameraX = targetCamX
+        renderPrevCameraX = targetCamX
+        cameraY = if (virtualHeight == worldHeight.toInt()) {
+            0f
+        } else if (virtualHeight < worldHeight) {
+            (dragonY + GameConstants.DRAGON_HEIGHT * 0.5f - virtualHeight * 0.58f)
+                .coerceIn(0f, (worldHeight - virtualHeight).coerceAtLeast(0f))
+        } else {
+            (worldHeight - virtualHeight) * 0.72f
+        }
+        renderPrevCameraY = cameraY
+    }
+
+    private fun damageOrRespawn(fellInPit: Boolean, damageAmount: Int = 1) {
         if (!fellInPit && invulnTimer > 0f) return
 
-        hp = max(0, hp - 1)
+        hp = max(0, hp - max(1, damageAmount))
         screenShakeTimer = 0.16f
 
         if (hp <= 0) {
@@ -536,6 +851,9 @@ class GameEngine(
             playerController.respawnAt(sx, sy)
             renderPrevDragonX = sx
             renderPrevDragonY = sy
+            snapCameraToPlayer(lastVirtualWidth, lastVirtualHeight)
+            mapManager.resetTransientMechanicsOnRespawn()
+            vorakBoss?.resetEncounterPreservingPermanentDefeat()
             invulnTimer = GameConstants.INVULN_TIME
         } else {
             invulnTimer = GameConstants.INVULN_TIME
@@ -547,7 +865,7 @@ class GameEngine(
         burstX: Float = finishLineX,
         burstY: Float = dragonY + GameConstants.DRAGON_HEIGHT * 0.5f
     ) {
-        if (levelCleared || isDead) return
+        if (levelCleared || isDead || isGoalLocked) return
         levelCleared = true
         playerController.freezeOnVictory()
         fireTimer = 0f
@@ -589,6 +907,8 @@ class GameEngine(
         } else {
             0
         }
+        val eliteEnemy = enemies.firstOrNull { it.isElite && !it.isPermanentlyDead }
+        val boss = vorakBoss
         return HudSnapshot(
             hp = hp,
             maxHp = GameConstants.MAX_HP,
@@ -603,7 +923,23 @@ class GameEngine(
             elapsedSeconds = elapsed,
             victoryStars = stars,
             hasCheckpoint = hasActiveCheckpoint,
-            checkpointActivatedRecently = checkpointBannerTimer > 0f
+            checkpointActivatedRecently = checkpointBannerTimer > 0f,
+            goalLocked = isGoalLocked,
+            eliteActive = eliteEnemy != null,
+            eliteHp = eliteEnemy?.hp ?: 0,
+            eliteMaxHp = eliteEnemy?.maxHp ?: 0,
+            bossActive = boss != null && boss.hasAwakened && !boss.isPermanentlyDefeated,
+            bossName = boss?.config?.displayName ?: "",
+            bossTitle = boss?.phaseTitle ?: "",
+            bossHp = boss?.hp ?: 0,
+            bossMaxHp = boss?.maxHp ?: 0,
+            bossPhase = boss?.currentPhase ?: 1,
+            isUnderwater = playerController.isUnderwater,
+            oxygenRatio = playerController.oxygenRatio,
+            isGliding = playerController.isGliding,
+            isFreefalling = playerController.isFreefalling,
+            windForceX = playerController.currentWindForceX,
+            windWarning = playerController.currentWindWarning
         )
     }
 

@@ -13,10 +13,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,7 +68,6 @@ import com.dragonking.android.ui.theme.McXpGreen
 import com.dragonking.android.ui.theme.UiBorderGold
 import com.dragonking.android.ui.theme.UiBorderGoldSoft
 import com.dragonking.android.ui.theme.UiBorderSubtle
-import com.dragonking.android.ui.theme.UiEmeraldLight
 import com.dragonking.android.ui.theme.UiGlassBottom
 import com.dragonking.android.ui.theme.UiGlassCard
 import com.dragonking.android.ui.theme.UiGlassInset
@@ -74,6 +75,8 @@ import com.dragonking.android.ui.theme.UiGlassTop
 import com.dragonking.android.ui.theme.UiTextMuted
 import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
+
+private val EventsActionWidth = 108.dp
 
 @Composable
 fun EventsPage(
@@ -123,17 +126,16 @@ fun EventsPage(
                     borderWidth = 1.dp
                 )
         ) {
-            // Top Header with 3 Navigation Tabs: Activities | Daily Events | News
-            Row(
+            // Centered Symmetric Top Header (48dp)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(48.dp)
                     .background(Color(0xEB0E131E))
-                    .padding(start = 14.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(start = 14.dp, end = 6.dp)
             ) {
                 Row(
+                    modifier = Modifier.align(Alignment.CenterStart),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -150,12 +152,13 @@ fun EventsPage(
                             fontSize = 14.sp,
                             letterSpacing = 0.9.sp
                         ),
-                        color = DragonGold
+                        color = DragonGold,
+                        maxLines = 1
                     )
                 }
 
-                // Three Top Navigation Tabs
                 Row(
+                    modifier = Modifier.align(Alignment.Center),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -181,7 +184,8 @@ fun EventsPage(
                     visualSize = 32.dp,
                     iconSize = 13.dp,
                     contentDesc = stringResource(R.string.events_close),
-                    tag = "events_close_button"
+                    tag = "events_close_button",
+                    modifier = Modifier.align(Alignment.CenterEnd)
                 )
             }
 
@@ -192,7 +196,6 @@ fun EventsPage(
                     .background(Color(0x40D8B154))
             )
 
-            // Tab Content Body
             AnimatedContent(
                 targetState = activeTab,
                 transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
@@ -232,7 +235,6 @@ fun EventsPage(
             }
         }
 
-        // Activity Detail Popup Overlay
         selectedActivity?.let { activity ->
             Box(
                 modifier = Modifier
@@ -282,7 +284,7 @@ private fun EventsTopTabButton(
     ) {
         Row(
             modifier = Modifier
-                .height(34.dp)
+                .height(32.dp)
                 .dragonGlassPanel(
                     cornerRadius = 0.dp,
                     topColor = if (selected) Color(0xEB273452) else UiGlassCard,
@@ -344,15 +346,13 @@ private fun ActivitiesSectionContent(
                         borderColor = UiBorderGoldSoft,
                         borderWidth = 0.9.dp
                     )
-                    .padding(12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Thematic Geometric Activity Banner Block
                 Box(
                     modifier = Modifier
-                        .width(104.dp)
-                        .height(74.dp)
+                        .size(48.dp)
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color(0xFF2B1C3D), Color(0xFF171126))
@@ -362,105 +362,48 @@ private fun ActivitiesSectionContent(
                         .border(0.9.dp, UiBorderGoldSoft, RectangleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        PixelHudIcon(
-                            kind = when (activity.metricType) {
-                                ActivityMetricType.LEVEL_CLEARS -> PixelHudIconKind.MAP
-                                ActivityMetricType.COINS_COLLECTED -> PixelHudIconKind.COIN
-                                ActivityMetricType.ENEMIES_DEFEATED -> PixelHudIconKind.FLAME
-                            },
-                            tint = DragonGold,
-                            modifier = Modifier.size(26.dp)
-                        )
-                        Text(
-                            text = activity.durationPreset.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 8.5.sp,
-                                shadow = null
-                            ),
-                            color = DragonAmber
-                        )
-                    }
+                    PixelHudIcon(
+                        kind = when (activity.metricType) {
+                            ActivityMetricType.LEVEL_CLEARS -> PixelHudIconKind.MAP
+                            ActivityMetricType.COINS_COLLECTED -> PixelHudIconKind.COIN
+                            ActivityMetricType.ENEMIES_DEFEATED -> PixelHudIconKind.FLAME
+                        },
+                        tint = DragonGold,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
 
-                // Center Info + Progress + Rewards
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
                             text = activity.title,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontFamily = HudBodyFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp,
+                                fontSize = 13.sp,
                                 shadow = null
                             ),
                             color = UiTextPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (activity.isDemoPreview) {
-                            Box(
-                                modifier = Modifier
-                                    .background(Color(0x33FFB300), RectangleShape)
-                                    .border(0.7.dp, UiBorderGoldSoft, RectangleShape)
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            ) {
-                                Text(
-                                    text = activity.countdownLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = HudBodyFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 8.sp,
-                                        shadow = null
-                                    ),
-                                    color = DragonGold
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = activity.shortDescription,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontSize = 10.5.sp,
-                            shadow = null
-                        ),
-                        color = UiTextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = activity.scheduleWindowLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontSize = 9.5.sp,
-                                shadow = null
-                            ),
-                            color = UiTextMuted
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
                         RewardInlineRow(reward = activity.rewards)
                     }
 
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         DragonSegmentedProgressBar(
                             progress = ratio,
@@ -476,19 +419,22 @@ private fun ActivitiesSectionContent(
                                 fontSize = 10.sp,
                                 shadow = null
                             ),
-                            color = McXpGreen
+                            color = McXpGreen,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.widthIn(min = 38.dp)
                         )
                     }
                 }
 
-                // View Details Action
                 DragonTacticalButton(
                     label = stringResource(R.string.events_view_details),
                     borderColor = UiBorderGoldSoft,
                     fontSize = 11.sp,
                     tag = "activity_details_${activity.id}",
                     onClick = { onViewDetails(activity) },
-                    modifier = Modifier.width(120.dp)
+                    modifier = Modifier
+                        .width(EventsActionWidth)
+                        .height(48.dp)
                 )
             }
         }
@@ -504,7 +450,7 @@ private fun ActivityDetailDialog(
     val clampedProgress = progress.coerceAtMost(activity.targetValue)
     Column(
         modifier = Modifier
-            .widthIn(min = 340.dp, max = 480.dp)
+            .widthIn(min = 320.dp, max = 460.dp)
             .dragonGlassPanel(
                 cornerRadius = 0.dp,
                 topColor = UiGlassTop,
@@ -521,41 +467,15 @@ private fun ActivityDetailDialog(
             .testTag("activity_detail_dialog"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = activity.title.uppercase(),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    shadow = null
-                ),
-                color = DragonGold
-            )
-            Text(
-                text = activity.countdownLabel,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp,
-                    shadow = null
-                ),
-                color = DragonAmber
-            )
-        }
-
         Text(
-            text = activity.scheduleWindowLabel,
-            style = MaterialTheme.typography.labelSmall.copy(
+            text = activity.title.uppercase(),
+            style = MaterialTheme.typography.titleMedium.copy(
                 fontFamily = HudBodyFontFamily,
-                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
                 shadow = null
             ),
-            color = UiTextMuted
+            color = DragonGold
         )
 
         Text(
@@ -563,7 +483,7 @@ private fun ActivityDetailDialog(
             style = MaterialTheme.typography.bodySmall.copy(
                 fontFamily = HudBodyFontFamily,
                 fontSize = 11.5.sp,
-                lineHeight = 16.sp,
+                lineHeight = 16.5.sp,
                 shadow = null
             ),
             color = UiTextSecondary
@@ -633,88 +553,73 @@ private fun DailyEventsSectionContent(
                     borderColor = if (!dailyLoginState.todayClaimed) DragonGold else UiBorderSubtle,
                     borderWidth = 1.dp
                 )
-                .padding(12.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
                 .testTag("daily_login_card"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .background(Color(0x28FFB300), RectangleShape)
+                    .border(0.9.dp, UiBorderGold, RectangleShape),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(Color(0x28FFB300), RectangleShape)
-                        .border(0.9.dp, UiBorderGold, RectangleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PixelHudIcon(
-                        kind = PixelHudIconKind.GIFT,
-                        tint = DragonGold,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = stringResource(R.string.events_daily_login_title, dailyLoginState.streakDay),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp,
-                            shadow = null
-                        ),
-                        color = UiTextPrimary
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.events_daily_reset_hint),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontSize = 10.sp,
-                                shadow = null
-                            ),
-                            color = UiTextSecondary
-                        )
-                        RewardInlineRow(reward = dailyLoginState.todayReward)
-                    }
-                }
+                PixelHudIcon(
+                    kind = PixelHudIconKind.GIFT,
+                    tint = DragonGold,
+                    modifier = Modifier.size(22.dp)
+                )
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.events_daily_login_title, dailyLoginState.streakDay),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        shadow = null
+                    ),
+                    color = UiTextPrimary,
+                    maxLines = 1
+                )
+                RewardInlineRow(reward = dailyLoginState.todayReward)
+            }
 
             if (!dailyLoginState.todayClaimed) {
                 DragonGoldActionButton(
                     label = stringResource(R.string.events_claim),
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     tag = "daily_login_claim_button",
                     onClick = onClaimDailyLogin,
-                    modifier = Modifier.width(116.dp)
+                    modifier = Modifier
+                        .width(EventsActionWidth)
+                        .height(48.dp)
                 )
             } else {
                 DisabledStatusButton(
                     label = stringResource(R.string.events_claimed),
                     tag = "daily_login_claim_button",
-                    modifier = Modifier.width(116.dp)
+                    modifier = Modifier.width(EventsActionWidth)
                 )
             }
         }
 
-        // Daily Missions (Integrated directly into Daily Events)
         Text(
             text = stringResource(R.string.events_daily_missions_header),
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = HudBodyFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 10.5.sp,
+                fontSize = 10.sp,
                 letterSpacing = 0.7.sp,
                 shadow = null
             ),
-            color = DragonGold
+            color = DragonGold,
+            modifier = Modifier.padding(top = 2.dp)
         )
 
         dailyMissions.forEach { mission ->
@@ -751,10 +656,15 @@ private fun DailyEventsSectionContent(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontFamily = HudBodyFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
                                 shadow = null
                             ),
-                            color = UiTextPrimary
+                            color = UiTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
                         RewardInlineRow(reward = def.reward)
                     }
@@ -766,18 +676,21 @@ private fun DailyEventsSectionContent(
                             fontSize = 10.5.sp,
                             shadow = null
                         ),
-                        color = UiTextSecondary
+                        color = UiTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
 
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         DragonSegmentedProgressBar(
                             progress = ratio,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(8.dp)
+                                .height(7.dp)
                         )
                         Text(
                             text = "$clamped/${def.targetProgress}",
@@ -787,7 +700,9 @@ private fun DailyEventsSectionContent(
                                 fontSize = 10.sp,
                                 shadow = null
                             ),
-                            color = if (mission.isCompleted) McXpGreen else UiTextSecondary
+                            color = if (mission.isCompleted) McXpGreen else UiTextSecondary,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.widthIn(min = 34.dp)
                         )
                     }
                 }
@@ -797,23 +712,25 @@ private fun DailyEventsSectionContent(
                         DisabledStatusButton(
                             label = stringResource(R.string.events_claimed),
                             tag = "claim_mission_${def.id}",
-                            modifier = Modifier.width(116.dp)
+                            modifier = Modifier.width(EventsActionWidth)
                         )
                     }
                     mission.canClaim -> {
                         DragonGoldActionButton(
                             label = stringResource(R.string.events_claim),
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             tag = "claim_mission_${def.id}",
                             onClick = { onClaimDailyMission(def.id) },
-                            modifier = Modifier.width(116.dp)
+                            modifier = Modifier
+                                .width(EventsActionWidth)
+                                .height(48.dp)
                         )
                     }
                     else -> {
                         DisabledStatusButton(
                             label = stringResource(R.string.events_in_progress),
                             tag = "claim_mission_${def.id}",
-                            modifier = Modifier.width(116.dp)
+                            modifier = Modifier.width(EventsActionWidth)
                         )
                     }
                 }
@@ -835,6 +752,13 @@ private fun NewsSectionContent(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         articles.forEach { article ->
+            val iconKind = when (article.category) {
+                NewsCategory.GAME_UPDATES -> PixelHudIconKind.NEWS
+                NewsCategory.NEW_FEATURES -> PixelHudIconKind.EVENTS
+                NewsCategory.UPCOMING_EVENTS -> PixelHudIconKind.MAP
+                NewsCategory.IMPORTANT_ANNOUNCEMENTS -> PixelHudIconKind.MAIL
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -846,68 +770,46 @@ private fun NewsSectionContent(
                         borderWidth = 0.9.dp
                     )
                     .clickable { onReadMore(article) }
-                    .padding(12.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
                     .testTag("news_item_${article.id}"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (article.hasBanner) {
-                    Box(
-                        modifier = Modifier
-                            .width(86.dp)
-                            .height(64.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0xFF281D3E), Color(0xFF151926))
-                                ),
-                                RectangleShape
-                            )
-                            .border(0.8.dp, UiBorderGoldSoft, RectangleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        PixelHudIcon(
-                            kind = PixelHudIconKind.NEWS,
-                            tint = DragonGold,
-                            modifier = Modifier.size(26.dp)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF281D3E), Color(0xFF151926))
+                            ),
+                            RectangleShape
                         )
-                    }
+                        .border(0.8.dp, UiBorderGoldSoft, RectangleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelHudIcon(
+                        kind = iconKind,
+                        tint = DragonGold,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .background(Color(0x28FFD54F), RectangleShape)
-                                .border(0.6.dp, UiBorderGoldSoft, RectangleShape)
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = article.category.label.uppercase(),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = HudBodyFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 8.5.sp,
-                                    shadow = null
-                                ),
-                                color = DragonGold
-                            )
-                        }
-                        Text(
-                            text = article.publishedLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontSize = 9.5.sp,
-                                shadow = null
-                            ),
-                            color = UiTextMuted
-                        )
-                    }
+                    Text(
+                        text = article.category.label.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            letterSpacing = 0.5.sp,
+                            shadow = null
+                        ),
+                        color = DragonGold,
+                        maxLines = 1
+                    )
                     Text(
                         text = article.title,
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -928,7 +830,7 @@ private fun NewsSectionContent(
                             shadow = null
                         ),
                         color = UiTextSecondary,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -939,7 +841,9 @@ private fun NewsSectionContent(
                     fontSize = 11.sp,
                     tag = "news_read_${article.id}",
                     onClick = { onReadMore(article) },
-                    modifier = Modifier.width(114.dp)
+                    modifier = Modifier
+                        .width(EventsActionWidth)
+                        .height(48.dp)
                 )
             }
         }
@@ -970,13 +874,18 @@ private fun NewsDetailView(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
+            ) {
                 Text(
-                    text = "${article.category.label.uppercase()} • ${article.publishedLabel}",
+                    text = article.category.label.uppercase(),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 9.5.sp,
+                        letterSpacing = 0.5.sp,
                         shadow = null
                     ),
                     color = DragonGold
@@ -1000,7 +909,9 @@ private fun NewsDetailView(
                 fontSize = 11.sp,
                 tag = "news_detail_back",
                 onClick = onBack,
-                modifier = Modifier.width(120.dp)
+                modifier = Modifier
+                    .width(EventsActionWidth)
+                    .height(48.dp)
             )
         }
 
@@ -1031,11 +942,12 @@ private fun NewsDetailView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RewardInlineRow(reward: GameReward) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    FlowRow(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (reward.coins > 0) {
             Row(
@@ -1055,7 +967,8 @@ internal fun RewardInlineRow(reward: GameReward) {
                         fontSize = 10.sp,
                         shadow = null
                     ),
-                    color = DragonGold
+                    color = DragonGold,
+                    maxLines = 1
                 )
             }
         }
@@ -1077,7 +990,8 @@ internal fun RewardInlineRow(reward: GameReward) {
                         fontSize = 10.sp,
                         shadow = null
                     ),
-                    color = DragonCrimson
+                    color = DragonCrimson,
+                    maxLines = 1
                 )
             }
         }
@@ -1099,7 +1013,8 @@ internal fun RewardInlineRow(reward: GameReward) {
                         fontSize = 9.5.sp,
                         shadow = null
                     ),
-                    color = DragonAmber
+                    color = DragonAmber,
+                    maxLines = 1
                 )
             }
         }
@@ -1122,6 +1037,7 @@ internal fun DisabledStatusButton(
                 borderColor = UiBorderSubtle,
                 borderWidth = 0.9.dp
             )
+            .padding(horizontal = 8.dp)
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
@@ -1130,12 +1046,14 @@ internal fun DisabledStatusButton(
             style = MaterialTheme.typography.labelLarge.copy(
                 fontFamily = HudBodyFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
-                letterSpacing = 0.5.sp,
+                fontSize = 10.5.sp,
+                letterSpacing = 0.4.sp,
                 shadow = null
             ),
             color = UiTextMuted,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

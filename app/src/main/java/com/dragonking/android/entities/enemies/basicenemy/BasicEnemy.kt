@@ -14,7 +14,8 @@ class BasicEnemy(
     var facingRight: Boolean = false,
     var hp: Int = MAX_HP,
     val maxHp: Int = MAX_HP,
-    val config: EnemyConfig = EnemyConfig()
+    val config: EnemyConfig = EnemyConfig(),
+    val isElite: Boolean = false
 ) {
     companion object {
         const val WIDTH = 12f
@@ -25,8 +26,10 @@ class BasicEnemy(
     val width: Float = WIDTH
     val height: Float = HEIGHT
     val isPermanentlyDead: Boolean
-        get() = !alive || hp <= 0 || aiState == BasicEnemyAiState.DEAD
+        get() = lifecycleState != EnemyLifecycleState.ALIVE || !alive || hp <= 0 || aiState == BasicEnemyAiState.DEAD
 
+    var lifecycleState: EnemyLifecycleState = EnemyLifecycleState.ALIVE
+    var corpseLingerTimer: Float = 0f
     var vx: Float = 0f
     var vy: Float = 0f
     var alive: Boolean = true

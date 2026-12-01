@@ -474,6 +474,29 @@ object SpriteAtlas {
         sharedColors
     )
 
+    val tileCrackedStone = PixelSprite.compile(
+        16, 16,
+        listOf(
+            "ZZZZZZZZZZZZZZZZ",
+            "ZAKhhhZhhhhhhKKZ",
+            "ZhKKssZhssKKKhsZ",
+            "ZhsKKzZhKKSSSzSZ",
+            "ZhsSKKZKSSKKSSSZ",
+            "ZzzKKzZAKzKKzzzZ",
+            "ZZZKZZZZZKZZZZZZ",
+            "ZhhKZhhhKKhhZhhZ",
+            "ZhsKZhssKssKZhsZ",
+            "ZhsKZhSKZzSKZhsZ",
+            "ZhsKZKSSKSSKZASZ",
+            "ZzzKKzzzKzzzKzzZ",
+            "ZZZZKZZZZKZZZZZZ",
+            "ZhhhKhhZhKhhhhhZ",
+            "ZhsSKSSZhKSSSSSZ",
+            "ZZZZZZZZZZZZZZZZ"
+        ),
+        sharedColors
+    )
+
     val tileCrate = PixelSprite.compile(
         16, 16,
         listOf(
