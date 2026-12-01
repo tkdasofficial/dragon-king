@@ -68,11 +68,6 @@ android {
     includeInApk = false
     includeInBundle = true
   }
-  sourceSets {
-    getByName("main") {
-      assets.directories.add("../models")
-    }
-  }
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
