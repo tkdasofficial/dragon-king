@@ -273,4 +273,58 @@ object PixelPalette {
     const val ABYSS_VEIN_CRIMSON = 0xFFE61E3A.toInt()
     const val ABYSS_WATER_SURFACE = 0xCC4FE3FF.toInt()
     const val ABYSS_WATER_FILL = 0x9E0F3A52.toInt()
+
+    // Level 5 — The Cinderheart Crucible Dark Volcanic Forge Palette (Black, Charcoal, Molten Red)
+    val CRUCIBLE_SKY_BANDS = intArrayOf(
+        0xFF070406.toInt(), // Soot-black vault zenith
+        0xFF100709.toInt(), // Charred iron upper dark
+        0xFF1A0A0D.toInt(), // Ash smoke charcoal
+        0xFF280E12.toInt(), // Deep forge crimson shadow
+        0xFF3A1215.toInt(), // Smoldering furnace haze
+        0xFF4F1818.toInt(), // Basalt ember horizon
+        0xFF69201A.toInt(), // Heated kiln glow
+        0xFF3E1311.toInt()  // Volcanic chasm depth
+    )
+    const val CRUCIBLE_CORE_CENTER = 0xFFFFE082.toInt()
+    const val CRUCIBLE_CORE_INNER = 0xFFFF5722.toInt()
+    const val CRUCIBLE_CORE_HALO = 0xFFB71C1C.toInt()
+    const val CRUCIBLE_CLOUD_TOP = 0xFF6E352E.toInt()
+    const val CRUCIBLE_CLOUD_LIGHT = 0xFF522724.toInt()
+    const val CRUCIBLE_CLOUD_MID = 0xFF361A1A.toInt()
+    const val CRUCIBLE_CLOUD_SHADOW = 0xFF1F0F10.toInt()
+
+    const val CRUCIBLE_MTN_FAR_LIT = 0xFF2E1B1D.toInt()
+    const val CRUCIBLE_MTN_FAR_SHADE = 0xFF180D10.toInt()
+    const val CRUCIBLE_MTN_FAR_RIM_LIT = 0xFFB83A28.toInt()
+    const val CRUCIBLE_MTN_FAR_RIM_SHADE = 0xFF591B18.toInt()
+
+    const val CRUCIBLE_MTN_MID_LIT = 0xFF241517.toInt()
+    const val CRUCIBLE_MTN_MID_SHADE = 0xFF120A0C.toInt()
+    const val CRUCIBLE_MTN_MID_RIM = 0xFFE64A26.toInt()
+
+    const val CRUCIBLE_HILL_HIGHLIGHT = 0xFFD94A26.toInt()
+    const val CRUCIBLE_HILL_BODY = 0xFF160B0D.toInt()
+
+    const val CRUCIBLE_TURF_RIM = 0xFFD94C2B.toInt()
+    const val CRUCIBLE_TURF_BRIGHT = 0xFF992C1F.toInt()
+    const val CRUCIBLE_TURF_MID = 0xFF5C1A19.toInt()
+    const val CRUCIBLE_TURF_DARK = 0xFF300D0F.toInt()
+
+    const val CRUCIBLE_DIRT_HIGHLIGHT = 0xFF423638.toInt()
+    const val CRUCIBLE_DIRT_LIGHT = 0xFF302629.toInt()
+    const val CRUCIBLE_DIRT_MID = 0xFF211A1D.toInt()
+    const val CRUCIBLE_DIRT_DARK = 0xFF140F12.toInt()
+
+    const val CRUCIBLE_STONE_HIGHLIGHT = 0xFF6B6266.toInt()
+    const val CRUCIBLE_STONE_LIGHT = 0xFF4F484D.toInt()
+    const val CRUCIBLE_STONE_MID = 0xFF342F33.toInt()
+    const val CRUCIBLE_STONE_DARK = 0xFF1F1B1E.toInt()
+    const val CRUCIBLE_MORTAR = 0xFF110E10.toInt()
+    const val CRUCIBLE_EMBER_VEIN = 0xFFFF4D1C.toInt()
+
+    const val CRUCIBLE_LAVA_CORE = 0xFFFFC13B.toInt()
+    const val CRUCIBLE_LAVA_BRIGHT = 0xFFFF5519.toInt()
+    const val CRUCIBLE_LAVA_DEEP = 0xFFB81B0D.toInt()
+    const val CRUCIBLE_LAVA_GLOW = 0x88FF4D1A.toInt()
+    const val CRUCIBLE_SLAG_COLD = 0xFF221E22.toInt()
 }

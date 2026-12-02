@@ -126,7 +126,7 @@ class StabilizationAndOptimizationTest {
         // Verify Level 1 & Level 2 critical-path pit & step height reachability with calibrated jumps
         // Highest vertical gap in Level 1 (ground row 10 -> floating moss row 6/5/4): 4 tiles = 64px <= double jump 115px!
         assertTrue("Double jump (~$d60 px) clears 4-tile elevated ledges (64px) and 6-tile ravines", d60 > 64f + 20f)
-        assertEquals(listOf("level-1", "level-2", "level-3", "level-4"), LevelRegistry.all.map { it.config.id })
+        assertEquals(listOf("level-1", "level-2", "level-3", "level-4", "level-5"), LevelRegistry.all.map { it.config.id })
     }
 
     @Test

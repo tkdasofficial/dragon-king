@@ -277,7 +277,9 @@ object VorakBossAi {
         damage: Int,
         playerCenterX: Float,
         onPhaseChanged: (Int, String) -> Unit,
-        onImpactWave: (VorakImpactEvent) -> Unit
+        onImpactWave: (VorakImpactEvent) -> Unit,
+        bypassInvuln: Boolean = false,
+        invulnOverrideSec: Float = -1f
     ): Boolean {
         if (boss.state == VorakBossState.DORMANT ||
             boss.state == VorakBossState.AWAKENING ||
@@ -286,7 +288,7 @@ object VorakBossAi {
             boss.state == VorakBossState.DEFEATED ||
             boss.isPermanentlyDefeated ||
             boss.isTransitionImmune ||
-            boss.hitInvulnTimer > 0f
+            (!bypassInvuln && boss.hitInvulnTimer > 0f)
         ) {
             return false
         }
@@ -295,14 +297,14 @@ object VorakBossAi {
         // To ensure fair playability while honoring Defend, reduce or allow normal hit if behind
         val bossCenterX = boss.x + boss.width * 0.5f
         val hitFromFront = (playerCenterX >= bossCenterX) == boss.facingRight
-        if (boss.isDefending && hitFromFront) {
-            boss.hitInvulnTimer = boss.config.hitInvulnSec
+        if (!bypassInvuln && boss.isDefending && hitFromFront) {
+            boss.hitInvulnTimer = if (invulnOverrideSec > 0f) invulnOverrideSec else boss.config.hitInvulnSec
             boss.hitFlashTimer = boss.config.hitFlashSec * 0.5f
             return false
         }
 
         boss.hp = max(0, boss.hp - max(1, damage))
-        boss.hitInvulnTimer = boss.config.hitInvulnSec
+        boss.hitInvulnTimer = if (invulnOverrideSec > 0f) invulnOverrideSec else boss.config.hitInvulnSec
         boss.hitFlashTimer = boss.config.hitFlashSec
 
         if (boss.hp <= 0) {

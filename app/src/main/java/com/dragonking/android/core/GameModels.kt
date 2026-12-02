@@ -1,5 +1,7 @@
 package com.dragonking.android.core
 
+import com.dragonking.android.entities.dragons.DragonAbilityIconKind
+
 enum class TileType(val solid: Boolean, val burnable: Boolean = false, val lethal: Boolean = false) {
     EMPTY(solid = false),
     GRASS_TOP(solid = true),
@@ -21,7 +23,8 @@ enum class LevelBiome {
     EMERALD_FOOTHILLS,
     OBSIDIAN_CRAGS,
     FORSAKEN_CITADEL,
-    SHATTERED_ABYSS
+    SHATTERED_ABYSS,
+    CINDERHEART_CRUCIBLE
 }
 
 enum class CollapsingPlatformState {
@@ -180,7 +183,8 @@ enum class ParticleKind {
     AMBIENT_SPARK,
     SPARK,
     SMOKE,
-    WOOD_ASH
+    WOOD_ASH,
+    TAIL_SHOCK
 }
 
 data class FireParticle(
@@ -193,7 +197,12 @@ data class FireParticle(
     var maxLife: Float = 0.35f,
     var size: Int = 2,
     var kind: ParticleKind = ParticleKind.FLAME,
-    var deadlyToEnemies: Boolean = true
+    var deadlyToEnemies: Boolean = true,
+    var damage: Int = GameConstants.NORMAL_FIRE_DAMAGE,
+    var isFireBlast: Boolean = false,
+    var blastId: Int = 0,
+    var spawnOriginX: Float = 0f,
+    var maxTravelRange: Float = GameConstants.FIRE_RANGE_X
 )
 
 data class InputState(
@@ -203,8 +212,34 @@ data class InputState(
     val jumpJustPressed: Boolean = false,
     val jumpJustReleased: Boolean = false,
     val fireHeld: Boolean = false,
-    val fireJustPressed: Boolean = false
-)
+    val fireJustPressed: Boolean = false,
+    val abilityHeldMask: Int = 0,
+    val abilityJustPressedMask: Int = 0
+) {
+    fun isAbilityHeld(slotIndex: Int): Boolean {
+        if (slotIndex < 0 || slotIndex >= 31) return false
+        return (abilityHeldMask and (1 shl slotIndex)) != 0 || (slotIndex == 0 && fireHeld)
+    }
+
+    fun isAbilityJustPressed(slotIndex: Int): Boolean {
+        if (slotIndex < 0 || slotIndex >= 31) return false
+        return (abilityJustPressedMask and (1 shl slotIndex)) != 0 || (slotIndex == 0 && fireJustPressed)
+    }
+}
+
+data class HudAbilitySlotSnapshot(
+    val abilityId: String,
+    val slotIndex: Int,
+    val name: String,
+    val iconKind: DragonAbilityIconKind,
+    val cooldownTotal: Float,
+    val cooldownRemaining: Float,
+    val isActive: Boolean = false
+) {
+    val isReady: Boolean get() = cooldownRemaining <= 0.001f
+    val cooldownFraction: Float
+        get() = if (cooldownTotal <= 0f) 0f else (cooldownRemaining / cooldownTotal).coerceIn(0f, 1f)
+}
 
 data class HudSnapshot(
     val hp: Int = GameConstants.MAX_HP,
@@ -239,7 +274,10 @@ data class HudSnapshot(
     val isGliding: Boolean = false,
     val isFreefalling: Boolean = false,
     val windForceX: Float = 0f,
-    val windWarning: Float = 0f
+    val windWarning: Float = 0f,
+    val tailSwipeTimer: Float = 0f,
+    val tailSwipeDuration: Float = GameConstants.TAIL_SWIPE_DURATION,
+    val abilitySlots: List<HudAbilitySlotSnapshot> = emptyList()
 ) {
     val enemiesDefeated: Int get() = slimesDefeated
 }

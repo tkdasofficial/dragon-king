@@ -623,7 +623,8 @@ object BasicEnemyAi {
             val maxChange = cfg.accelGround * dt
             enemy.vx = if (abs(deltaV) <= maxChange) targetVx else enemy.vx + sign(deltaV) * maxChange
         } else {
-            val maxDecel = cfg.decelGround * dt
+            val decelFactor = if (enemy.aiState == BasicEnemyAiState.HIT) 0.45f else 1f
+            val maxDecel = cfg.decelGround * decelFactor * dt
             enemy.vx = if (abs(enemy.vx) <= maxDecel) 0f else enemy.vx - sign(enemy.vx) * maxDecel
         }
 
@@ -653,15 +654,22 @@ object BasicEnemyAi {
         }
     }
 
-    fun applyDamage(enemy: BasicEnemy, amount: Int, knockbackDir: Float): Boolean {
+    fun applyDamage(
+        enemy: BasicEnemy,
+        amount: Int,
+        knockbackDir: Float,
+        knockbackMultiplier: Float = 1f,
+        bypassInvuln: Boolean = false,
+        breakGuard: Boolean = false
+    ): Boolean {
         if (enemy.isPermanentlyDead) return false
-        if (enemy.hitInvulnTimer > 0f) return false
+        if (!bypassInvuln && enemy.hitInvulnTimer > 0f) return false
 
         val cfg = enemy.config
 
         // Frontal guard blocks incoming flame from facing side until guard meter breaks into STUNNED
         val isFrontalAttack = (enemy.facingRight && knockbackDir < 0f) || (!enemy.facingRight && knockbackDir > 0f)
-        if (enemy.aiState == BasicEnemyAiState.DEFEND && isFrontalAttack) {
+        if (!breakGuard && enemy.aiState == BasicEnemyAiState.DEFEND && isFrontalAttack) {
             enemy.guardHitsBlocked++
             enemy.hitFlashTimer = 0.08f
             enemy.hitInvulnTimer = 0.14f
@@ -670,10 +678,10 @@ object BasicEnemyAi {
                 enemy.aiState = BasicEnemyAiState.STUNNED
                 enemy.stateTimer = cfg.stunDuration
                 enemy.stunnedVulnerableBonus = true
-                enemy.vx = knockbackDir * (cfg.knockbackSpeed * 0.85f)
+                enemy.vx = knockbackDir * (cfg.knockbackSpeed * 0.85f * knockbackMultiplier)
                 enemy.animPlayer.forcePlay("stunned")
             } else {
-                enemy.vx = knockbackDir * (cfg.knockbackSpeed * 0.35f)
+                enemy.vx = knockbackDir * (cfg.knockbackSpeed * 0.35f * knockbackMultiplier)
             }
             val span = enemy.currentSpan
             if (span != null) {
@@ -715,7 +723,7 @@ object BasicEnemyAi {
 
         // Non-lethal hit reaction
         enemy.aiState = BasicEnemyAiState.HIT
-        enemy.vx = knockbackDir * cfg.knockbackSpeed
+        enemy.vx = knockbackDir * cfg.knockbackSpeed * knockbackMultiplier
         val span = enemy.currentSpan
         if (span != null) {
             enemy.x = enemy.x.coerceIn(span.minX, span.maxX)

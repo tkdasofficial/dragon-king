@@ -294,6 +294,8 @@ class VoxelDragonRasterizer {
         mixQ(model.headRotX)
         mixQ(model.jawRotX)
         for (i in 0 until 4) mixQ(model.tailRotY[i])
+        mixQ(model.tailOrbitYaw)
+        mixQ(model.tailPitchX)
         mixQ(model.wingRotZ[0])
         mixQ(model.wingRotZ[1])
         return h
@@ -396,9 +398,12 @@ class VoxelDragonRasterizer {
         rotateX(matArmR, model.armRRotX)
         drawBoxes(RedDragonRigData.armBoxes, matArmR)
 
-        // 4-segment articulated tail chain + gold spade tip
+        // 4-segment articulated tail chain + gold spade tip (360° orbit around spine waist)
         copyMat(matBody, matTail[0])
-        translate(matTail[0], 0f, 6.8f, -3.4f)
+        translate(matTail[0], 0f, 6.8f, 0f)
+        rotateY(matTail[0], model.tailOrbitYaw)
+        rotateX(matTail[0], model.tailPitchX)
+        translate(matTail[0], 0f, 0f, -3.4f)
         for (i in 0 until 4) {
             if (i > 0) {
                 copyMat(matTail[i - 1], matTail[i])

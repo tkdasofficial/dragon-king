@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
+import com.dragonking.android.backend.AchievementViewModel
+import com.dragonking.android.backend.LeaderboardEntryViewModel
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
@@ -113,6 +115,10 @@ fun PlayerProfilePage(
     onDragonDragStart: () -> Unit = {},
     onDragonDrag: (Float) -> Unit = {},
     onDragonDragEnd: () -> Unit = {},
+    achievements: List<AchievementViewModel> = emptyList(),
+    leaderboardEntries: List<LeaderboardEntryViewModel> = emptyList(),
+    onClaimAchievement: (String) -> Unit = {},
+    onRefreshLeaderboard: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(ProfileSection.OVERVIEW) }
@@ -282,7 +288,12 @@ fun PlayerProfilePage(
                                 completedLevels = completedLevelsCount,
                                 totalLevels = totalLevels
                             )
-                            ProfileSection.ACHIEVEMENTS -> ProfileAchievementsContent()
+                            ProfileSection.ACHIEVEMENTS -> ProfileAchievementsContent(
+                                achievements = achievements,
+                                leaderboardEntries = leaderboardEntries,
+                                onClaimAchievement = onClaimAchievement,
+                                onRefreshLeaderboard = onRefreshLeaderboard
+                            )
                         }
                     }
                 }
@@ -1215,92 +1226,254 @@ private fun ProfileStatisticsContent(
 }
 
 @Composable
-private fun ProfileAchievementsContent() {
+private fun ProfileAchievementsContent(
+    achievements: List<AchievementViewModel> = emptyList(),
+    leaderboardEntries: List<LeaderboardEntryViewModel> = emptyList(),
+    onClaimAchievement: (String) -> Unit = {},
+    onRefreshLeaderboard: (String) -> Unit = {}
+) {
+    if (achievements.isEmpty() && leaderboardEntries.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SectionHeaderRow(
+                title = stringResource(R.string.profile_nav_achievements),
+                subtitle = stringResource(R.string.profile_achievements_coming_soon)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = UiGlassCard,
+                        bottomColor = Color(0xA8111723),
+                        borderColor = UiBorderGoldSoft,
+                        borderWidth = 0.9.dp
+                    )
+                    .padding(horizontal = 14.dp, vertical = 16.dp)
+                    .testTag("profile_achievements_placeholder"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PixelHudIcon(
+                    kind = PixelHudIconKind.LOCK,
+                    tint = DragonGold,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = stringResource(R.string.profile_achievements_empty_title),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.6.sp,
+                        shadow = null
+                    ),
+                    color = DragonGold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = stringResource(R.string.profile_achievements_empty_body),
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        shadow = null
+                    ),
+                    color = UiTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        return
+    }
+
+    var showLeaderboard by remember { mutableStateOf(false) }
+    var activeBoardId by remember { mutableStateOf("lb_total_xp") }
+    val unlockedCount = achievements.count { it.unlocked }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .verticalScroll(rememberScrollState())
+            .testTag("profile_achievements_content"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        SectionHeaderRow(
-            title = stringResource(R.string.profile_nav_achievements),
-            subtitle = stringResource(R.string.profile_achievements_coming_soon)
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .dragonGlassPanel(
-                    cornerRadius = 0.dp,
-                    topColor = UiGlassCard,
-                    bottomColor = Color(0xA8111723),
-                    borderColor = UiBorderGoldSoft,
-                    borderWidth = 0.9.dp
-                )
-                .padding(horizontal = 14.dp, vertical = 16.dp)
-                .testTag("profile_achievements_placeholder"),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            PixelHudIcon(
-                kind = PixelHudIconKind.LOCK,
-                tint = DragonGold,
-                modifier = Modifier.size(22.dp)
-            )
-            Text(
-                text = stringResource(R.string.profile_achievements_empty_title),
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 11.5.sp,
-                    letterSpacing = 0.6.sp,
-                    shadow = null
-                ),
-                color = DragonGold,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = stringResource(R.string.profile_achievements_empty_body),
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    shadow = null
-                ),
-                color = UiTextSecondary,
-                textAlign = TextAlign.Center
-            )
-        }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            repeat(2) {
+            DragonTacticalButton(
+                label = "ACHIEVEMENTS ($unlockedCount/${achievements.size})",
+                fontSize = 10.sp,
+                textColor = if (!showLeaderboard) DragonGold else UiTextSecondary,
+                borderColor = if (!showLeaderboard) DragonGold else UiBorderSubtle,
+                onClick = { showLeaderboard = false },
+                tag = "profile_subtab_achievements",
+                modifier = Modifier.weight(1f).height(48.dp)
+            )
+            DragonTacticalButton(
+                label = "LEADERBOARD",
+                fontSize = 10.sp,
+                textColor = if (showLeaderboard) DragonGold else UiTextSecondary,
+                borderColor = if (showLeaderboard) DragonGold else UiBorderSubtle,
+                onClick = {
+                    showLeaderboard = true
+                    onRefreshLeaderboard(activeBoardId)
+                },
+                tag = "profile_subtab_leaderboard",
+                modifier = Modifier.weight(1f).height(48.dp)
+            )
+        }
+
+        if (!showLeaderboard) {
+            achievements.forEach { ach ->
+                val target = ach.targetValue.coerceAtLeast(1)
+                val ratio = (ach.progressValue.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+                val canClaim = ach.unlocked && !ach.rewardClaimed
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .clip(DragonCompactShape)
-                        .background(UiGlassInset)
-                        .border(0.8.dp, UiBorderSubtle, DragonCompactShape)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxWidth()
+                        .dragonGlassPanel(
+                            cornerRadius = 0.dp,
+                            topColor = UiGlassCard,
+                            bottomColor = Color(0xA8111723),
+                            borderColor = if (canClaim) DragonGold else if (ach.rewardClaimed) McXpGreen.copy(alpha = 0.7f) else UiBorderSubtle,
+                            borderWidth = 0.9.dp
+                        )
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("achievement_card_${ach.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PixelHudIcon(
-                        kind = PixelHudIconKind.LOCK,
-                        tint = UiTextMuted,
-                        modifier = Modifier.size(15.dp)
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = ach.title.uppercase(),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp, shadow = null),
+                            color = if (ach.unlocked) DragonGold else UiTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = ach.description,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 10.sp, shadow = null),
+                            color = UiTextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        ProfileProgressBar(
+                            progress = ratio,
+                            fillColor = if (ach.unlocked) McXpGreen else UiGoldLight,
+                            modifier = Modifier.fillMaxWidth().height(5.dp)
+                        )
+                        Text(
+                            text = "${ach.progressValue}/$target • +${ach.rewardCoins}C  +${ach.rewardGems}G  +${ach.rewardXp}XP",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, shadow = null),
+                            color = UiTextMuted
+                        )
+                    }
+
+                    DragonTacticalButton(
+                        label = when {
+                            ach.rewardClaimed -> "CLAIMED"
+                            canClaim -> "CLAIM"
+                            else -> "LOCKED"
+                        },
+                        fontSize = 9.5.sp,
+                        textColor = when {
+                            ach.rewardClaimed -> McXpGreen
+                            canClaim -> DragonGold
+                            else -> UiTextMuted
+                        },
+                        borderColor = when {
+                            ach.rewardClaimed -> McXpGreen
+                            canClaim -> DragonGold
+                            else -> UiBorderSubtle
+                        },
+                        onClick = { if (canClaim) onClaimAchievement(ach.id) },
+                        tag = "achievement_claim_${ach.id}",
+                        modifier = Modifier.width(86.dp).height(48.dp)
                     )
-                    Text(
-                        text = stringResource(R.string.profile_achievements_slot_locked),
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp,
-                            shadow = null
-                        ),
-                        color = UiTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "lb_total_xp" to "TOTAL XP",
+                    "lb_best_clear" to "STAGES",
+                    "lb_coins" to "COINS"
+                ).forEach { (boardId, title) ->
+                    DragonTacticalButton(
+                        label = title,
+                        fontSize = 9.5.sp,
+                        textColor = if (activeBoardId == boardId) DragonGold else UiTextSecondary,
+                        borderColor = if (activeBoardId == boardId) DragonGold else UiBorderSubtle,
+                        onClick = {
+                            activeBoardId = boardId
+                            onRefreshLeaderboard(boardId)
+                        },
+                        tag = "leaderboard_board_$boardId",
+                        modifier = Modifier.weight(1f).height(48.dp)
                     )
+                }
+            }
+
+            if (leaderboardEntries.isEmpty()) {
+                Text(
+                    text = "No leaderboard records synced yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = UiTextSecondary
+                )
+            } else {
+                leaderboardEntries.forEach { entry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .dragonGlassPanel(
+                                cornerRadius = 0.dp,
+                                topColor = UiGlassCard,
+                                bottomColor = Color(0xA8111723),
+                                borderColor = if (entry.rank <= 3) UiBorderGoldSoft else UiBorderSubtle,
+                                borderWidth = 0.8.dp
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "#${entry.rank}",
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, shadow = null),
+                                color = if (entry.rank == 1) DragonGold else UiTextSecondary
+                            )
+                            Column {
+                                Text(
+                                    text = entry.username,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.5.sp, shadow = null),
+                                    color = UiTextPrimary
+                                )
+                                Text(
+                                    text = "UID ${entry.playerUid}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, shadow = null),
+                                    color = UiTextMuted
+                                )
+                            }
+                        }
+                        Text(
+                            text = entry.score.toString(),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, shadow = null),
+                            color = DragonGold
+                        )
+                    }
                 }
             }
         }

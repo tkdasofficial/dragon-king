@@ -32,6 +32,7 @@ class MapGameplayManager {
     val windZones = mutableListOf<WindZone>()
     val glideZones = mutableListOf<GlideZone>()
     val trapCoordinator = TrapMechanismCoordinator()
+    val crucibleCoordinator = CrucibleMechanismCoordinator()
 
     lateinit var grid: Array<Array<TileType>>
         private set
@@ -105,6 +106,16 @@ class MapGameplayManager {
             plateList = level.createPressurePlates(),
             doorList = level.createTimedDoors()
         )
+        crucibleCoordinator.clearAndLoad(
+            carts = level.createForgeCarts(),
+            vents = level.createSteamVents(),
+            channels = level.createLavaChannels(),
+            gates = level.createSluiceGates(),
+            switches = level.createSluiceSwitches(),
+            updrafts = level.createThermalUpdrafts(),
+            hammers = level.createRotatingHammers(),
+            launchers = level.createQuirkLaunchers()
+        )
 
         coinManager.initializeFromGrid(grid)
         gateManager.initialize(grid, level.config, levelCols)
@@ -119,6 +130,7 @@ class MapGameplayManager {
             fallingRocks[i].reset()
         }
         trapCoordinator.resetTransientOnRespawn()
+        crucibleCoordinator.resetTransientOnRespawn()
     }
 
     fun snapshotMovingPlatforms() {
@@ -140,6 +152,7 @@ class MapGameplayManager {
             rock.renderPrevY = rock.y
         }
         trapCoordinator.snapshotRenderPositions()
+        crucibleCoordinator.snapshotRenderPositions()
     }
 
     fun updateMovingPlatforms(dt: Float) {
@@ -196,7 +209,8 @@ class MapGameplayManager {
         session: LevelSessionManager,
         onHazardHit: () -> Unit,
         onBurst: (Float, Float, ParticleKind, Int) -> Unit,
-        onShake: (Float) -> Unit
+        onShake: (Float) -> Unit,
+        debrisPool: DebrisFragmentPool? = null
     ) {
         val dLeft = dragonX + 1f
         val dRight = dragonX + GameConstants.DRAGON_WIDTH - 1f
@@ -353,8 +367,23 @@ class MapGameplayManager {
             onHazardHit = onHazardHit,
             onShake = onShake,
             onBurst = onBurst,
-            onTrapTriggered = {}
+            onTrapTriggered = {},
+            enemies = enemyController.enemies
         )
+        if (debrisPool != null) {
+            crucibleCoordinator.stepMechanics(
+                dt = dt,
+                dragonX = dragonX,
+                dragonY = dragonY,
+                particles = particles,
+                enemies = enemyController.enemies,
+                session = session,
+                debrisPool = debrisPool,
+                onHazardHit = onHazardHit,
+                onBurst = onBurst,
+                onRumble = onShake
+            )
+        }
     }
 
     fun evaluatePlayerTriggers(

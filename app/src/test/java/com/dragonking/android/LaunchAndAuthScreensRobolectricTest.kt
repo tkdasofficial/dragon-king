@@ -81,8 +81,9 @@ class LaunchAndAuthScreensRobolectricTest {
         composeRule.onNodeWithTag("main_loading_percent").assertTextEquals("100")
     }
 
+    @Config(qualifiers = "w800dp-h400dp-land")
     @Test
-    fun `auth screen renders 5 stacked frontend elements equal icon buttons independent checkboxes and working guest sign-in`() {
+    fun `auth screen renders corner branding floating white-blue stack equal guest-more buttons and independent checkboxes`() {
         var guestClicks = 0
 
         composeRule.setContent {
@@ -97,31 +98,35 @@ class LaunchAndAuthScreensRobolectricTest {
 
         composeRule.onNodeWithTag("auth_selection_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("auth_dragon_background").assertExists()
-        composeRule.onNodeWithTag("auth_heaven_button").assertIsDisplayed().assertTextEquals("HEAVEN")
-        composeRule.onNodeWithTag("auth_google_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_version_badge").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_brand_wordmark").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_heaven_button").assertIsDisplayed().assertTextEquals("Sign in with HEAVEN")
+        composeRule.onNodeWithTag("auth_google_button").assertIsDisplayed().assertTextEquals("Sign in with Google")
         composeRule.onNodeWithTag("auth_guest_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_help_support_button").assertIsDisplayed()
         composeRule.onNodeWithTag("auth_terms_checkbox").assertIsOff()
         composeRule.onNodeWithTag("auth_privacy_checkbox").assertIsOff()
-        composeRule.onNodeWithTag("auth_help_support_button").assertIsDisplayed()
 
-        // No redundant Dragon King branding text on the Auth screen
-        assertEquals(0, composeRule.onAllNodesWithText("DRAGON KING", ignoreCase = true).fetchSemanticsNodes().size)
-
-        // Verify Google & Guest buttons have exact equal dimensions and are smaller than HEAVEN button
+        // Verify HEAVEN and Google are full-width and equal, while Guest and More are equal half-width side-by-side
         val heavenBounds = composeRule.onNodeWithTag("auth_heaven_button").getUnclippedBoundsInRoot()
         val googleBounds = composeRule.onNodeWithTag("auth_google_button").getUnclippedBoundsInRoot()
         val guestBounds = composeRule.onNodeWithTag("auth_guest_button").getUnclippedBoundsInRoot()
+        val moreBounds = composeRule.onNodeWithTag("auth_help_support_button").getUnclippedBoundsInRoot()
+        val termsBounds = composeRule.onNodeWithTag("auth_terms_row").getUnclippedBoundsInRoot()
 
+        val heavenW = heavenBounds.right.value - heavenBounds.left.value
         val googleW = googleBounds.right.value - googleBounds.left.value
-        val googleH = googleBounds.bottom.value - googleBounds.top.value
         val guestW = guestBounds.right.value - guestBounds.left.value
         val guestH = guestBounds.bottom.value - guestBounds.top.value
-        val heavenW = heavenBounds.right.value - heavenBounds.left.value
-        val heavenH = heavenBounds.bottom.value - heavenBounds.top.value
+        val moreW = moreBounds.right.value - moreBounds.left.value
+        val moreH = moreBounds.bottom.value - moreBounds.top.value
 
-        assertTrue(abs(googleW - guestW) < 1f)
-        assertTrue(abs(googleH - guestH) < 1f)
-        assertTrue(heavenW > googleW && heavenH >= googleH)
+        assertTrue(abs(heavenW - googleW) < 1f)
+        assertTrue(abs(guestW - moreW) < 1f)
+        assertTrue(abs(guestH - moreH) < 1f)
+        assertTrue(heavenW > guestW)
+        // Bottom-left checkboxes do not overlap the centered button stack
+        assertTrue(termsBounds.right.value <= guestBounds.left.value + 1f)
 
         // Checkboxes toggle independently
         composeRule.onNodeWithTag("auth_terms_checkbox").performClick()
@@ -134,7 +139,14 @@ class LaunchAndAuthScreensRobolectricTest {
         composeRule.onNodeWithTag("auth_terms_checkbox").assertIsOn()
         composeRule.onNodeWithTag("auth_privacy_checkbox").assertIsOn()
 
-        // Guest icon button preserves existing Guest Sign-In flow
+        // More button opens Help & Support dialog
+        composeRule.onNodeWithTag("auth_help_support_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_frontend_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_frontend_dialog_close").performClick()
+        composeRule.waitForIdle()
+
+        // Guest button preserves existing Guest Sign-In flow
         composeRule.onNodeWithTag("auth_guest_button").performClick()
         composeRule.waitForIdle()
         assertEquals(1, guestClicks)

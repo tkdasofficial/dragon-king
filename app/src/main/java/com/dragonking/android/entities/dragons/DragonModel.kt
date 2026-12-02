@@ -30,6 +30,12 @@ interface DragonCharacterModel {
 
     fun fire(seconds: Float = 1.6f)
 
+    fun tailSwipe(seconds: Float = 0.36f) {}
+
+    fun fireBlast(seconds: Float = 0.42f) {
+        fire(seconds)
+    }
+
     /** Approximate local screen-pixel offset of the mouth emitter relative to hitbox origin. */
     fun mouthOffsetPx(facingRight: Boolean, out: FloatArray)
 }

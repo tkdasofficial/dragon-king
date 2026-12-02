@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,10 +48,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -110,12 +113,27 @@ fun GameScreen(
     val benchmarkRunning by gameViewModel.benchmarkRunning.collectAsState()
     val benchmarkProgress by gameViewModel.benchmarkProgress.collectAsState()
     val soundEnabled by gameViewModel.soundEnabled.collectAsState()
+    val authSessionState by gameViewModel.authSessionState.collectAsState()
+    val cloudSyncStatus by gameViewModel.cloudSyncStatus.collectAsState()
+    val remoteCatalogSnapshot by gameViewModel.remoteCatalogSnapshot.collectAsState()
+    val leaderboardEntries by gameViewModel.leaderboardEntries.collectAsState()
+    val supportTickets by gameViewModel.supportTickets.collectAsState()
+    val royaleLastOutcome by gameViewModel.royaleLastOutcome.collectAsState()
+    val royalePityCount by gameViewModel.royalePityCount.collectAsState()
+    val liveOpsFeedback by gameViewModel.liveOpsFeedback.collectAsState()
+    val authActionBusy by gameViewModel.authActionBusy.collectAsState()
+    val authActionError by gameViewModel.authActionError.collectAsState()
+    val authActionMessage by gameViewModel.authActionMessage.collectAsState()
+    val context = LocalContext.current
     var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
     val frameTickState = remember { mutableLongStateOf(0L) }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(screenMode) {
         gameViewModel.syncDailyDateIfNeeded()
+        if (screenMode == GameScreenMode.PROFILE) {
+            gameViewModel.refreshLeaderboard()
+        }
     }
 
     DisposableEffect(gameViewModel.renderer) {
@@ -327,6 +345,18 @@ fun GameScreen(
                         }
                         true
                     }
+                    KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_L -> {
+                        if (!isRepeatDown || gameplayInputsBlocked) {
+                            gameViewModel.inputController.setKeyAbility(1, pressed)
+                        }
+                        true
+                    }
+                    KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_U -> {
+                        if (!isRepeatDown || gameplayInputsBlocked) {
+                            gameViewModel.inputController.setKeyAbility(2, pressed)
+                        }
+                        true
+                    }
                     KeyEvent.KEYCODE_P, KeyEvent.KEYCODE_ESCAPE -> {
                         if (isDown && !isRepeatDown && !gameViewModel.engine.isDead && !gameViewModel.engine.levelCleared) {
                             gameViewModel.togglePause()
@@ -366,7 +396,22 @@ fun GameScreen(
                 onRetry = { gameViewModel.retryMainLoading() }
             )
             GameScreenMode.AUTH_SELECTION -> AuthSelectionScreen(
-                onContinueAsGuest = { gameViewModel.selectContinueAsGuest() }
+                onContinueAsGuest = { gameViewModel.selectContinueAsGuest() },
+                authBusy = authActionBusy,
+                authErrorMessage = authActionError,
+                authStatusMessage = authActionMessage,
+                supportTickets = supportTickets,
+                onHeavenSignIn = { email, pwd -> gameViewModel.signInHeavenEmail(email, pwd) },
+                onHeavenSignUp = { email, pwd, username, ageText ->
+                    gameViewModel.signUpHeavenEmail(email, pwd, username, ageText)
+                },
+                onSendPasswordReset = { gameViewModel.sendHeavenPasswordReset(it) },
+                onResendVerification = { gameViewModel.resendHeavenVerification(it) },
+                onGoogleSignIn = { gameViewModel.signInWithGoogle(context) },
+                onSubmitSupportTicket = { cat, subj, desc ->
+                    gameViewModel.submitSupportTicket(cat, subj, desc)
+                },
+                onClearAuthFeedback = { gameViewModel.clearAuthFeedback() }
             )
             GameScreenMode.GUEST_ACCOUNT_CREATION -> GuestAccountCreationScreen(
                 formState = guestFormState,
@@ -435,7 +480,20 @@ fun GameScreen(
                 },
                 onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
                 onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
-                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
+                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+                wallet = progressionState.wallet,
+                ownedItemIds = progressionState.ownedItemIds,
+                equippedCosmeticId = progressionState.equippedCosmeticId,
+                remoteCatalog = remoteCatalogSnapshot,
+                royalePityCount = royalePityCount,
+                royaleLastOutcome = royaleLastOutcome,
+                liveOpsFeedback = liveOpsFeedback,
+                onClearLiveOpsFeedback = { gameViewModel.clearLiveOpsFeedback() },
+                onClearRoyaleOutcome = { gameViewModel.clearRoyaleOutcome() },
+                onPurchaseStoreOffer = { gameViewModel.purchaseStoreOffer(it) },
+                onSpinRoyale = { gameViewModel.spinLuckRoyale(it) },
+                onClaimPassTier = { tier, track -> gameViewModel.claimDragonPassTier(tier, track) },
+                onUnlockPassPremium = { gameViewModel.unlockDragonPassPremium() }
             )
             }
             GameScreenMode.PROFILE -> PlayerProfilePage(
@@ -450,7 +508,11 @@ fun GameScreen(
                 walletGems = progressionState.wallet.gems,
                 onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
                 onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
-                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() }
+                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+                achievements = gameViewModel.effectiveAchievements(),
+                leaderboardEntries = leaderboardEntries,
+                onClaimAchievement = { gameViewModel.claimAchievement(it) },
+                onRefreshLeaderboard = { gameViewModel.refreshLeaderboard(it) }
             )
             GameScreenMode.CHARACTERS -> CharactersPage(
                 progression = progressionState,
@@ -531,6 +593,7 @@ fun GameScreen(
                 onJoystickModeChange = { gameViewModel.setJoystickMode(it) },
                 onJumpInputModeChange = { gameViewModel.setJumpInputMode(it) },
                 onViewDistanceChange = { gameViewModel.setViewDistance(it) },
+                onControlOpacityChange = { gameViewModel.setControlOpacity(it) },
                 onResetControls = { gameViewModel.resetControls() },
                 onGraphicsQualityChange = { gameViewModel.setGraphicsQuality(it) },
                 onTargetFpsChange = { gameViewModel.setTargetFps(it) },
@@ -552,7 +615,21 @@ fun GameScreen(
                 onApplyGraphicsSettings = { gameViewModel.applyGraphicsSettings(it) },
                 onResetGraphicsToDefault = { gameViewModel.resetGraphicsToDefault() },
                 onApplyRecommendedGraphics = { gameViewModel.applyRecommendedGraphics() },
-                onRunGraphicsBenchmark = { gameViewModel.runGraphicsBenchmark() }
+                onRunGraphicsBenchmark = { gameViewModel.runGraphicsBenchmark() },
+                playerAccount = guestAccount,
+                authSession = authSessionState,
+                cloudSyncStatus = cloudSyncStatus,
+                authBusy = authActionBusy,
+                authErrorMessage = authActionError,
+                authStatusMessage = authActionMessage,
+                supportTickets = supportTickets,
+                onManualCloudSync = { gameViewModel.triggerManualCloudSync() },
+                onLinkGuestToHeaven = { email, pwd -> gameViewModel.linkGuestAccountToHeaven(email, pwd) },
+                onSubmitSupportTicket = { cat, subj, desc ->
+                    gameViewModel.submitSupportTicket(cat, subj, desc)
+                },
+                onSwitchOrSignOut = { gameViewModel.switchOrSignOutAccount() },
+                onClearAuthFeedback = { gameViewModel.clearAuthFeedback() }
             )
         }
 
@@ -560,6 +637,7 @@ fun GameScreen(
             CustomHudEditorOverlay(
                 initialLayout = settings.controls.hudLayout,
                 controlMode = settings.controls.controlMode,
+                controlOpacity = settings.controls.clampedOpacity,
                 onSave = { layout ->
                     gameViewModel.updateHudLayout(layout)
                     gameViewModel.closeHudEditor()
@@ -1029,10 +1107,16 @@ private fun PlayingTouchControlsLayer(
             .map { it.isDead || it.levelCleared }
             .distinctUntilChanged()
     }.collectAsState(initial = false)
+    val abilitySlots by remember(gameViewModel) {
+        gameViewModel.hudState
+            .map { it.abilitySlots }
+            .distinctUntilChanged()
+    }.collectAsState(initial = gameViewModel.hudState.value.abilitySlots)
     val onLeft = remember(gameViewModel) { gameViewModel.inputController::setTouchLeft }
     val onRight = remember(gameViewModel) { gameViewModel.inputController::setTouchRight }
     val onJump = remember(gameViewModel) { gameViewModel.inputController::setTouchJump }
     val onFire = remember(gameViewModel) { gameViewModel.inputController::setTouchFire }
+    val onAbility = remember(gameViewModel) { gameViewModel.inputController::setTouchAbility }
 
     Box(
         modifier = Modifier
@@ -1047,6 +1131,8 @@ private fun PlayingTouchControlsLayer(
             onFireChanged = onFire,
             controlsSettings = controlsSettings,
             enabled = !isPaused && !runEnded && !blockedByModal,
+            abilitySlots = abilitySlots,
+            onAbilityChanged = onAbility,
             modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
@@ -1319,6 +1405,7 @@ private fun TopHudBar(
                         scaleY = clampedPause.scale
                         alpha = clampedPause.alpha
                     }
+                    .clip(CircleShape)
                     .clickable(onClick = onPauseClick)
                     .testTag("pause_button")
                     .semantics { contentDescription = pauseLabel },
@@ -1326,13 +1413,14 @@ private fun TopHudBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .dragonGlassPanel(
-                            cornerRadius = 0.dp,
-                            topColor = Color(0xCC1E2638),
-                            bottomColor = Color(0xCC111622),
-                            borderColor = UiBorderSubtle
-                        ),
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(Color(0xD92D384F), Color(0xD9181F2E), Color(0xE00D111A))
+                            )
+                        )
+                        .border(1.2.dp, UiBorderSubtle, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     PixelHudIcon(

@@ -190,6 +190,7 @@
     <string name="hud_editor_hint">Drag any control to move • Tap to select for Size &amp; Transparency</string>
     <string name="hud_editor_size">Size</string>
     <string name="hud_editor_alpha">Transparency</string>
+    <string name="settings_controls_opacity_label">Control Opacity</string>
     <string name="lobby_events">Events</string>
     <string name="characters_title">CHARACTERS</string>
     <string name="characters_close">Close Characters</string>
@@ -258,8 +259,12 @@
 
     <!-- Authentication Selection (Frontend UI) -->
     <string name="auth_heaven">HEAVEN</string>
+    <string name="auth_sign_in_heaven">Sign in with HEAVEN</string>
     <string name="auth_google_desc">Google</string>
+    <string name="auth_sign_in_google">Sign in with Google</string>
     <string name="auth_guest_desc">Guest</string>
+    <string name="auth_or_divider">or</string>
+    <string name="auth_more">More</string>
     <string name="auth_terms_prefix">I agree to the </string>
     <string name="auth_terms_link">Terms of Service</string>
     <string name="auth_privacy_prefix">I acknowledge the </string>

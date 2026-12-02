@@ -5,16 +5,24 @@ import com.dragonking.android.core.CollapsingPlatform
 import com.dragonking.android.core.DestructibleMaterial
 import com.dragonking.android.core.DestructibleObject
 import com.dragonking.android.core.FallingRockHazard
+import com.dragonking.android.core.ForgeCart
 import com.dragonking.android.core.GameConstants
 import com.dragonking.android.core.GlideZone
 import com.dragonking.android.core.HiddenBlade
 import com.dragonking.android.core.InteractiveSwitch
+import com.dragonking.android.core.LavaChannel
 import com.dragonking.android.core.LevelBiome
 import com.dragonking.android.core.LockedGate
 import com.dragonking.android.core.MovingPlatform
 import com.dragonking.android.core.PressurePlate
+import com.dragonking.android.core.QuirkSlagLauncher
 import com.dragonking.android.core.RotatingBlade
+import com.dragonking.android.core.RotatingForgeHammer
+import com.dragonking.android.core.SluiceGate
+import com.dragonking.android.core.SluiceSwitch
+import com.dragonking.android.core.SteamVentHazard
 import com.dragonking.android.core.SwingingHazard
+import com.dragonking.android.core.ThermalUpdraftZone
 import com.dragonking.android.core.TileType
 import com.dragonking.android.core.TimedDoor
 import com.dragonking.android.core.TrapCrusher
@@ -29,6 +37,7 @@ import com.dragonking.android.world.level1.Level1
 import com.dragonking.android.world.level2.Level2
 import com.dragonking.android.world.level3.Level3
 import com.dragonking.android.world.level4.Level4
+import com.dragonking.android.world.level5.Level5
 
 /**
  * Shared configuration & contract for data-driven levels organized under `world/level-<n>/`.
@@ -232,7 +241,8 @@ data class PressurePlateConfig(
     val targetDoorIds: List<Int> = emptyList(),
     val targetCrusherIds: List<Int> = emptyList(),
     val targetBladeIds: List<Int> = emptyList(),
-    val retriggerCooldownSec: Float = 2.0f
+    val retriggerCooldownSec: Float = 2.0f,
+    val detectsEnemies: Boolean = false
 )
 
 data class TimedDoorConfig(
@@ -241,6 +251,86 @@ data class TimedDoorConfig(
     val topRow: Int,
     val bottomRow: Int,
     val openDurationSec: Float = 4.5f
+)
+
+data class ForgeCartConfig(
+    val id: Int,
+    val minCol: Float,
+    val maxCol: Float,
+    val railRow: Float,
+    val widthTiles: Float = 1.6f,
+    val heightPx: Float = 14f,
+    val speed: Float = 54f,
+    val warningSec: Float = 0.65f,
+    val pauseSec: Float = 0.55f,
+    val startReversed: Boolean = false
+)
+
+data class SteamVentConfig(
+    val id: Int,
+    val col: Float,
+    val row: Float,
+    val heightTiles: Float = 2.5f,
+    val idleSec: Float = 1.65f,
+    val warningSec: Float = 0.65f,
+    val activeSec: Float = 1.0f,
+    val phaseOffset: Float = 0f,
+    val isFireVent: Boolean = false
+)
+
+data class LavaChannelConfig(
+    val id: Int,
+    val col: Float,
+    val row: Float,
+    val widthTiles: Float,
+    val heightTiles: Float,
+    val initiallyActive: Boolean = true
+)
+
+data class SluiceGateConfig(
+    val id: Int,
+    val col: Float,
+    val row: Float,
+    val widthTiles: Float = 1.2f,
+    val heightTiles: Float = 2.0f,
+    val initiallyOpen: Boolean = true
+)
+
+data class SluiceSwitchConfig(
+    val id: Int,
+    val col: Int,
+    val row: Int,
+    val targetGateIds: List<Int>,
+    val targetChannelIds: List<Int>,
+    val retriggerCooldownSec: Float = 0.55f
+)
+
+data class ThermalUpdraftConfig(
+    val id: Int,
+    val col: Float,
+    val row: Float,
+    val widthTiles: Float,
+    val heightTiles: Float,
+    val liftAccel: Float = 980f,
+    val maxRiseSpeed: Float = 128f
+)
+
+data class RotatingHammerConfig(
+    val id: Int,
+    val pivotCol: Float,
+    val pivotRow: Float,
+    val armLengthTiles: Float = 3.4f,
+    val headWidthPx: Float = 18f,
+    val headHeightPx: Float = 13f,
+    val speedRadPerSec: Float = 1.75f,
+    val phaseOffset: Float = 0f
+)
+
+data class QuirkLauncherConfig(
+    val id: Int,
+    val col: Float,
+    val row: Float,
+    val intervalSec: Float = 3.2f
 )
 
 data class LevelBlueprint(
@@ -263,6 +353,14 @@ data class LevelBlueprint(
     val rotatingBlades: List<RotatingBladeConfig> = emptyList(),
     val pressurePlates: List<PressurePlateConfig> = emptyList(),
     val timedDoors: List<TimedDoorConfig> = emptyList(),
+    val forgeCarts: List<ForgeCartConfig> = emptyList(),
+    val steamVents: List<SteamVentConfig> = emptyList(),
+    val lavaChannels: List<LavaChannelConfig> = emptyList(),
+    val sluiceGates: List<SluiceGateConfig> = emptyList(),
+    val sluiceSwitches: List<SluiceSwitchConfig> = emptyList(),
+    val thermalUpdrafts: List<ThermalUpdraftConfig> = emptyList(),
+    val rotatingHammers: List<RotatingHammerConfig> = emptyList(),
+    val quirkLaunchers: List<QuirkLauncherConfig> = emptyList(),
     val defaultEnemyConfig: EnemyConfig = EnemyConfig()
 )
 
@@ -571,7 +669,8 @@ object LevelLayoutParser {
                 targetDoorIds = cfg.targetDoorIds,
                 targetCrusherIds = cfg.targetCrusherIds,
                 targetBladeIds = cfg.targetBladeIds,
-                retriggerCooldownSec = cfg.retriggerCooldownSec
+                retriggerCooldownSec = cfg.retriggerCooldownSec,
+                detectsEnemies = cfg.detectsEnemies
             )
         }.toMutableList()
 
@@ -585,6 +684,125 @@ object LevelLayoutParser {
                 openDurationSec = cfg.openDurationSec
             )
         }.toMutableList()
+
+    fun createForgeCarts(configs: List<ForgeCartConfig>): MutableList<ForgeCart> {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        return configs.map { cfg ->
+            ForgeCart(
+                id = cfg.id,
+                minX = cfg.minCol * ts,
+                maxX = cfg.maxCol * ts,
+                y = cfg.railRow * ts - cfg.heightPx,
+                width = cfg.widthTiles * ts,
+                height = cfg.heightPx,
+                speed = cfg.speed,
+                warningSec = cfg.warningSec,
+                pauseSec = cfg.pauseSec,
+                startReversed = cfg.startReversed
+            )
+        }.toMutableList()
+    }
+
+    fun createSteamVents(configs: List<SteamVentConfig>): MutableList<SteamVentHazard> {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        return configs.map { cfg ->
+            SteamVentHazard(
+                id = cfg.id,
+                x = cfg.col * ts + 2f,
+                nozzleY = cfg.row * ts,
+                width = ts - 4f,
+                jetHeight = cfg.heightTiles * ts,
+                idleSec = cfg.idleSec,
+                warningSec = cfg.warningSec,
+                activeSec = cfg.activeSec,
+                phaseOffset = cfg.phaseOffset,
+                isFireVent = cfg.isFireVent
+            )
+        }.toMutableList()
+    }
+
+    fun createLavaChannels(configs: List<LavaChannelConfig>): MutableList<LavaChannel> {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        return configs.map { cfg ->
+            LavaChannel(
+                id = cfg.id,
+                x = cfg.col * ts,
+                y = cfg.row * ts,
+                width = cfg.widthTiles * ts,
+                height = cfg.heightTiles * ts,
+                initiallyActive = cfg.initiallyActive
+            )
+        }.toMutableList()
+    }
+
+    fun createSluiceGates(configs: List<SluiceGateConfig>): MutableList<SluiceGate> {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        return configs.map { cfg ->
+            SluiceGate(
+                id = cfg.id,
+                x = cfg.col * ts,
+                y = cfg.row * ts,
+                width = cfg.widthTiles * ts,
+                height = cfg.heightTiles * ts,
+                initiallyOpen = cfg.initiallyOpen
+            )
+        }.toMutableList()
+    }
+
+    fun createSluiceSwitches(configs: List<SluiceSwitchConfig>): MutableList<SluiceSwitch> =
+        configs.map { cfg ->
+            SluiceSwitch(
+                id = cfg.id,
+                col = cfg.col,
+                row = cfg.row,
+                targetGateIds = cfg.targetGateIds,
+                targetChannelIds = cfg.targetChannelIds,
+                retriggerCooldownSec = cfg.retriggerCooldownSec
+            )
+        }.toMutableList()
+
+    fun createThermalUpdrafts(configs: List<ThermalUpdraftConfig>): MutableList<ThermalUpdraftZone> {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        return configs.map { cfg ->
+            ThermalUpdraftZone(
+                id = cfg.id,
+                x = cfg.col * ts,
+                y = cfg.row * ts,
+                width = cfg.widthTiles * ts,
+                height = cfg.heightTiles * ts,
+                liftAccel = cfg.liftAccel,
+                maxRiseSpeed = cfg.maxRiseSpeed
+            )
+        }.toMutableList()
+    }
+
+    fun createRotatingHammers(configs: List<RotatingHammerConfig>): MutableList<RotatingForgeHammer> {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        return configs.map { cfg ->
+            RotatingForgeHammer(
+                id = cfg.id,
+                pivotX = cfg.pivotCol * ts,
+                pivotY = cfg.pivotRow * ts,
+                armLengthPx = cfg.armLengthTiles * ts,
+                headWidth = cfg.headWidthPx,
+                headHeight = cfg.headHeightPx,
+                speedRadPerSec = cfg.speedRadPerSec,
+                phaseOffset = cfg.phaseOffset
+            )
+        }.toMutableList()
+    }
+
+    fun createQuirkLaunchers(configs: List<QuirkLauncherConfig>): MutableList<QuirkSlagLauncher> {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        return configs.map { cfg ->
+            QuirkSlagLauncher(
+                id = cfg.id,
+                x = cfg.col * ts,
+                y = cfg.row * ts,
+                intervalSec = cfg.intervalSec
+            )
+        }.toMutableList()
+    }
 }
 
 interface GameLevel {
@@ -609,6 +827,14 @@ interface GameLevel {
     fun createRotatingBlades(): MutableList<RotatingBlade> = mutableListOf()
     fun createPressurePlates(): MutableList<PressurePlate> = mutableListOf()
     fun createTimedDoors(): MutableList<TimedDoor> = mutableListOf()
+    fun createForgeCarts(): MutableList<ForgeCart> = mutableListOf()
+    fun createSteamVents(): MutableList<SteamVentHazard> = mutableListOf()
+    fun createLavaChannels(): MutableList<LavaChannel> = mutableListOf()
+    fun createSluiceGates(): MutableList<SluiceGate> = mutableListOf()
+    fun createSluiceSwitches(): MutableList<SluiceSwitch> = mutableListOf()
+    fun createThermalUpdrafts(): MutableList<ThermalUpdraftZone> = mutableListOf()
+    fun createRotatingHammers(): MutableList<RotatingForgeHammer> = mutableListOf()
+    fun createQuirkLaunchers(): MutableList<QuirkSlagLauncher> = mutableListOf()
 }
 
 open class BlueprintGameLevel(
@@ -669,6 +895,30 @@ open class BlueprintGameLevel(
 
     override fun createTimedDoors(): MutableList<TimedDoor> =
         LevelLayoutParser.createTimedDoors(blueprint.timedDoors)
+
+    override fun createForgeCarts(): MutableList<ForgeCart> =
+        LevelLayoutParser.createForgeCarts(blueprint.forgeCarts)
+
+    override fun createSteamVents(): MutableList<SteamVentHazard> =
+        LevelLayoutParser.createSteamVents(blueprint.steamVents)
+
+    override fun createLavaChannels(): MutableList<LavaChannel> =
+        LevelLayoutParser.createLavaChannels(blueprint.lavaChannels)
+
+    override fun createSluiceGates(): MutableList<SluiceGate> =
+        LevelLayoutParser.createSluiceGates(blueprint.sluiceGates)
+
+    override fun createSluiceSwitches(): MutableList<SluiceSwitch> =
+        LevelLayoutParser.createSluiceSwitches(blueprint.sluiceSwitches)
+
+    override fun createThermalUpdrafts(): MutableList<ThermalUpdraftZone> =
+        LevelLayoutParser.createThermalUpdrafts(blueprint.thermalUpdrafts)
+
+    override fun createRotatingHammers(): MutableList<RotatingForgeHammer> =
+        LevelLayoutParser.createRotatingHammers(blueprint.rotatingHammers)
+
+    override fun createQuirkLaunchers(): MutableList<QuirkSlagLauncher> =
+        LevelLayoutParser.createQuirkLaunchers(blueprint.quirkLaunchers)
 }
 
 object LevelRegistry {
@@ -676,12 +926,14 @@ object LevelRegistry {
     val LEVEL_2: GameLevel = Level2
     val LEVEL_3: GameLevel = Level3
     val LEVEL_4: GameLevel = Level4
+    val LEVEL_5: GameLevel = Level5
 
     val all: List<GameLevel> = listOf(
         LEVEL_1,
         LEVEL_2,
         LEVEL_3,
-        LEVEL_4
+        LEVEL_4,
+        LEVEL_5
     )
 
     val defaultLevel: GameLevel = LEVEL_1

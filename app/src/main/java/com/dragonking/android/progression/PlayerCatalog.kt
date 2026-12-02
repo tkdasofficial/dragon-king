@@ -6,6 +6,10 @@ import com.dragonking.android.entities.dragons.DragonRegistry
 object PlayerCatalog {
     const val COSMETIC_CLASSIC_SCALES = "cosmetic_classic_scales"
     const val COSMETIC_EMBER_AURA = "cosmetic_ember_aura"
+    const val SKIN_CINDER_LORD = "skin_red_dragon_cinder_lord"
+    const val SKIN_ABYSSAL_WYRM = "skin_red_dragon_abyssal_wyrm"
+    const val COSMETIC_CRIMSON_CROWN = "cosmetic_crimson_crown"
+    const val COSMETIC_VOID_HALO = "cosmetic_void_halo"
     const val CHAR_RED_DRAGON_ITEM_ID = "char_red_dragon"
     const val CURRENCY_COINS_ITEM_ID = "currency_gold_coins"
     const val CURRENCY_GEMS_ITEM_ID = "currency_red_gems"
@@ -80,6 +84,58 @@ object PlayerCatalog {
             id = COSMETIC_EMBER_AURA,
             name = "Ember Flare Aura",
             description = "Radiates a golden-amber flame halo and rising sparks around Red Dragon in the showcase.",
+            category = InventoryCategory.SKINS_COSMETICS,
+            type = InventoryItemType.COSMETIC_SKIN,
+            slot = EquipmentSlot.SKIN_AURA,
+            equipable = true,
+            stackable = false,
+            compatibleCharacterIds = setOf(DragonRegistry.RED_DRAGON.id),
+            cosmeticAppearanceId = COSMETIC_EMBER_AURA,
+            rarityLabel = "EPIC"
+        ),
+        InventoryItemDefinition(
+            id = SKIN_CINDER_LORD,
+            name = "Cinder Lord Scales",
+            description = "Basalt-forged Red Dragon scales etched with molten gold from the Cinderheart Crucible.",
+            category = InventoryCategory.SKINS_COSMETICS,
+            type = InventoryItemType.COSMETIC_SKIN,
+            slot = EquipmentSlot.SKIN_AURA,
+            equipable = true,
+            stackable = false,
+            compatibleCharacterIds = setOf(DragonRegistry.RED_DRAGON.id),
+            cosmeticAppearanceId = COSMETIC_EMBER_AURA,
+            rarityLabel = "EPIC"
+        ),
+        InventoryItemDefinition(
+            id = SKIN_ABYSSAL_WYRM,
+            name = "Abyssal Wyrm Aspect",
+            description = "Legendary storm-forged dragon aspect shimmering with high-altitude flame embers.",
+            category = InventoryCategory.SKINS_COSMETICS,
+            type = InventoryItemType.COSMETIC_SKIN,
+            slot = EquipmentSlot.SKIN_AURA,
+            equipable = true,
+            stackable = false,
+            compatibleCharacterIds = setOf(DragonRegistry.RED_DRAGON.id),
+            cosmeticAppearanceId = COSMETIC_EMBER_AURA,
+            rarityLabel = "LEGENDARY"
+        ),
+        InventoryItemDefinition(
+            id = COSMETIC_CRIMSON_CROWN,
+            name = "Cinderheart Crest",
+            description = "Forged obsidian crest worn by Dragon King Season 1 champions.",
+            category = InventoryCategory.SKINS_COSMETICS,
+            type = InventoryItemType.COSMETIC_SKIN,
+            slot = EquipmentSlot.SKIN_AURA,
+            equipable = true,
+            stackable = false,
+            compatibleCharacterIds = setOf(DragonRegistry.RED_DRAGON.id),
+            cosmeticAppearanceId = COSMETIC_EMBER_AURA,
+            rarityLabel = "RARE"
+        ),
+        InventoryItemDefinition(
+            id = COSMETIC_VOID_HALO,
+            name = "Abyssal Storm Halo",
+            description = "Crackling gale aura spiraling around Red Dragon wings.",
             category = InventoryCategory.SKINS_COSMETICS,
             type = InventoryItemType.COSMETIC_SKIN,
             slot = EquipmentSlot.SKIN_AURA,

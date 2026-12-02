@@ -4,6 +4,19 @@ import android.content.Context
 import com.dragonking.android.audio.HapticFeedbackManager
 import com.dragonking.android.audio.RetroSoundPlayer
 import com.dragonking.android.audio.SoundCue
+import com.dragonking.android.backend.AuthSessionState
+import com.dragonking.android.backend.BackendResult
+import com.dragonking.android.backend.BackendSyncCoordinator
+import com.dragonking.android.backend.CloudSyncStatus
+import com.dragonking.android.backend.GoogleCredentialHelper
+import com.dragonking.android.backend.GoogleSignInCredentialResult
+import com.dragonking.android.backend.LeaderboardEntryViewModel
+import com.dragonking.android.backend.PlayerXpCalculator
+import com.dragonking.android.backend.RemoteServerCatalogSnapshot
+import com.dragonking.android.backend.RoyalePrizeModel
+import com.dragonking.android.backend.RoyaleSpinOutcome
+import com.dragonking.android.backend.SupabaseConfig
+import com.dragonking.android.backend.SupportTicketViewModel
 import com.dragonking.android.core.DefaultLoadingExecutionHooks
 import com.dragonking.android.core.GameEngine
 import com.dragonking.android.core.GameplayEvent
@@ -70,10 +83,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.random.Random
+import org.json.JSONObject
 
 enum class GameScreenMode {
     STARTUP_BLACK,
@@ -156,9 +172,13 @@ class GameViewModel(
         hooks = loadingHooks,
         bossAssetResolver = bossAssetResolver
     )
+    val backendSyncCoordinator = BackendSyncCoordinator(appContext)
+    val authSessionState: StateFlow<AuthSessionState> = backendSyncCoordinator.sessionManager.session
+
     private var startupJob: Job? = null
     private var levelLoadJob: Job? = null
     private var benchmarkJob: Job? = null
+    private var settingsSyncJob: Job? = null
 
     private val _screenMode = MutableStateFlow(
         if (startWithStartupFlow) GameScreenMode.STARTUP_BLACK else GameScreenMode.HOME
@@ -251,6 +271,38 @@ class GameViewModel(
     private val _graphicsRollbackNotice = MutableStateFlow<String?>(null)
     val graphicsRollbackNotice: StateFlow<String?> = _graphicsRollbackNotice.asStateFlow()
 
+    private val _cloudSyncStatus = MutableStateFlow(
+        CloudSyncStatus(isConfigured = SupabaseConfig.current().isConfigured)
+    )
+    val cloudSyncStatus: StateFlow<CloudSyncStatus> = _cloudSyncStatus.asStateFlow()
+
+    private val _remoteCatalogSnapshot = MutableStateFlow(RemoteServerCatalogSnapshot())
+    val remoteCatalogSnapshot: StateFlow<RemoteServerCatalogSnapshot> = _remoteCatalogSnapshot.asStateFlow()
+
+    private val _leaderboardEntries = MutableStateFlow<List<LeaderboardEntryViewModel>>(emptyList())
+    val leaderboardEntries: StateFlow<List<LeaderboardEntryViewModel>> = _leaderboardEntries.asStateFlow()
+
+    private val _supportTickets = MutableStateFlow<List<SupportTicketViewModel>>(emptyList())
+    val supportTickets: StateFlow<List<SupportTicketViewModel>> = _supportTickets.asStateFlow()
+
+    private val _royaleLastOutcome = MutableStateFlow<RoyaleSpinOutcome?>(null)
+    val royaleLastOutcome: StateFlow<RoyaleSpinOutcome?> = _royaleLastOutcome.asStateFlow()
+
+    private val _royalePityCount = MutableStateFlow(0)
+    val royalePityCount: StateFlow<Int> = _royalePityCount.asStateFlow()
+
+    private val _liveOpsFeedback = MutableStateFlow<String?>(null)
+    val liveOpsFeedback: StateFlow<String?> = _liveOpsFeedback.asStateFlow()
+
+    private val _authActionBusy = MutableStateFlow(false)
+    val authActionBusy: StateFlow<Boolean> = _authActionBusy.asStateFlow()
+
+    private val _authActionError = MutableStateFlow<String?>(null)
+    val authActionError: StateFlow<String?> = _authActionError.asStateFlow()
+
+    private val _authActionMessage = MutableStateFlow<String?>(null)
+    val authActionMessage: StateFlow<String?> = _authActionMessage.asStateFlow()
+
     @Volatile private var userModifiedSettings = false
     @Volatile private var hasLoadedInitialSettings = false
     @Volatile private var userModifiedProgression = false
@@ -289,6 +341,12 @@ class GameViewModel(
                     userModifiedStarsOrLevels
                 hasLoadedInitialProgression = true
                 applyLoadedBundle(loaded, mergeWithPendingChanges = modifiedBeforeLoad)
+            }
+        }
+        if (appContextOrNull != null) {
+            vmScope.launch(workerDispatcher) {
+                backendSyncCoordinator.sessionManager.load()
+                refreshPendingSyncCount()
             }
         }
         if (startWithStartupFlow) {
@@ -596,6 +654,12 @@ class GameViewModel(
                 is GameplayEvent.PlayerFired -> {
                     soundPlayer.play(SoundCue.FIRE)
                 }
+                is GameplayEvent.PlayerTailSwiped -> {
+                    soundPlayer.play(SoundCue.TAIL_SWIPE)
+                }
+                is GameplayEvent.PlayerFireBlasted -> {
+                    soundPlayer.play(SoundCue.FIRE_BLAST)
+                }
                 is GameplayEvent.PlayerJumped -> {
                     if (ev.jumpNumber <= 1) {
                         soundPlayer.play(SoundCue.JUMP)
@@ -653,6 +717,7 @@ class GameViewModel(
             val nextLevelId = LevelRegistry.nextLevelAfter(levelId)?.config?.id
             val currentMap = _bestStarsByLevel.value
             val prevBest = currentMap[levelId] ?: 0
+            val firstClear = prevBest == 0
             var changed = false
             if (cleared.stars > prevBest) {
                 _bestStarsByLevel.value = currentMap + (levelId to max(prevBest, cleared.stars))
@@ -662,10 +727,28 @@ class GameViewModel(
                 _unlockedLevelIds.value = _unlockedLevelIds.value + nextLevelId
                 changed = true
             }
-            if (changed) {
-                userModifiedStarsOrLevels = true
-                persistCurrentBundle()
-            }
+            val stageXp = PlayerXpCalculator.computeStageClearXp(
+                firstClear = firstClear,
+                starsEarned = cleared.stars,
+                bossDefeated = (levelId == "level-4" || levelId == "level-5"),
+                coinsCollected = cleared.coins,
+                serverRules = _remoteCatalogSnapshot.value.xpRules
+            )
+            grantLocalAccountXp(stageXp)
+            grantLocalPassXp(if (firstClear) 75 else 35)
+            userModifiedStarsOrLevels = true
+            persistCurrentBundle()
+            dispatchLevelCompletionSync(
+                levelId = levelId,
+                starsEarned = cleared.stars,
+                heartsRemaining = latest.hp,
+                coinsCollected = cleared.coins,
+                enemiesDefeated = engine.enemiesDefeated,
+                bossDefeated = (levelId == "level-4" || levelId == "level-5"),
+                cratesBurned = engine.cratesBurned,
+                braziersLit = engine.braziersLit,
+                runDurationSeconds = cleared.elapsedSeconds.toFloat()
+            )
         }
     }
 
@@ -759,6 +842,17 @@ class GameViewModel(
 
     fun updateHudLayout(layout: CustomHudLayout) {
         updateSettings { it.copy(controls = it.controls.copy(hudLayout = layout)) }
+    }
+
+    fun setControlOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(0.25f, 1.0f)
+        if (_settings.value.controls.controlOpacity == clamped) return
+        updateSettings { it.copy(controls = it.controls.copy(controlOpacity = clamped)) }
+    }
+
+    fun setCharacterAbilityProfile(profile: com.dragonking.android.entities.dragons.CharacterAbilityProfile) {
+        engine.setCharacterAbilityProfile(profile)
+        _hudState.value = engine.getHudSnapshot()
     }
 
     fun resetControls() {
@@ -984,6 +1078,7 @@ class GameViewModel(
         soundPlayer.applySettings(s.sound, allowMusicPlayback = appInForeground)
         if (persist) {
             settingsRepository.save(s)
+            scheduleSettingsCloudSync(s)
         }
     }
 
@@ -1073,6 +1168,7 @@ class GameViewModel(
         updateProgression { state ->
             state.copy(equippedCharacterId = def.id)
         }
+        syncEquipmentSelectionAsync(equippedCharacterId = def.id)
         triggerUiFeedback()
     }
 
@@ -1087,10 +1183,12 @@ class GameViewModel(
             EquipmentSlot.CHARACTER -> {
                 if (itemId == PlayerCatalog.CHAR_RED_DRAGON_ITEM_ID) {
                     updateProgression { it.copy(equippedCharacterId = PlayerCatalog.redDragonDefinition.id) }
+                    syncEquipmentSelectionAsync(equippedCharacterId = PlayerCatalog.redDragonDefinition.id)
                 }
             }
             EquipmentSlot.SKIN_AURA -> {
                 updateProgression { it.copy(equippedCosmeticId = def.id) }
+                syncEquipmentSelectionAsync(toggleEquipItemId = def.id)
             }
             EquipmentSlot.RELIC, EquipmentSlot.NONE -> return false
         }
@@ -1104,6 +1202,7 @@ class GameViewModel(
         if (def.slot != EquipmentSlot.SKIN_AURA) return false
         if (current.equippedCosmeticId != itemId) return false
         updateProgression { it.copy(equippedCosmeticId = null) }
+        syncEquipmentSelectionAsync(toggleEquipItemId = itemId)
         triggerUiFeedback()
         return true
     }
@@ -1121,6 +1220,9 @@ class GameViewModel(
             }
         }
         if (claimedNow) {
+            grantLocalAccountXp(25)
+            grantLocalPassXp(25)
+            dispatchClaimRewardAsync("DAILY_LOGIN", today)
             soundPlayer.play(SoundCue.COIN)
             haptics.trigger(VibrationEventId.REWARD_COLLECTED, _settings.value.vibration)
         }
@@ -1142,6 +1244,9 @@ class GameViewModel(
             }
         }
         if (claimedNow) {
+            grantLocalAccountXp(35)
+            grantLocalPassXp(40)
+            dispatchClaimRewardAsync("DAILY_MISSION", missionId)
             soundPlayer.play(SoundCue.COIN)
             haptics.trigger(VibrationEventId.REWARD_COLLECTED, _settings.value.vibration)
         }
@@ -1173,6 +1278,7 @@ class GameViewModel(
             }
         }
         if (claimedNow) {
+            dispatchMailClaimAsync(mailId)
             soundPlayer.play(SoundCue.COIN)
             haptics.trigger(VibrationEventId.REWARD_COLLECTED, _settings.value.vibration)
         }
@@ -1181,6 +1287,7 @@ class GameViewModel(
 
     fun claimAllMailRewards(): Int {
         var claimedCount = 0
+        val claimedIds = mutableListOf<String>()
         updateProgression { state ->
             var next = state
             for (mail in PlayerCatalog.officialMails) {
@@ -1191,6 +1298,7 @@ class GameViewModel(
                     mail.id !in next.claimedMailIds
                 ) {
                     claimedCount++
+                    claimedIds += mail.id
                     next = applyReward(next, attachment).copy(
                         readMailIds = next.readMailIds + mail.id,
                         claimedMailIds = next.claimedMailIds + mail.id
@@ -1200,6 +1308,7 @@ class GameViewModel(
             next
         }
         if (claimedCount > 0) {
+            claimedIds.forEach { dispatchMailClaimAsync(it) }
             soundPlayer.play(SoundCue.COIN)
             haptics.trigger(VibrationEventId.REWARD_COLLECTED, _settings.value.vibration)
         }
@@ -1458,9 +1567,26 @@ class GameViewModel(
             return
         }
 
-        // Route only after 100% completion: returning guest -> Lobby; first-time user -> Auth Selection
-        if (_guestAccount.value.hasValidAccount) {
+        // Restore cached cloud bootstrap & refresh session if signed in
+        val cachedBootstrap = runCatching {
+            backendSyncCoordinator.loadCachedBootstrap(currentBundleSnapshot())
+        }.getOrNull()
+        if (cachedBootstrap != null) {
+            _remoteCatalogSnapshot.value = cachedBootstrap.remoteCatalog
+        }
+
+        val session = backendSyncCoordinator.sessionManager.load()
+        // Route only after 100% completion: returning account/session -> Lobby; first-time user -> Auth Selection
+        if (_guestAccount.value.hasValidAccount || session.isSignedIn) {
             _screenMode.value = GameScreenMode.HOME
+            if (SupabaseConfig.current().isConfigured && session.isSignedIn) {
+                vmScope.launch {
+                    val validated = backendSyncCoordinator.client.validateOrRefreshSession()
+                    if (validated is BackendResult.Success) {
+                        triggerManualCloudSync()
+                    }
+                }
+            }
         } else {
             _screenMode.value = GameScreenMode.AUTH_SELECTION
         }
@@ -1566,6 +1692,15 @@ class GameViewModel(
             _guestFormState.value = _guestFormState.value.copy(isSubmitting = false)
             _screenMode.value = GameScreenMode.HOME
             triggerUiFeedback()
+            if (SupabaseConfig.current().isConfigured) {
+                val anonRes = backendSyncCoordinator.client.signInAnonymouslyAsGuest(
+                    username = newAccount.username,
+                    age = newAccount.age
+                )
+                if (anonRes is BackendResult.Success) {
+                    triggerManualCloudSync()
+                }
+            }
         }
         return true
     }
@@ -1577,6 +1712,7 @@ class GameViewModel(
     fun selectLevel(levelId: String) {
         if (levelId in _unlockedLevelIds.value && LevelRegistry.all.any { it.config.id == levelId }) {
             _selectedLevelId.value = levelId
+            syncEquipmentSelectionAsync(selectedLevelId = levelId)
         }
     }
 
@@ -1747,5 +1883,917 @@ class GameViewModel(
 
     private fun clearHeldInputs() {
         inputController.clearAll()
+    }
+
+    // -------------------------------------------------------------------------
+    // Supabase Authentication, Cloud Sync, XP 1..100 & LiveOps Systems
+    // -------------------------------------------------------------------------
+
+    private fun currentBundleSnapshot(): PersistedPlayerBundle = PersistedPlayerBundle(
+        progression = _progressionState.value,
+        profileStats = _profileStats.value,
+        bestStarsByLevel = _bestStarsByLevel.value,
+        unlockedLevelIds = _unlockedLevelIds.value,
+        account = _guestAccount.value,
+        knownLocalUsernames = _knownLocalUsernames.value
+    )
+
+    private fun grantLocalAccountXp(amount: Int) {
+        if (amount <= 0) return
+        userModifiedProfileStats = true
+        val stats = _profileStats.value
+        val curTotal = PlayerXpCalculator.cumulativeXpToReachLevel(stats.accountLevel) + stats.currentXp
+        val breakdown = PlayerXpCalculator.computeBreakdown(curTotal + amount.toLong())
+        _profileStats.value = stats.copy(
+            accountLevel = breakdown.accountLevel,
+            currentXp = breakdown.currentLevelXp,
+            nextLevelXp = breakdown.xpToNextLevel.coerceAtLeast(1)
+        )
+        persistCurrentBundle()
+    }
+
+    private fun grantLocalPassXp(amount: Int) {
+        if (amount <= 0) return
+        val snap = _remoteCatalogSnapshot.value
+        val pass = snap.dragonPass
+        val season = pass.season ?: return
+        val nextXp = pass.passXp + amount
+        val nextTier = ((nextXp / season.xpPerTier.coerceAtLeast(1)) + 1).coerceIn(1, season.maxTier)
+        _remoteCatalogSnapshot.value = snap.copy(
+            dragonPass = pass.copy(
+                passXp = nextXp,
+                currentTier = maxOf(pass.currentTier, nextTier)
+            )
+        )
+    }
+
+    private fun refreshPendingSyncCount() {
+        vmScope.launch {
+            val count = runCatching { backendSyncCoordinator.pendingCount() }.getOrDefault(0)
+            _cloudSyncStatus.value = _cloudSyncStatus.value.copy(
+                isConfigured = SupabaseConfig.current().isConfigured,
+                pendingQueueCount = count
+            )
+        }
+    }
+
+    private fun scheduleSettingsCloudSync(settings: GameSettings) {
+        if (!SupabaseConfig.current().isConfigured && appContextOrNull == null) return
+        settingsSyncJob?.cancel()
+        settingsSyncJob = vmScope.launch {
+            delay(450L)
+            backendSyncCoordinator.syncPlayerSettings(settings)
+            refreshPendingSyncCount()
+        }
+    }
+
+    private fun syncEquipmentSelectionAsync(
+        selectedLevelId: String? = null,
+        equippedCharacterId: String? = null,
+        toggleEquipItemId: String? = null
+    ) {
+        if (!SupabaseConfig.current().isConfigured) return
+        vmScope.launch {
+            backendSyncCoordinator.syncEquipmentOrStage(
+                selectedLevelId = selectedLevelId,
+                equippedCharacterId = equippedCharacterId,
+                toggleEquipItemId = toggleEquipItemId
+            )
+            refreshPendingSyncCount()
+        }
+    }
+
+    private fun dispatchLevelCompletionSync(
+        levelId: String,
+        starsEarned: Int,
+        heartsRemaining: Int,
+        coinsCollected: Int,
+        enemiesDefeated: Int,
+        bossDefeated: Boolean,
+        cratesBurned: Int,
+        braziersLit: Int,
+        runDurationSeconds: Float
+    ) {
+        if (!SupabaseConfig.current().isConfigured) return
+        vmScope.launch {
+            val res = backendSyncCoordinator.syncLevelCompletion(
+                levelId = levelId,
+                starsEarned = starsEarned,
+                heartsRemaining = heartsRemaining,
+                coinsCollected = coinsCollected,
+                enemiesDefeated = enemiesDefeated,
+                bossDefeated = bossDefeated,
+                cratesBurned = cratesBurned,
+                braziersLit = braziersLit,
+                runDurationSeconds = runDurationSeconds
+            )
+            if (res is BackendResult.Success) {
+                applyServerMutationEnvelope(res.data)
+            }
+            refreshPendingSyncCount()
+        }
+    }
+
+    private fun dispatchClaimRewardAsync(source: String, targetId: String) {
+        if (!SupabaseConfig.current().isConfigured) return
+        vmScope.launch {
+            val body = JSONObject()
+                .put("reward_source", source)
+                .put("target_id", targetId)
+                .put("idempotency_key", "$source:$targetId:${UUID.randomUUID()}")
+            val res = backendSyncCoordinator.client.invokeFunction("claim-reward", body)
+            if (res is BackendResult.Error && res.isNetworkError) {
+                backendSyncCoordinator.enqueueOperation("claim-reward", body)
+            }
+            refreshPendingSyncCount()
+        }
+    }
+
+    private fun dispatchMailClaimAsync(mailId: String) {
+        if (!SupabaseConfig.current().isConfigured) return
+        vmScope.launch {
+            val body = JSONObject()
+                .put("mail_id", mailId)
+                .put("idempotency_key", "mail:$mailId")
+            val res = backendSyncCoordinator.client.invokeFunction("claim-mail-attachment", body)
+            if (res is BackendResult.Error && res.isNetworkError) {
+                backendSyncCoordinator.enqueueOperation("claim-mail-attachment", body)
+            }
+            refreshPendingSyncCount()
+        }
+    }
+
+    private fun applyServerMutationEnvelope(data: JSONObject) {
+        data.optJSONObject("wallet")?.let { w ->
+            updateProgression { state ->
+                state.copy(
+                    wallet = state.wallet.copy(
+                        coins = w.optInt("coins", state.wallet.coins),
+                        gems = w.optInt("gems", state.wallet.gems)
+                    )
+                )
+            }
+        }
+        data.optJSONObject("xp")?.let { xpObj ->
+            val totalXp = xpObj.optLong("total_xp", -1L)
+            if (totalXp >= 0L) {
+                val breakdown = PlayerXpCalculator.computeBreakdown(totalXp)
+                _profileStats.value = _profileStats.value.copy(
+                    accountLevel = breakdown.accountLevel,
+                    currentXp = breakdown.currentLevelXp,
+                    nextLevelXp = breakdown.xpToNextLevel.coerceAtLeast(1)
+                )
+                persistCurrentBundle()
+            }
+        }
+    }
+
+    fun clearAuthFeedback() {
+        _authActionError.value = null
+        _authActionMessage.value = null
+    }
+
+    fun clearLiveOpsFeedback() {
+        _liveOpsFeedback.value = null
+    }
+
+    fun clearRoyaleOutcome() {
+        _royaleLastOutcome.value = null
+    }
+
+    fun triggerManualCloudSync() {
+        val cfg = SupabaseConfig.current()
+        if (!cfg.isConfigured) {
+            _cloudSyncStatus.value = CloudSyncStatus(
+                isConfigured = false,
+                isSyncing = false,
+                pendingQueueCount = 0,
+                lastSyncMessage = "Offline mode (add SUPABASE_URL & SUPABASE_ANON_KEY in Secrets)"
+            )
+            return
+        }
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            _cloudSyncStatus.value = _cloudSyncStatus.value.copy(
+                isConfigured = true,
+                isSyncing = false,
+                lastSyncMessage = "Sign in with HEAVEN or Google to sync to cloud"
+            )
+            return
+        }
+        vmScope.launch {
+            _cloudSyncStatus.value = _cloudSyncStatus.value.copy(
+                isConfigured = true,
+                isSyncing = true,
+                lastSyncMessage = "Syncing with Dragon King Cloud..."
+            )
+            val res = backendSyncCoordinator.fetchBootstrap(
+                currentBundle = currentBundleSnapshot(),
+                deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                appVersion = "1.00.0"
+            )
+            val pending = runCatching { backendSyncCoordinator.pendingCount() }.getOrDefault(0)
+            when (res) {
+                is BackendResult.Success -> {
+                    val hydrated = res.data
+                    _remoteCatalogSnapshot.value = hydrated.remoteCatalog
+                    applyLoadedBundle(hydrated.bundle, mergeWithPendingChanges = false)
+                    playerDataRepository.saveBundleAwait(hydrated.bundle)
+                    _cloudSyncStatus.value = CloudSyncStatus(
+                        isConfigured = true,
+                        isSyncing = false,
+                        pendingQueueCount = pending,
+                        lastSyncEpochMillis = System.currentTimeMillis(),
+                        lastSyncMessage = "Synced (${hydrated.remoteCatalog.storeOffers.size} store offers)"
+                    )
+                }
+                is BackendResult.Error -> {
+                    _cloudSyncStatus.value = _cloudSyncStatus.value.copy(
+                        isConfigured = true,
+                        isSyncing = false,
+                        pendingQueueCount = pending,
+                        lastSyncMessage = "Sync deferred: ${res.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun signInHeavenEmail(email: String, password: String) {
+        if (_authActionBusy.value) return
+        if (email.isBlank() || !email.contains("@")) {
+            _authActionError.value = "Enter a valid email address."
+            return
+        }
+        if (password.length < 6) {
+            _authActionError.value = "Password must be at least 6 characters."
+            return
+        }
+        if (!SupabaseConfig.current().isConfigured) {
+            _authActionError.value = "Supabase credentials not configured yet in AI Studio Secrets."
+            return
+        }
+        clearAuthFeedback()
+        _authActionBusy.value = true
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.client.signInHeavenEmail(email, password)) {
+                is BackendResult.Success -> {
+                    completeCloudSignIn(AuthProvider.EMAIL, fallbackName = email.substringBefore("@"))
+                }
+                is BackendResult.Error -> {
+                    _authActionError.value = res.message
+                }
+            }
+            _authActionBusy.value = false
+        }
+    }
+
+    fun signUpHeavenEmail(email: String, password: String, username: String, ageText: String) {
+        if (_authActionBusy.value) return
+        if (email.isBlank() || !email.contains("@")) {
+            _authActionError.value = "Enter a valid email address."
+            return
+        }
+        if (password.length < 6) {
+            _authActionError.value = "Password must be at least 6 characters."
+            return
+        }
+        val userCheck = GuestAccountValidator.validateUsername(username)
+        if (!userCheck.isValid) {
+            _authActionError.value = userCheck.errorOrNull ?: "Invalid username."
+            return
+        }
+        val ageCheck = GuestAccountValidator.validateAge(ageText)
+        if (!ageCheck.isValid) {
+            _authActionError.value = ageCheck.errorOrNull ?: "Invalid age."
+            return
+        }
+        if (!SupabaseConfig.current().isConfigured) {
+            _authActionError.value = "Supabase credentials not configured yet in AI Studio Secrets."
+            return
+        }
+        clearAuthFeedback()
+        _authActionBusy.value = true
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.client.signUpHeavenEmail(
+                email = email,
+                password = password,
+                username = username.trim(),
+                age = ageText.toIntOrNull()
+            )) {
+                is BackendResult.Success -> {
+                    completeCloudSignIn(AuthProvider.EMAIL, fallbackName = username.trim(), age = ageText.toIntOrNull() ?: 18)
+                }
+                is BackendResult.Error -> {
+                    if (res.code == "EMAIL_CONFIRMATION_REQUIRED") {
+                        _authActionMessage.value = res.message
+                    } else {
+                        _authActionError.value = res.message
+                    }
+                }
+            }
+            _authActionBusy.value = false
+        }
+    }
+
+    fun sendHeavenPasswordReset(email: String) {
+        if (email.isBlank() || !email.contains("@")) {
+            _authActionError.value = "Enter your account email first."
+            return
+        }
+        if (!SupabaseConfig.current().isConfigured) {
+            _authActionError.value = "Supabase credentials not configured yet in AI Studio Secrets."
+            return
+        }
+        clearAuthFeedback()
+        _authActionBusy.value = true
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.client.sendPasswordReset(email)) {
+                is BackendResult.Success -> _authActionMessage.value = "Password reset link sent to ${email.trim()}."
+                is BackendResult.Error -> _authActionError.value = res.message
+            }
+            _authActionBusy.value = false
+        }
+    }
+
+    fun resendHeavenVerification(email: String) {
+        if (email.isBlank() || !email.contains("@")) {
+            _authActionError.value = "Enter your account email first."
+            return
+        }
+        if (!SupabaseConfig.current().isConfigured) {
+            _authActionError.value = "Supabase credentials not configured yet in AI Studio Secrets."
+            return
+        }
+        clearAuthFeedback()
+        _authActionBusy.value = true
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.client.resendVerificationEmail(email)) {
+                is BackendResult.Success -> _authActionMessage.value = "Verification email resent to ${email.trim()}."
+                is BackendResult.Error -> _authActionError.value = res.message
+            }
+            _authActionBusy.value = false
+        }
+    }
+
+    fun signInWithGoogle(activityContext: Context) {
+        if (_authActionBusy.value) return
+        if (!SupabaseConfig.current().isConfigured) {
+            _authActionError.value = "Supabase URL & Anon Key must be configured in AI Studio Secrets first."
+            return
+        }
+        clearAuthFeedback()
+        _authActionBusy.value = true
+        vmScope.launch {
+            when (val cred = GoogleCredentialHelper.requestGoogleIdToken(activityContext)) {
+                is GoogleSignInCredentialResult.Success -> {
+                    when (val res = backendSyncCoordinator.client.signInWithGoogleIdToken(cred.idToken)) {
+                        is BackendResult.Success -> {
+                            val name = cred.displayName?.filter { it.isLetterOrDigit() }?.take(16)
+                                ?.takeIf { it.length >= 3 }
+                                ?: cred.email?.substringBefore("@")?.filter { it.isLetterOrDigit() }?.take(16)
+                                ?: "DragonHero"
+                            completeCloudSignIn(AuthProvider.GOOGLE, fallbackName = name)
+                        }
+                        is BackendResult.Error -> _authActionError.value = res.message
+                    }
+                }
+                is GoogleSignInCredentialResult.NotConfigured -> _authActionError.value = cred.message
+                is GoogleSignInCredentialResult.Cancelled -> _authActionMessage.value = cred.reason
+                is GoogleSignInCredentialResult.Failed -> _authActionError.value = cred.message
+            }
+            _authActionBusy.value = false
+        }
+    }
+
+    private suspend fun completeCloudSignIn(
+        provider: AuthProvider,
+        fallbackName: String,
+        age: Int = 18
+    ) {
+        val seedAccount = LocalPlayerAccount(
+            playerId = _guestAccount.value.playerId.ifBlank { GuestAccountValidator.generateStablePlayerId() },
+            username = fallbackName.filter { it.isLetterOrDigit() }.ifBlank { "DragonHero" }.take(16),
+            age = age.coerceIn(GuestAccountValidator.MIN_AGE, GuestAccountValidator.MAX_AGE),
+            accountCreated = true,
+            authProvider = provider,
+            createdAtEpochMillis = System.currentTimeMillis()
+        )
+        _guestAccount.value = seedAccount
+        val bootstrap = backendSyncCoordinator.fetchBootstrap(
+            currentBundle = currentBundleSnapshot().copy(account = seedAccount),
+            deviceId = seedAccount.playerId,
+            appVersion = "1.00.0"
+        )
+        if (bootstrap is BackendResult.Success) {
+            _remoteCatalogSnapshot.value = bootstrap.data.remoteCatalog
+            applyLoadedBundle(bootstrap.data.bundle, mergeWithPendingChanges = false)
+            playerDataRepository.saveBundleAwait(bootstrap.data.bundle)
+        } else {
+            playerDataRepository.saveBundleAwait(currentBundleSnapshot())
+        }
+        _screenMode.value = GameScreenMode.HOME
+        triggerUiFeedback()
+    }
+
+    fun linkGuestAccountToHeaven(email: String, password: String) {
+        if (_authActionBusy.value) return
+        if (email.isBlank() || !email.contains("@")) {
+            _authActionError.value = "Enter a valid email address."
+            return
+        }
+        if (password.length < 6) {
+            _authActionError.value = "Password must be at least 6 characters."
+            return
+        }
+        clearAuthFeedback()
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            _authActionError.value = "Connect Supabase & sign in online to upgrade this Guest account."
+            return
+        }
+        _authActionBusy.value = true
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.client.linkGuestToHeavenEmail(email, password)) {
+                is BackendResult.Success -> {
+                    val upgraded = _guestAccount.value.copy(authProvider = AuthProvider.EMAIL)
+                    _guestAccount.value = upgraded
+                    playerDataRepository.saveBundleAwait(currentBundleSnapshot())
+                    _authActionMessage.value = "Account linked to ${email.trim()}! Check your inbox to verify."
+                }
+                is BackendResult.Error -> _authActionError.value = res.message
+            }
+            _authActionBusy.value = false
+        }
+    }
+
+    fun switchOrSignOutAccount() {
+        vmScope.launch {
+            backendSyncCoordinator.client.signOut()
+            playerDataRepository.clearAccountForSwitch()
+            hasLoadedInitialProgression = false
+            userModifiedProgression = false
+            userModifiedProfileStats = false
+            userModifiedStarsOrLevels = false
+            _guestAccount.value = LocalPlayerAccount()
+            _progressionState.value = playerDataRepository.defaultInitialState()
+            _profileStats.value = PlayerProfileStats()
+            _bestStarsByLevel.value = emptyMap()
+            _unlockedLevelIds.value = setOf(LevelRegistry.defaultLevel.config.id)
+            _selectedLevelId.value = LevelRegistry.defaultLevel.config.id
+            _remoteCatalogSnapshot.value = RemoteServerCatalogSnapshot()
+            _royaleLastOutcome.value = null
+            _settingsOpen.value = false
+            _hudEditorOpen.value = false
+            clearAuthFeedback()
+            _screenMode.value = GameScreenMode.AUTH_SELECTION
+            triggerUiFeedback()
+        }
+    }
+
+    fun purchaseStoreOffer(offerId: String) {
+        val offer = _remoteCatalogSnapshot.value.storeOffers.firstOrNull { it.id == offerId } ?: return
+        val prog = _progressionState.value
+        if (offer.itemId in prog.ownedItemIds) {
+            equipInventoryItem(offer.itemId)
+            _liveOpsFeedback.value = "${offer.title} equipped!"
+            return
+        }
+
+        val hasBalance = if (offer.currencyId == "gems") {
+            prog.wallet.gems >= offer.price
+        } else {
+            prog.wallet.coins >= offer.price
+        }
+        if (!hasBalance) {
+            _liveOpsFeedback.value = "Not enough ${offer.currencyId} (${offer.price} needed)."
+            return
+        }
+
+        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            vmScope.launch {
+                when (val res = backendSyncCoordinator.purchaseStoreOffer(offerId)) {
+                    is BackendResult.Success -> {
+                        applyServerMutationEnvelope(res.data)
+                        updateProgression { state ->
+                            state.copy(ownedItemIds = state.ownedItemIds + offer.itemId)
+                        }
+                        _liveOpsFeedback.value = "Purchased ${offer.title}!"
+                        soundPlayer.play(SoundCue.COIN)
+                    }
+                    is BackendResult.Error -> _liveOpsFeedback.value = res.message
+                }
+            }
+            return
+        }
+
+        updateProgression { state ->
+            val nextWallet = if (offer.currencyId == "gems") {
+                state.wallet.copy(gems = (state.wallet.gems - offer.price).coerceAtLeast(0))
+            } else {
+                state.wallet.copy(coins = (state.wallet.coins - offer.price).coerceAtLeast(0))
+            }
+            state.copy(
+                wallet = nextWallet,
+                ownedItemIds = state.ownedItemIds + offer.itemId
+            )
+        }
+        _liveOpsFeedback.value = "Purchased ${offer.title}!"
+        soundPlayer.play(SoundCue.COIN)
+        haptics.trigger(VibrationEventId.REWARD_COLLECTED, _settings.value.vibration)
+    }
+
+    fun spinLuckRoyale(spinCount: Int) {
+        val snap = _remoteCatalogSnapshot.value
+        val cfg = snap.royaleConfig
+        val count = if (spinCount >= cfg.multiSpinCount) cfg.multiSpinCount else 1
+        val cost = if (count > 1) cfg.multiSpinCost else cfg.singleSpinCost
+        val prog = _progressionState.value
+        val hasBalance = if (cfg.currencyId == "gems") prog.wallet.gems >= cost else prog.wallet.coins >= cost
+        if (!hasBalance) {
+            _liveOpsFeedback.value = "Need $cost ${cfg.currencyId} for ${count}x spin."
+            return
+        }
+
+        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            vmScope.launch {
+                when (val res = backendSyncCoordinator.performRoyaleSpin(cfg.id, count)) {
+                    is BackendResult.Success -> {
+                        val w = res.data.optJSONObject("wallet")
+                        val newCoins = w?.optInt("coins", prog.wallet.coins) ?: prog.wallet.coins
+                        val newGems = w?.optInt("gems", prog.wallet.gems) ?: prog.wallet.gems
+                        val pityAfter = res.data.optInt("pity_after", 0)
+                        val arr = res.data.optJSONArray("results")
+                        val wonItems = mutableSetOf<String>()
+                        val parsedResults = buildList {
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val r = arr.optJSONObject(i) ?: continue
+                                    val itemId = r.optString("item_id").takeIf { it.isNotBlank() && it != "null" }
+                                    if (itemId != null && r.optString("reward_type") == "ITEM") {
+                                        wonItems += itemId
+                                    }
+                                    add(
+                                        RoyalePrizeModel(
+                                            rewardType = r.optString("reward_type", "COINS"),
+                                            itemId = itemId,
+                                            rewardAmount = r.optInt("reward_amount", 1),
+                                            rarity = r.optString("rarity", "COMMON"),
+                                            isGrandPrize = r.optBoolean("is_grand_prize", false)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        updateProgression { state ->
+                            state.copy(
+                                wallet = state.wallet.copy(coins = newCoins, gems = newGems),
+                                ownedItemIds = state.ownedItemIds + wonItems
+                            )
+                        }
+                        _royalePityCount.value = pityAfter
+                        _royaleLastOutcome.value = RoyaleSpinOutcome(
+                            results = parsedResults,
+                            pityAfter = pityAfter,
+                            pityThreshold = cfg.pityThreshold,
+                            newCoins = newCoins,
+                            newGems = newGems
+                        )
+                        soundPlayer.play(SoundCue.VICTORY)
+                    }
+                    is BackendResult.Error -> _liveOpsFeedback.value = res.message
+                }
+            }
+            return
+        }
+
+        // Local deterministic/random fallback when offline
+        val pool = snap.royalePool
+        var pity = _royalePityCount.value
+        var coins = prog.wallet.coins - if (cfg.currencyId == "coins") cost else 0
+        var gems = prog.wallet.gems - if (cfg.currencyId == "gems") cost else 0
+        val owned = prog.ownedItemIds.toMutableSet()
+        var xpEarned = 0
+        val results = mutableListOf<RoyalePrizeModel>()
+
+        repeat(count) {
+            pity++
+            val prize = if (pity >= cfg.pityThreshold) {
+                pity = 0
+                pool.firstOrNull { it.isGrandPrize } ?: pool.first()
+            } else {
+                val roll = Random.nextInt(100)
+                when {
+                    roll < 6 -> pool.firstOrNull { it.isGrandPrize } ?: pool.first()
+                    roll < 20 -> pool.getOrElse(1) { pool.first() }
+                    roll < 45 -> pool.getOrElse(2) { pool.last() }
+                    roll < 72 -> pool.getOrElse(3) { pool.last() }
+                    else -> pool.last()
+                }
+            }
+            when (prize.rewardType) {
+                "ITEM" -> {
+                    val item = prize.itemId
+                    if (item != null && item !in owned) {
+                        owned += item
+                    } else {
+                        coins += prize.duplicateRefundCoins.coerceAtLeast(150)
+                    }
+                }
+                "GEMS" -> gems += prize.rewardAmount
+                "COINS" -> coins += prize.rewardAmount
+                "XP" -> xpEarned += prize.rewardAmount
+            }
+            results += prize
+        }
+
+        if (xpEarned > 0) grantLocalAccountXp(xpEarned)
+        updateProgression { state ->
+            state.copy(
+                wallet = state.wallet.copy(coins = coins.coerceAtLeast(0), gems = gems.coerceAtLeast(0)),
+                ownedItemIds = owned
+            )
+        }
+        _royalePityCount.value = pity
+        _royaleLastOutcome.value = RoyaleSpinOutcome(
+            results = results,
+            pityAfter = pity,
+            pityThreshold = cfg.pityThreshold,
+            newCoins = coins.coerceAtLeast(0),
+            newGems = gems.coerceAtLeast(0)
+        )
+        soundPlayer.play(SoundCue.VICTORY)
+        haptics.trigger(VibrationEventId.REWARD_COLLECTED, _settings.value.vibration)
+    }
+
+    fun claimDragonPassTier(tierNumber: Int, track: String) {
+        val snap = _remoteCatalogSnapshot.value
+        val pass = snap.dragonPass
+        val season = pass.season ?: return
+        val key = "$tierNumber:$track"
+        if (key in pass.claimedKeys) return
+        if (pass.currentTier < tierNumber) {
+            _liveOpsFeedback.value = "Reach Pass Tier $tierNumber first!"
+            return
+        }
+        if (track == "PREMIUM" && !pass.hasPremium) {
+            _liveOpsFeedback.value = "Unlock Premium Dragon Pass first!"
+            return
+        }
+        val tier = pass.tiers.firstOrNull { it.tierNumber == tierNumber && it.track == track } ?: return
+
+        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            vmScope.launch {
+                when (val res = backendSyncCoordinator.claimPassTier(season.id, tierNumber, track)) {
+                    is BackendResult.Success -> {
+                        applyServerMutationEnvelope(res.data)
+                        val extraItem = tier.itemId
+                        if (tier.rewardType == "ITEM" && extraItem != null) {
+                            updateProgression { it.copy(ownedItemIds = it.ownedItemIds + extraItem) }
+                        }
+                        _remoteCatalogSnapshot.value = _remoteCatalogSnapshot.value.copy(
+                            dragonPass = _remoteCatalogSnapshot.value.dragonPass.copy(
+                                claimedKeys = _remoteCatalogSnapshot.value.dragonPass.claimedKeys + key
+                            )
+                        )
+                        _liveOpsFeedback.value = "Claimed ${tier.rewardLabel}!"
+                        soundPlayer.play(SoundCue.COIN)
+                    }
+                    is BackendResult.Error -> _liveOpsFeedback.value = res.message
+                }
+            }
+            return
+        }
+
+        when (tier.rewardType) {
+            "COINS" -> updateProgression { it.copy(wallet = it.wallet.copy(coins = it.wallet.coins + tier.rewardAmount)) }
+            "GEMS" -> updateProgression { it.copy(wallet = it.wallet.copy(gems = it.wallet.gems + tier.rewardAmount)) }
+            "XP" -> grantLocalAccountXp(tier.rewardAmount)
+            "ITEM" -> tier.itemId?.let { id -> updateProgression { it.copy(ownedItemIds = it.ownedItemIds + id) } }
+        }
+        _remoteCatalogSnapshot.value = snap.copy(
+            dragonPass = pass.copy(claimedKeys = pass.claimedKeys + key)
+        )
+        _liveOpsFeedback.value = "Claimed ${tier.rewardLabel}!"
+        soundPlayer.play(SoundCue.COIN)
+    }
+
+    fun unlockDragonPassPremium() {
+        val snap = _remoteCatalogSnapshot.value
+        val pass = snap.dragonPass
+        val season = pass.season ?: return
+        if (pass.hasPremium) return
+        if (_progressionState.value.wallet.gems < season.premiumPriceGems) {
+            _liveOpsFeedback.value = "Need ${season.premiumPriceGems} gems to unlock Premium Pass."
+            return
+        }
+
+        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            vmScope.launch {
+                when (val res = backendSyncCoordinator.unlockPremiumPass(season.id)) {
+                    is BackendResult.Success -> {
+                        applyServerMutationEnvelope(res.data)
+                        _remoteCatalogSnapshot.value = _remoteCatalogSnapshot.value.copy(
+                            dragonPass = _remoteCatalogSnapshot.value.dragonPass.copy(hasPremium = true)
+                        )
+                        _liveOpsFeedback.value = "Dragon Pass Premium unlocked!"
+                        soundPlayer.play(SoundCue.VICTORY)
+                    }
+                    is BackendResult.Error -> _liveOpsFeedback.value = res.message
+                }
+            }
+            return
+        }
+
+        updateProgression { it.copy(wallet = it.wallet.copy(gems = (it.wallet.gems - season.premiumPriceGems).coerceAtLeast(0))) }
+        _remoteCatalogSnapshot.value = snap.copy(dragonPass = pass.copy(hasPremium = true))
+        _liveOpsFeedback.value = "Dragon Pass Premium unlocked!"
+        soundPlayer.play(SoundCue.VICTORY)
+    }
+
+    fun effectiveAchievements(): List<com.dragonking.android.backend.AchievementViewModel> {
+        val server = _remoteCatalogSnapshot.value.achievements
+        if (server.isNotEmpty()) return server
+        val stats = _profileStats.value
+        val clears = _bestStarsByLevel.value.values.count { it > 0 }
+        val totalStars = _bestStarsByLevel.value.values.sum()
+        val vorakCleared = (_bestStarsByLevel.value["level-4"] ?: 0) > 0
+        val crucibleCleared = (_bestStarsByLevel.value["level-5"] ?: 0) > 0
+        return listOf(
+            com.dragonking.android.backend.AchievementViewModel(
+                id = "ach_first_flight",
+                title = "First Flight",
+                description = "Complete your first campaign stage.",
+                category = "PROGRESSION",
+                targetValue = 1,
+                progressValue = clears.coerceAtMost(1),
+                rewardCoins = 100,
+                rewardGems = 5,
+                rewardXp = 50,
+                unlocked = clears >= 1,
+                rewardClaimed = "ach_first_flight" in _localClaimedAchievements
+            ),
+            com.dragonking.android.backend.AchievementViewModel(
+                id = "ach_vorak_slayer",
+                title = "Slayer of VORAK",
+                description = "Conquer The Shattered Abyss and defeat VORAK.",
+                category = "BOSS",
+                targetValue = 1,
+                progressValue = if (vorakCleared) 1 else 0,
+                rewardCoins = 250,
+                rewardGems = 20,
+                rewardXp = 120,
+                unlocked = vorakCleared,
+                rewardClaimed = "ach_vorak_slayer" in _localClaimedAchievements
+            ),
+            com.dragonking.android.backend.AchievementViewModel(
+                id = "ach_crucible_victor",
+                title = "Crucible Conqueror",
+                description = "Complete Level 5: The Cinderheart Crucible.",
+                category = "PROGRESSION",
+                targetValue = 1,
+                progressValue = if (crucibleCleared) 1 else 0,
+                rewardCoins = 350,
+                rewardGems = 30,
+                rewardXp = 150,
+                unlocked = crucibleCleared,
+                rewardClaimed = "ach_crucible_victor" in _localClaimedAchievements
+            ),
+            com.dragonking.android.backend.AchievementViewModel(
+                id = "ach_star_collector",
+                title = "Star Sovereign",
+                description = "Earn 12 total campaign stars across stages.",
+                category = "MASTERY",
+                targetValue = 12,
+                progressValue = totalStars.coerceAtMost(12),
+                rewardCoins = 200,
+                rewardGems = 15,
+                rewardXp = 100,
+                unlocked = totalStars >= 12,
+                rewardClaimed = "ach_star_collector" in _localClaimedAchievements
+            ),
+            com.dragonking.android.backend.AchievementViewModel(
+                id = "ach_slime_hunter",
+                title = "Dragon Fury",
+                description = "Defeat 50 enemies across adventure stages.",
+                category = "COMBAT",
+                targetValue = 50,
+                progressValue = stats.totalEnemiesDefeated.coerceAtMost(50),
+                rewardCoins = 150,
+                rewardGems = 10,
+                rewardXp = 80,
+                unlocked = stats.totalEnemiesDefeated >= 50,
+                rewardClaimed = "ach_slime_hunter" in _localClaimedAchievements
+            )
+        )
+    }
+
+    private val _localClaimedAchievements = mutableSetOf<String>()
+
+    fun claimAchievement(achievementId: String) {
+        val item = effectiveAchievements().firstOrNull { it.id == achievementId } ?: return
+        if (!item.unlocked || item.rewardClaimed) return
+
+        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            vmScope.launch {
+                when (val res = backendSyncCoordinator.claimAchievement(achievementId)) {
+                    is BackendResult.Success -> {
+                        applyServerMutationEnvelope(res.data)
+                        val updated = _remoteCatalogSnapshot.value.achievements.map {
+                            if (it.id == achievementId) it.copy(rewardClaimed = true) else it
+                        }
+                        _remoteCatalogSnapshot.value = _remoteCatalogSnapshot.value.copy(achievements = updated)
+                        _liveOpsFeedback.value = "Achievement claimed: +${item.rewardCoins} coins, +${item.rewardGems} gems!"
+                        soundPlayer.play(SoundCue.COIN)
+                    }
+                    is BackendResult.Error -> _liveOpsFeedback.value = res.message
+                }
+            }
+            return
+        }
+
+        _localClaimedAchievements += achievementId
+        updateProgression { state ->
+            state.copy(
+                wallet = state.wallet.copy(
+                    coins = state.wallet.coins + item.rewardCoins,
+                    gems = state.wallet.gems + item.rewardGems
+                )
+            )
+        }
+        grantLocalAccountXp(item.rewardXp)
+        _liveOpsFeedback.value = "Claimed ${item.title}!"
+        soundPlayer.play(SoundCue.COIN)
+    }
+
+    fun refreshLeaderboard(leaderboardId: String = "lb_total_xp") {
+        val localPlayerTotalXp = PlayerXpCalculator.cumulativeXpToReachLevel(_profileStats.value.accountLevel) +
+            _profileStats.value.currentXp
+        val localEntry = LeaderboardEntryViewModel(
+            rank = 1,
+            userId = backendSyncCoordinator.sessionManager.current.userId.ifBlank { "local" },
+            playerUid = _profileStats.value.playerId,
+            username = _guestAccount.value.username.ifBlank { "DragonHero" },
+            score = when (leaderboardId) {
+                "lb_level5_speedrun" -> (_bestStarsByLevel.value["level-5"] ?: 0).toLong()
+                "lb_total_coins" -> _profileStats.value.totalCoinsCollected.toLong()
+                else -> localPlayerTotalXp
+            }
+        )
+        if (!SupabaseConfig.current().isConfigured) {
+            _leaderboardEntries.value = listOf(localEntry)
+            return
+        }
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.fetchLeaderboard(leaderboardId)) {
+                is BackendResult.Success -> {
+                    _leaderboardEntries.value = res.data.ifEmpty { listOf(localEntry) }
+                }
+                is BackendResult.Error -> {
+                    _leaderboardEntries.value = listOf(localEntry)
+                }
+            }
+        }
+    }
+
+    fun submitSupportTicket(category: String, subject: String, description: String) {
+        if (subject.trim().length < 3 || description.trim().length < 8) {
+            _authActionError.value = "Please enter a brief subject and description (min 8 characters)."
+            return
+        }
+        clearAuthFeedback()
+        _authActionBusy.value = true
+        vmScope.launch {
+            if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+                when (val res = backendSyncCoordinator.submitSupportTicket(category, subject.trim(), description.trim())) {
+                    is BackendResult.Success -> {
+                        _supportTickets.value = listOf(res.data) + _supportTickets.value
+                        _authActionMessage.value = "Support ticket #${res.data.id.take(8)} submitted."
+                    }
+                    is BackendResult.Error -> _authActionError.value = res.message
+                }
+            } else {
+                val localTicket = SupportTicketViewModel(
+                    id = "local-${UUID.randomUUID().toString().take(8)}",
+                    category = category,
+                    subject = subject.trim(),
+                    description = description.trim(),
+                    status = if (SupabaseConfig.current().isConfigured) "QUEUED" else "LOCAL_DRAFT",
+                    createdAt = "Just now",
+                    latestReply = null
+                )
+                if (SupabaseConfig.current().isConfigured) {
+                    backendSyncCoordinator.enqueueOperation(
+                        "support-tickets",
+                        JSONObject()
+                            .put("category", category)
+                            .put("subject", subject.trim())
+                            .put("description", description.trim())
+                    )
+                    refreshPendingSyncCount()
+                }
+                _supportTickets.value = listOf(localTicket) + _supportTickets.value
+                _authActionMessage.value = "Support ticket recorded (${localTicket.status})."
+            }
+            _authActionBusy.value = false
+        }
     }
 }

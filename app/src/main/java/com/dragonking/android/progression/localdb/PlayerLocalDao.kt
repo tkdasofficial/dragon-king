@@ -73,4 +73,50 @@ interface PlayerLocalDao {
             upsertKnownUsernames(usernames)
         }
     }
+
+    @Query("SELECT * FROM pending_sync_ops ORDER BY createdAtEpochMillis ASC")
+    suspend fun getPendingSyncOps(): List<PendingSyncOpEntity>
+
+    @Query("SELECT * FROM pending_sync_ops ORDER BY createdAtEpochMillis ASC")
+    fun observePendingSyncOps(): Flow<List<PendingSyncOpEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSyncOp(op: PendingSyncOpEntity)
+
+    @Query("DELETE FROM pending_sync_ops WHERE id = :opId")
+    suspend fun deleteSyncOp(opId: String)
+
+    @Query("DELETE FROM pending_sync_ops")
+    suspend fun clearSyncOps()
+
+    @Query("SELECT * FROM backend_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getCacheEntry(cacheKey: String): BackendCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCacheEntry(entry: BackendCacheEntity)
+
+    @Query("DELETE FROM backend_cache")
+    suspend fun clearBackendCache()
+
+    @Query("DELETE FROM player_account")
+    suspend fun clearAccountTable()
+
+    @Query("DELETE FROM player_progression")
+    suspend fun clearProgressionTable()
+
+    @Query("DELETE FROM player_profile_stats")
+    suspend fun clearStatsTable()
+
+    @Query("DELETE FROM level_progress")
+    suspend fun clearLevelProgressTable()
+
+    @Transaction
+    suspend fun clearPlayerSessionData() {
+        clearAccountTable()
+        clearProgressionTable()
+        clearStatsTable()
+        clearLevelProgressTable()
+        clearSyncOps()
+        clearBackendCache()
+    }
 }

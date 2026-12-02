@@ -7,6 +7,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.round
 import kotlin.math.sin
 import kotlin.random.Random
@@ -237,6 +238,12 @@ class RedDragonModel(
         private set
     var attackUntil: Float = 0f
         private set
+    var tailSwipeUntil: Float = 0f
+        private set
+    var tailSwipeDuration: Float = 0.36f
+        private set
+    var fireBlastUntil: Float = 0f
+        private set
     private var spawnAcc: Float = 0f
 
     // Articulated bone transforms matching RedDragon.tsx useFrame
@@ -253,6 +260,10 @@ class RedDragonModel(
     var bodyRotZ: Float = 0f
         private set
     val tailRotY = FloatArray(4)
+    var tailOrbitYaw: Float = 0f
+        private set
+    var tailPitchX: Float = 0f
+        private set
     val wingRotZ = floatArrayOf(-0.35f, 0.35f)
     var headRotX: Float = 0f
         private set
@@ -274,6 +285,9 @@ class RedDragonModel(
         jaw = 0f
         t = 0f
         attackUntil = 0f
+        tailSwipeUntil = 0f
+        tailSwipeDuration = 0.36f
+        fireBlastUntil = 0f
         spawnAcc = 0f
         legLRotX = 0f
         legRRotX = 0f
@@ -282,6 +296,8 @@ class RedDragonModel(
         bodyPosY = 0f
         bodyRotZ = 0f
         tailRotY.fill(0f)
+        tailOrbitYaw = 0f
+        tailPitchX = 0f
         wingRotZ[0] = -0.35f
         wingRotZ[1] = 0.35f
         headRotX = 0f
@@ -293,7 +309,18 @@ class RedDragonModel(
     }
 
     override fun fire(seconds: Float) {
-        attackUntil = t + seconds
+        attackUntil = max(attackUntil, t + seconds)
+    }
+
+    override fun tailSwipe(seconds: Float) {
+        tailSwipeDuration = seconds.coerceAtLeast(0.12f)
+        tailSwipeUntil = t + tailSwipeDuration
+    }
+
+    override fun fireBlast(seconds: Float) {
+        val until = t + seconds.coerceAtLeast(0.15f)
+        fireBlastUntil = until
+        attackUntil = max(attackUntil, until)
     }
 
     override fun step(
@@ -307,8 +334,10 @@ class RedDragonModel(
     ) {
         val clampedDt = dt.coerceIn(0f, 0.05f)
         t += clampedDt
-        val activeAttack = attacking || t < attackUntil
-        isAttacking = activeAttack
+        val activeFireBlast = t < fireBlastUntil
+        val activeTailSwipe = t < tailSwipeUntil
+        val activeAttack = attacking || t < attackUntil || activeFireBlast
+        isAttacking = activeAttack || activeTailSwipe
 
         // Walking leg cycle with smooth exponential blend and crisp idle plant
         val tw = if (walking && !activeAttack && !airborne) 1f else 0f
@@ -332,20 +361,37 @@ class RedDragonModel(
         bodyPosY = abs(sin(phase)) * 0.35f * walkAmt + sin(t * 2f) * 0.08f
         bodyRotZ = sin(phase) * 0.05f * walkAmt
 
-        for (i in tailRotY.indices) {
-            tailRotY[i] = sin(t * 3f - i * 0.7f) * (0.12f + 0.1f * walkAmt)
+        if (activeTailSwipe) {
+            val swipeProgress = (1f - ((tailSwipeUntil - t) / tailSwipeDuration)).coerceIn(0f, 1f)
+            val eased = swipeProgress * swipeProgress * (3f - 2f * swipeProgress)
+            tailOrbitYaw = eased * (2f * PI.toFloat())
+            tailPitchX = sin(swipeProgress * PI.toFloat()) * 0.14f
+            bodyRotZ += sin(swipeProgress * 2f * PI.toFloat()) * 0.16f
+            for (i in tailRotY.indices) {
+                tailRotY[i] = sin(swipeProgress * 2f * PI.toFloat() - i * 0.45f) * 0.28f
+            }
+        } else {
+            tailOrbitYaw = 0f
+            tailPitchX = 0f
+            for (i in tailRotY.indices) {
+                tailRotY[i] = sin(t * 3f - i * 0.7f) * (0.12f + 0.1f * walkAmt)
+            }
         }
 
         // Wing flapping speeds up noticeably during jumps and peaks during double-jump boost
         val flapRate = when {
             doubleJumpBoost > 0f -> 22f
+            activeTailSwipe -> 16f
             airborne -> 13f
+            activeFireBlast -> 12f
             activeAttack -> 9f
             else -> 2.5f
         }
         val flapAmp = when {
             doubleJumpBoost > 0f -> 0.72f
+            activeTailSwipe -> 0.56f
             airborne -> 0.52f
+            activeFireBlast -> 0.48f
             activeAttack -> 0.35f
             else -> 0.15f
         }
@@ -363,20 +409,30 @@ class RedDragonModel(
         // Head pitch + articulated jaw
         val open = activeAttack || mouthOpen
         val jt = when {
+            activeFireBlast -> RedDragonConstants.JAW_OPEN * 1.65f
             activeAttack -> RedDragonConstants.JAW_OPEN * 1.3f
             open -> RedDragonConstants.JAW_OPEN
             else -> 0f
         }
         jaw += (jt - jaw) * (1f - exp(-14f * clampedDt))
         jawRotX = jaw
-        headRotX = if (activeAttack) -0.12f else -jaw * 0.2f
+        headRotX = when {
+            activeFireBlast -> -0.20f
+            activeAttack -> -0.12f
+            else -> -jaw * 0.2f
+        }
 
         // Pixel-snapped 3D fire particle pool (matches RedDragon.tsx particle physics & color ramp)
         if (jaw > RedDragonConstants.JAW_OPEN * 0.5f) {
-            spawnAcc += clampedDt * (if (activeAttack) 90f else 18f)
+            val spawnRate = when {
+                activeFireBlast -> 135f
+                activeAttack -> 90f
+                else -> 18f
+            }
+            spawnAcc += clampedDt * spawnRate
             while (spawnAcc >= 1f) {
                 spawnAcc -= 1f
-                spawnCube(activeAttack)
+                spawnCube(activeAttack || activeFireBlast)
             }
         } else {
             spawnAcc = 0f

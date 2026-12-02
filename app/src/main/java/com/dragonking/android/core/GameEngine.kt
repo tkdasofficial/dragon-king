@@ -9,16 +9,22 @@ import com.dragonking.android.entities.bosses.vorak.VorakBossEntity
 import com.dragonking.android.entities.bosses.vorak.VorakBossState
 import com.dragonking.android.entities.bosses.vorak.VorakConfigLoader
 import com.dragonking.android.entities.bosses.vorak.VorakImpactEvent
+import com.dragonking.android.entities.dragons.CharacterAbilityProfile
+import com.dragonking.android.entities.dragons.DragonAbilityRegistry
 import com.dragonking.android.entities.dragons.DragonRegistry
+import com.dragonking.android.entities.dragons.MAX_SPECIAL_ABILITY_SLOTS
 import com.dragonking.android.entities.dragons.reddragon.RedDragonModel
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemy
 import com.dragonking.android.settings.GraphicsQuality
 import com.dragonking.android.world.GameLevel
 import com.dragonking.android.world.LevelRegistry
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.random.Random
 
 /**
@@ -64,6 +70,14 @@ class GameEngine(
         private set
     var fireSpawnAccum = 0f
         private set
+    var tailSwipeTimer = 0f
+        private set
+    var fireBlastTimer = 0f
+        private set
+    private var fireBlastStreamTimer = 0f
+    private var fireBlastStreamAccum = 0f
+    private var activeFireBlastId = 0
+    private var blastIdCounter = 0
     var ambientMouthOpen = false
         private set
     private var ambientMouthTimer = 0f
@@ -108,9 +122,12 @@ class GameEngine(
         private set
     private var smoothedCamLead = 24f
 
-    // Active Dragon Model
+    // Active Dragon Model & Dynamic Abilities
     val activeDragonDescriptor = DragonRegistry.RED_DRAGON
     val dragonModel = RedDragonModel()
+    var abilityProfile: CharacterAbilityProfile = DragonAbilityRegistry.forDragon(activeDragonDescriptor.id)
+        private set
+    val abilityCooldowns = FloatArray(MAX_SPECIAL_ABILITY_SLOTS)
     private val mouthOffsetScratch = FloatArray(2)
 
     // Pooled entities (zero per-frame allocations)
@@ -132,6 +149,13 @@ class GameEngine(
     val rotatingBlades: MutableList<RotatingBlade> get() = mapManager.trapCoordinator.rotatingBlades
     val pressurePlates: MutableList<PressurePlate> get() = mapManager.trapCoordinator.pressurePlates
     val timedDoors: MutableList<TimedDoor> get() = mapManager.trapCoordinator.timedDoors
+    val forgeCarts: MutableList<ForgeCart> get() = mapManager.crucibleCoordinator.forgeCarts
+    val steamVents: MutableList<SteamVentHazard> get() = mapManager.crucibleCoordinator.steamVents
+    val lavaChannels: MutableList<LavaChannel> get() = mapManager.crucibleCoordinator.lavaChannels
+    val sluiceGates: MutableList<SluiceGate> get() = mapManager.crucibleCoordinator.sluiceGates
+    val sluiceSwitches: MutableList<SluiceSwitch> get() = mapManager.crucibleCoordinator.sluiceSwitches
+    val thermalUpdrafts: MutableList<ThermalUpdraftZone> get() = mapManager.crucibleCoordinator.thermalUpdrafts
+    val rotatingHammers: MutableList<RotatingForgeHammer> get() = mapManager.crucibleCoordinator.rotatingHammers
 
     val debrisPool = DebrisFragmentPool()
     val groundCrackPool = GroundCrackPool()
@@ -157,6 +181,8 @@ class GameEngine(
     private var pendingJumpRelease = false
     private var pendingFirePress = false
     private var prevFireHeldInStep = false
+    private var pendingAbilityPressMask = 0
+    private var prevAbilityHeldMaskInStep = 0
     private val rng = Random(42)
 
     val renderAlpha: Float
@@ -199,6 +225,11 @@ class GameEngine(
         resetLevel()
     }
 
+    fun setCharacterAbilityProfile(profile: CharacterAbilityProfile) {
+        abilityProfile = profile
+        abilityCooldowns.fill(0f)
+    }
+
     fun resetLevel() {
         mapManager.loadLevel(currentLevel)
         sessionManager.beginSession(currentLevel.config.id)
@@ -218,6 +249,13 @@ class GameEngine(
 
         fireTimer = 0f
         fireSpawnAccum = 0f
+        tailSwipeTimer = 0f
+        fireBlastTimer = 0f
+        fireBlastStreamTimer = 0f
+        fireBlastStreamAccum = 0f
+        activeFireBlastId = 0
+        blastIdCounter = 0
+        abilityCooldowns.fill(0f)
         ambientMouthOpen = false
         ambientMouthTimer = 0f
         ambientSparkAccum = 0f
@@ -237,6 +275,8 @@ class GameEngine(
         pendingJumpRelease = false
         pendingFirePress = false
         prevFireHeldInStep = false
+        pendingAbilityPressMask = 0
+        prevAbilityHeldMaskInStep = 0
         dragonModel.reset()
     }
 
@@ -256,6 +296,11 @@ class GameEngine(
         renderPrevDragonY = sy
         snapCameraToPlayer(lastVirtualWidth, lastVirtualHeight)
         fireTimer = 0f
+        tailSwipeTimer = 0f
+        fireBlastTimer = 0f
+        fireBlastStreamTimer = 0f
+        fireBlastStreamAccum = 0f
+        abilityCooldowns.fill(0f)
         ambientMouthOpen = false
         invulnTimer = GameConstants.INVULN_TIME
         accumulator = 0.0
@@ -263,6 +308,8 @@ class GameEngine(
         pendingJumpRelease = false
         pendingFirePress = false
         prevFireHeldInStep = false
+        pendingAbilityPressMask = 0
+        prevAbilityHeldMaskInStep = 0
         for (p in particles) p.active = false
         mapManager.resetTransientMechanicsOnRespawn()
         vorakBoss?.resetEncounterPreservingPermanentDefeat()
@@ -305,6 +352,13 @@ class GameEngine(
         }
         prevFireHeldInStep = input.fireHeld
 
+        val heldAbilityMask = input.abilityHeldMask or (if (input.fireHeld) 1 else 0)
+        val risingAbilityMask = input.abilityJustPressedMask or
+            (heldAbilityMask and prevAbilityHeldMaskInStep.inv()) or
+            (if (input.fireJustPressed) 1 else 0)
+        pendingAbilityPressMask = pendingAbilityPressMask or risingAbilityMask
+        prevAbilityHeldMaskInStep = heldAbilityMask
+
         while (accumulator + FIXED_DT_EPSILON >= FIXED_DT_D) {
             renderPrevDragonX = dragonX
             renderPrevDragonY = dragonY
@@ -320,11 +374,14 @@ class GameEngine(
             val stepInput = input.copy(
                 jumpJustPressed = pendingJumpPress,
                 jumpJustReleased = pendingJumpRelease,
-                fireJustPressed = pendingFirePress
+                fireJustPressed = pendingFirePress,
+                abilityHeldMask = heldAbilityMask,
+                abilityJustPressedMask = pendingAbilityPressMask
             )
             pendingJumpPress = false
             pendingJumpRelease = false
             pendingFirePress = false
+            pendingAbilityPressMask = 0
             fixedUpdate(GameConstants.FIXED_DT, stepInput, virtualWidth, virtualHeight, holdToJump)
             accumulator = max(0.0, accumulator - FIXED_DT_D)
         }
@@ -384,10 +441,11 @@ class GameEngine(
         }
         mapManager.gateManager.stepTimer(dt)
 
-        // 0. Step rail-guided Moving Platforms
+        // 0. Step rail-guided Moving Platforms & Forge Carts
         mapManager.updateMovingPlatforms(dt)
+        mapManager.crucibleCoordinator.stepPrePlayer(dt, dragonX, sessionManager)
 
-        // 1–5. Player movement, deterministic jump & double-jump, swim/glide/wind & swept collisions
+        // 1–5. Player movement, deterministic jump & double-jump, swim/glide/wind/updraft & swept collisions
         playerController.step(
             dt = dt,
             input = input,
@@ -409,10 +467,12 @@ class GameEngine(
             onOxygenDepletedTick = { damageOrRespawn(fellInPit = false) },
             onSplashEntered = { zoneId ->
                 spawnBurst(dragonX + GameConstants.DRAGON_WIDTH * 0.5f, dragonY + GameConstants.DRAGON_HEIGHT, ParticleKind.SMOKE, 6)
-            }
+            },
+            thermalUpdrafts = thermalUpdrafts,
+            forgeCarts = forgeCarts
         )
 
-        // 5b. Step collapsing platforms, swinging pendulums, falling rocks, switches, locked gates & L4 torture traps
+        // 5b. Step collapsing platforms, swinging pendulums, falling rocks, switches, locked gates, L4 traps & L5 crucible mechanics
         mapManager.updateMechanics(
             dt = dt,
             animTime = animTime,
@@ -423,7 +483,8 @@ class GameEngine(
             session = sessionManager,
             onHazardHit = { damageOrRespawn(fellInPit = false) },
             onBurst = { bx, by, kind, count -> spawnBurst(bx, by, kind, count) },
-            onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) }
+            onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) },
+            debrisPool = debrisPool
         )
 
         if (isDead || levelCleared) {
@@ -436,11 +497,82 @@ class GameEngine(
             return
         }
 
-        // 7. Fire Breath Handling vs Periodic Ambient Mouth Sparks
-        if (input.fireJustPressed) {
+        // 7. Dynamic Dragon Ability System (Normal Fire Breath, 360 Tail Swipe, Dragon Fire Blast, + dynamic slots)
+        for (i in abilityCooldowns.indices) {
+            if (abilityCooldowns[i] > 0f) {
+                abilityCooldowns[i] = max(0f, abilityCooldowns[i] - dt)
+            }
+        }
+        if (tailSwipeTimer > 0f) {
+            tailSwipeTimer = max(0f, tailSwipeTimer - dt)
+        }
+        if (fireBlastTimer > 0f) {
+            fireBlastTimer = max(0f, fireBlastTimer - dt)
+        }
+
+        val unlocked = abilityProfile.unlockedAbilities
+        var normalFireUnlocked = false
+        var tailSwipeCooldownCfg = GameConstants.TAIL_SWIPE_COOLDOWN
+        var tailSwipeUnlocked = false
+        var fireBlastCooldownCfg = GameConstants.FIRE_BLAST_COOLDOWN
+        var fireBlastUnlocked = false
+
+        for (i in unlocked.indices) {
+            val ability = unlocked[i]
+            when (ability.id) {
+                DragonAbilityRegistry.NORMAL_FIRE_BREATH.id -> normalFireUnlocked = true
+                DragonAbilityRegistry.TAIL_SWIPE.id -> {
+                    tailSwipeUnlocked = true
+                    tailSwipeCooldownCfg = ability.cooldownSeconds
+                }
+                DragonAbilityRegistry.DRAGON_FIRE_BLAST.id -> {
+                    fireBlastUnlocked = true
+                    fireBlastCooldownCfg = ability.cooldownSeconds
+                }
+                else -> {
+                    val slot = ability.slotIndex
+                    if (input.isAbilityJustPressed(slot) && abilityCooldowns[slot] <= 0f) {
+                        abilityCooldowns[slot] = ability.cooldownSeconds
+                        spawnBurst(
+                            dragonX + GameConstants.DRAGON_WIDTH * 0.5f,
+                            dragonY + GameConstants.DRAGON_HEIGHT * 0.5f,
+                            ParticleKind.SPARK,
+                            10
+                        )
+                    }
+                }
+            }
+        }
+
+        // Ability 2: 360-degree Tail Swipe (1.0s cooldown)
+        if (tailSwipeUnlocked && input.isAbilityJustPressed(DragonAbilityRegistry.TAIL_SWIPE.slotIndex) &&
+            abilityCooldowns[DragonAbilityRegistry.TAIL_SWIPE.slotIndex] <= 0f
+        ) {
+            executeTailSwipe(tailSwipeCooldownCfg)
+        }
+
+        // Ability 3: Dragon Fire Blast (5.0s cooldown, 2x range, 3x power)
+        if (fireBlastUnlocked && input.isAbilityJustPressed(DragonAbilityRegistry.DRAGON_FIRE_BLAST.slotIndex) &&
+            abilityCooldowns[DragonAbilityRegistry.DRAGON_FIRE_BLAST.slotIndex] <= 0f
+        ) {
+            executeFireBlast(fireBlastCooldownCfg)
+        }
+
+        if (fireBlastStreamTimer > 0f) {
+            fireBlastStreamTimer = max(0f, fireBlastStreamTimer - dt)
+            fireBlastStreamAccum += dt
+            while (fireBlastStreamAccum >= 0.02f) {
+                fireBlastStreamAccum -= 0.02f
+                spawnFireBlastParticle(activeFireBlastId)
+            }
+        }
+
+        // Ability 1: Normal Fire Breath (0s cooldown, continuous while held)
+        val firingNormal = normalFireUnlocked && input.isAbilityHeld(0)
+        if (normalFireUnlocked && input.isAbilityJustPressed(0)) {
             sessionManager.emit(GameplayEvent.PlayerFired)
         }
-        if (input.fireHeld) {
+        if (firingNormal) {
             if (fireTimer <= 0f) {
                 dragonModel.fire(GameConstants.FIRE_DURATION)
             }
@@ -457,15 +589,20 @@ class GameEngine(
                 fireTimer = max(0f, fireTimer - dt)
             }
 
-            ambientMouthTimer = (ambientMouthTimer + dt) % 2.2f
-            ambientMouthOpen = ambientMouthTimer in 1.55f..2.03f
-            if (ambientMouthOpen && fireTimer <= 0f) {
-                ambientSparkAccum += dt
-                if (ambientSparkAccum >= 0.085f) {
-                    ambientSparkAccum -= 0.085f
-                    spawnAmbientMouthSpark()
+            if (fireBlastTimer <= 0f && tailSwipeTimer <= 0f) {
+                ambientMouthTimer = (ambientMouthTimer + dt) % 2.2f
+                ambientMouthOpen = ambientMouthTimer in 1.55f..2.03f
+                if (ambientMouthOpen && fireTimer <= 0f) {
+                    ambientSparkAccum += dt
+                    if (ambientSparkAccum >= 0.085f) {
+                        ambientSparkAccum -= 0.085f
+                        spawnAmbientMouthSpark()
+                    }
+                } else {
+                    ambientSparkAccum = 0.085f
                 }
             } else {
+                ambientMouthOpen = fireBlastTimer > 0f
                 ambientSparkAccum = 0.085f
             }
         }
@@ -479,7 +616,7 @@ class GameEngine(
             dt = dt,
             walking = isWalking,
             mouthOpen = ambientMouthOpen,
-            attacking = fireTimer > 0f,
+            attacking = fireTimer > 0f || fireBlastTimer > 0f,
             walkSpeed = walkSpeed,
             airborne = !onGround,
             doubleJumpBoost = doubleJumpBoost
@@ -535,6 +672,7 @@ class GameEngine(
                 onSpawnBurst = { bx, by, kind, count -> spawnBurst(bx, by, kind, count) }
             )
         }
+        val anyDragonAttack = fireTimer > 0f || fireBlastTimer > 0f || tailSwipeTimer > 0f
         mapManager.enemyController.updateAll(
             dt = dt,
             grid = grid,
@@ -550,7 +688,7 @@ class GameEngine(
             virtualHeight = virtualHeight,
             onHitPlayer = { damageOrRespawn(fellInPit = false) },
             gridRevision = mapManager.combatManager.gridRevision,
-            dragonAttacking = fireTimer > 0f
+            dragonAttacking = anyDragonAttack
         )
 
         for (elite in eliteEnemies) {
@@ -577,7 +715,7 @@ class GameEngine(
             virtualHeight = virtualHeight,
             onHitPlayer = { dmg -> damageOrRespawn(fellInPit = false, damageAmount = dmg) },
             gridRevision = mapManager.combatManager.gridRevision,
-            dragonAttacking = fireTimer > 0f,
+            dragonAttacking = anyDragonAttack,
             destructibles = destructibles
         )
 
@@ -630,6 +768,180 @@ class GameEngine(
         }
     }
 
+    private fun executeTailSwipe(cooldownSeconds: Float) {
+        abilityCooldowns[DragonAbilityRegistry.TAIL_SWIPE.slotIndex] = cooldownSeconds
+        tailSwipeTimer = GameConstants.TAIL_SWIPE_DURATION
+        dragonModel.tailSwipe(GameConstants.TAIL_SWIPE_DURATION)
+        screenShakeTimer = max(screenShakeTimer, 0.11f)
+        sessionManager.emit(GameplayEvent.PlayerTailSwiped)
+
+        val dragonCenterX = dragonX + GameConstants.DRAGON_WIDTH * 0.5f
+        val dragonCenterY = dragonY + GameConstants.DRAGON_HEIGHT * 0.5f
+        spawnTailShockRing(dragonCenterX, dragonCenterY)
+
+        val radius = GameConstants.TAIL_SWIPE_RADIUS
+        val radiusSq = radius * radius
+
+        for (i in enemies.indices) {
+            val enemy = enemies[i]
+            if (enemy.isPermanentlyDead) continue
+            if (circleIntersectsRect(dragonCenterX, dragonCenterY, radiusSq, enemy.x, enemy.y, enemy.width, enemy.height)) {
+                val enemyCenterX = enemy.x + enemy.width * 0.5f
+                val knockDir = if (enemyCenterX >= dragonCenterX) 1f else -1f
+                mapManager.combatManager.applyDirectAbilityHitOnEnemy(
+                    enemy = enemy,
+                    damage = GameConstants.TAIL_SWIPE_DAMAGE,
+                    knockbackDir = knockDir,
+                    knockbackMultiplier = GameConstants.TAIL_SWIPE_KNOCKBACK_MULT,
+                    session = sessionManager,
+                    onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) },
+                    onSpawnBurst = { bx, by, kind, count -> spawnBurst(bx, by, kind, count) }
+                )
+            }
+        }
+
+        for (i in eliteEnemies.indices) {
+            val elite = eliteEnemies[i]
+            if (elite.isPermanentlyDead) continue
+            if (circleIntersectsRect(dragonCenterX, dragonCenterY, radiusSq, elite.x, elite.y, elite.width, elite.height)) {
+                val enemyCenterX = elite.x + elite.width * 0.5f
+                val knockDir = if (enemyCenterX >= dragonCenterX) 1f else -1f
+                mapManager.combatManager.applyDirectAbilityHitOnEliteEnemy(
+                    enemy = elite,
+                    damage = GameConstants.TAIL_SWIPE_DAMAGE,
+                    knockbackDir = knockDir,
+                    knockbackMultiplier = GameConstants.TAIL_SWIPE_KNOCKBACK_MULT,
+                    session = sessionManager,
+                    onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) },
+                    onSpawnBurst = { bx, by, kind, count -> spawnBurst(bx, by, kind, count) }
+                )
+            }
+        }
+
+        vorakBoss?.let { boss ->
+            if (circleIntersectsRect(dragonCenterX, dragonCenterY, radiusSq, boss.x, boss.y, boss.width, boss.height)) {
+                val took = VorakBossAi.applyFlameDamage(
+                    boss = boss,
+                    damage = GameConstants.TAIL_SWIPE_DAMAGE,
+                    playerCenterX = dragonCenterX,
+                    onPhaseChanged = { phase, title ->
+                        sessionManager.emit(GameplayEvent.BossPhaseChanged(boss.config.id, phase, title))
+                    },
+                    onImpactWave = { impact ->
+                        dispatchVorakImpact(boss, impact)
+                    },
+                    bypassInvuln = true
+                )
+                if (took) {
+                    spawnBurst(boss.x + boss.width * 0.5f, boss.y + boss.height * 0.5f, ParticleKind.SPARK, 9)
+                    screenShakeTimer = max(screenShakeTimer, 0.12f)
+                }
+            }
+        }
+
+        // Break adjacent burnable tiles & destructibles around the 360-degree tail sweep
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        val minCol = ((dragonCenterX - radius) / ts).toInt().coerceIn(0, levelCols - 1)
+        val maxCol = ((dragonCenterX + radius) / ts).toInt().coerceIn(0, levelCols - 1)
+        val minRow = ((dragonCenterY - radius) / ts).toInt().coerceIn(0, levelRows - 1)
+        val maxRow = ((dragonCenterY + radius) / ts).toInt().coerceIn(0, levelRows - 1)
+        for (r in minRow..maxRow) {
+            for (c in minCol..maxCol) {
+                if (circleIntersectsRect(dragonCenterX, dragonCenterY, radiusSq, c * ts, r * ts, ts, ts)) {
+                    mapManager.combatManager.burnTileFromAbility(
+                        grid = grid,
+                        row = r,
+                        col = c,
+                        levelRows = levelRows,
+                        levelCols = levelCols,
+                        session = sessionManager,
+                        onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) },
+                        onSpawnBurst = { bx, by, kind, count -> spawnBurst(bx, by, kind, count) }
+                    )
+                }
+            }
+        }
+
+        for (i in destructibles.indices) {
+            val obj = destructibles[i]
+            if (!obj.isSolid || !obj.breakableByFlame) continue
+            if (circleIntersectsRect(dragonCenterX, dragonCenterY, radiusSq, obj.x, obj.y, obj.width, obj.height)) {
+                val prevStage = obj.stage
+                val broke = obj.applyDamage(2.2f, force = 2.0f, shakeStrength = 0.12f)
+                spawnBurst(obj.x + obj.width * 0.5f, obj.y + obj.height * 0.5f, ParticleKind.WOOD_ASH, 5)
+                if (obj.stage != prevStage) {
+                    sessionManager.emit(GameplayEvent.ObjectDamaged(obj.id, obj.stage))
+                    EnvironmentalReactionManager.spawnFragmentsForObject(
+                        obj, count = 3, fragmentPool = debrisPool, quality = graphicsQuality
+                    )
+                }
+                if (broke) {
+                    sessionManager.emit(GameplayEvent.ObjectDestroyed(obj.id, obj.material))
+                }
+            }
+        }
+    }
+
+    private fun executeFireBlast(cooldownSeconds: Float) {
+        abilityCooldowns[DragonAbilityRegistry.DRAGON_FIRE_BLAST.slotIndex] = cooldownSeconds
+        fireBlastTimer = GameConstants.FIRE_BLAST_DURATION
+        fireBlastStreamTimer = 0.16f
+        fireBlastStreamAccum = 0f
+        activeFireBlastId = ++blastIdCounter
+        dragonModel.fireBlast(GameConstants.FIRE_BLAST_DURATION)
+        screenShakeTimer = max(screenShakeTimer, 0.13f)
+        sessionManager.emit(GameplayEvent.PlayerFireBlasted)
+
+        for (i in 0 until 6) {
+            spawnFireBlastParticle(activeFireBlastId, i)
+        }
+    }
+
+    private fun circleIntersectsRect(
+        cx: Float,
+        cy: Float,
+        radiusSq: Float,
+        rx: Float,
+        ry: Float,
+        rw: Float,
+        rh: Float
+    ): Boolean {
+        val nearX = cx.coerceIn(rx, rx + rw)
+        val nearY = cy.coerceIn(ry, ry + rh)
+        val dx = cx - nearX
+        val dy = cy - nearY
+        return (dx * dx + dy * dy) <= radiusSq
+    }
+
+    private fun spawnTailShockRing(cx: Float, cy: Float) {
+        var spawned = 0
+        val count = 10
+        for (p in particles) {
+            if (!p.active) {
+                val angle = (spawned.toFloat() / count.toFloat()) * (2f * PI.toFloat())
+                val ca = cos(angle)
+                val sa = sin(angle)
+                p.active = true
+                p.x = cx + ca * 10f
+                p.y = cy + sa * 6f
+                p.vx = ca * 115f
+                p.vy = sa * 68f
+                p.life = 0f
+                p.maxLife = 0.24f
+                p.size = 3
+                p.kind = ParticleKind.TAIL_SHOCK
+                p.deadlyToEnemies = false
+                p.damage = 0
+                p.isFireBlast = false
+                p.blastId = 0
+                p.spawnOriginX = cx
+                p.maxTravelRange = GameConstants.TAIL_SWIPE_RADIUS
+                spawned++
+                if (spawned >= count) break
+            }
+        }
+    }
+
     private fun spawnFireBreathParticle() {
         val slot = particles.firstOrNull { !it.active } ?: return
         val dir = if (facingRight) 1f else -1f
@@ -640,13 +952,43 @@ class GameEngine(
         slot.active = true
         slot.x = mouthX
         slot.y = mouthY
-        slot.vx = dir * (155f + rng.nextFloat() * 56f) + dragonVx * 0.25f
-        slot.vy = (rng.nextFloat() - 0.52f) * 38f
+        slot.vx = dir * (168f + rng.nextFloat() * 48f) + dragonVx * 0.20f
+        slot.vy = (rng.nextFloat() - 0.52f) * 32f
         slot.life = 0f
-        slot.maxLife = 0.28f + rng.nextFloat() * 0.14f
+        slot.maxLife = 0.36f + rng.nextFloat() * 0.10f
         slot.size = if (rng.nextFloat() < 0.5f) 3 else 2
         slot.kind = ParticleKind.FLAME
         slot.deadlyToEnemies = true
+        slot.damage = GameConstants.NORMAL_FIRE_DAMAGE
+        slot.isFireBlast = false
+        slot.blastId = 0
+        slot.spawnOriginX = mouthX
+        slot.maxTravelRange = GameConstants.FIRE_RANGE_X
+    }
+
+    private fun spawnFireBlastParticle(blastId: Int, laneIdx: Int = 0) {
+        val slot = particles.firstOrNull { !it.active } ?: return
+        val dir = if (facingRight) 1f else -1f
+        dragonModel.mouthOffsetPx(facingRight, mouthOffsetScratch)
+        val mouthX = dragonX + mouthOffsetScratch[0]
+        val laneOffsetY = ((laneIdx % 3) - 1) * 2.2f
+        val mouthY = dragonY + mouthOffsetScratch[1] + laneOffsetY + (rng.nextFloat() - 0.5f) * 2.5f
+
+        slot.active = true
+        slot.x = mouthX
+        slot.y = mouthY
+        slot.vx = dir * (312f + rng.nextFloat() * 32f)
+        slot.vy = (rng.nextFloat() - 0.5f) * 14f
+        slot.life = 0f
+        slot.maxLife = 0.54f
+        slot.size = if (rng.nextFloat() < 0.6f) 4 else 3
+        slot.kind = ParticleKind.FLAME
+        slot.deadlyToEnemies = true
+        slot.damage = GameConstants.FIRE_BLAST_DAMAGE
+        slot.isFireBlast = true
+        slot.blastId = blastId
+        slot.spawnOriginX = mouthX
+        slot.maxTravelRange = GameConstants.FIRE_BLAST_RANGE_X
     }
 
     private fun spawnAmbientMouthSpark() {
@@ -666,6 +1008,11 @@ class GameEngine(
         slot.size = if (rng.nextFloat() < 0.35f) 2 else 1
         slot.kind = ParticleKind.AMBIENT_SPARK
         slot.deadlyToEnemies = false
+        slot.damage = 0
+        slot.isFireBlast = false
+        slot.blastId = 0
+        slot.spawnOriginX = mouthX
+        slot.maxTravelRange = GameConstants.FIRE_RANGE_X
     }
 
     private fun spawnBurst(cx: Float, cy: Float, kind: ParticleKind, count: Int) {
@@ -682,6 +1029,11 @@ class GameEngine(
                 p.size = 2
                 p.kind = kind
                 p.deadlyToEnemies = false
+                p.damage = 0
+                p.isFireBlast = false
+                p.blastId = 0
+                p.spawnOriginX = cx
+                p.maxTravelRange = GameConstants.FIRE_RANGE_X
                 spawned++
                 if (spawned >= count) break
             }
@@ -702,8 +1054,20 @@ class GameEngine(
 
             when (p.kind) {
                 ParticleKind.FLAME -> {
-                    p.vy -= 28f * dt
-                    p.vx *= 0.985f
+                    if (p.isFireBlast) {
+                        p.vy -= 6f * dt
+                        p.vx *= 0.996f
+                    } else {
+                        p.vy -= 26f * dt
+                        p.vx *= 0.985f
+                    }
+                    if (p.deadlyToEnemies && abs(p.x - p.spawnOriginX) >= p.maxTravelRange) {
+                        p.kind = ParticleKind.SMOKE
+                        p.deadlyToEnemies = false
+                        p.vx *= 0.18f
+                        p.vy = -18f
+                        p.maxLife = min(p.maxLife, p.life + 0.12f)
+                    }
                 }
                 ParticleKind.AMBIENT_SPARK -> {
                     p.vy -= 18f * dt
@@ -714,6 +1078,10 @@ class GameEngine(
                 }
                 ParticleKind.SMOKE -> {
                     p.vy -= 35f * dt
+                }
+                ParticleKind.TAIL_SHOCK -> {
+                    p.vx *= 0.90f
+                    p.vy *= 0.90f
                 }
             }
 
@@ -735,8 +1103,11 @@ class GameEngine(
                         p.y >= obj.y - 1f && p.y <= obj.y + obj.height + 1f
                     ) {
                         val prevStage = obj.stage
-                        val broke = obj.applyDamage(1.35f, force = 1.5f, shakeStrength = 0.1f)
-                        p.active = false
+                        val dmg = if (p.isFireBlast) 2.8f else 1.35f
+                        val broke = obj.applyDamage(dmg, force = if (p.isFireBlast) 2.4f else 1.5f, shakeStrength = 0.1f)
+                        if (!p.isFireBlast) {
+                            p.active = false
+                        }
                         spawnBurst(p.x, p.y, ParticleKind.WOOD_ASH, 4)
                         if (obj.stage != prevStage) {
                             sessionManager.emit(GameplayEvent.ObjectDamaged(obj.id, obj.stage))
@@ -764,21 +1135,30 @@ class GameEngine(
             if (p.x >= boss.x - 2f && p.x <= boss.x + boss.width + 2f &&
                 p.y >= boss.y && p.y <= boss.y + boss.height
             ) {
+                if (p.isFireBlast && mapManager.combatManager.hasVorakBeenHitByBlast(p.blastId)) {
+                    continue
+                }
                 val took = VorakBossAi.applyFlameDamage(
                     boss = boss,
-                    damage = 1,
+                    damage = p.damage,
                     playerCenterX = playerCenterX,
                     onPhaseChanged = { phase, title ->
                         sessionManager.emit(GameplayEvent.BossPhaseChanged(boss.config.id, phase, title))
                     },
                     onImpactWave = { impact ->
                         dispatchVorakImpact(boss, impact)
-                    }
+                    },
+                    bypassInvuln = p.isFireBlast,
+                    invulnOverrideSec = GameConstants.NORMAL_FIRE_HIT_INTERVAL
                 )
-                p.active = false
+                if (p.isFireBlast) {
+                    mapManager.combatManager.markVorakHitByBlast(p.blastId)
+                } else {
+                    p.active = false
+                }
                 if (took) {
-                    spawnBurst(p.x, p.y, ParticleKind.SPARK, 5)
-                    screenShakeTimer = max(screenShakeTimer, 0.08f)
+                    spawnBurst(p.x, p.y, ParticleKind.SPARK, if (p.isFireBlast) 10 else 5)
+                    screenShakeTimer = max(screenShakeTimer, if (p.isFireBlast) 0.12f else 0.08f)
                 }
                 break
             }
@@ -960,10 +1340,29 @@ class GameEngine(
             currentLevel.config.id == "level-2" -> "OBSIDIAN CHAMPION"
             currentLevel.config.id == "level-3" -> if (eliteTotal > 1) "CITADEL WARDENS (${aliveElites.size}/$eliteTotal)" else "CITADEL WARDEN"
             currentLevel.config.id == "level-4" -> "ABYSSAL VANGUARD (${aliveElites.size}/$eliteTotal)"
+            currentLevel.config.id == "level-5" -> "CRUCIBLE ENFORCERS (${aliveElites.size}/$eliteTotal)"
             eliteTotal > 1 -> "ELITE GUARD (${aliveElites.size}/$eliteTotal)"
             else -> "CITADEL WARDEN"
         }
         val boss = vorakBoss
+        val abilitySlotSnapshots = abilityProfile.unlockedAbilities.map { def ->
+            val rem = abilityCooldowns[def.slotIndex]
+            val active = when (def.id) {
+                DragonAbilityRegistry.NORMAL_FIRE_BREATH.id -> fireTimer > 0f
+                DragonAbilityRegistry.TAIL_SWIPE.id -> tailSwipeTimer > 0f
+                DragonAbilityRegistry.DRAGON_FIRE_BLAST.id -> fireBlastTimer > 0f
+                else -> false
+            }
+            HudAbilitySlotSnapshot(
+                abilityId = def.id,
+                slotIndex = def.slotIndex,
+                name = def.name,
+                iconKind = def.iconKind,
+                cooldownTotal = def.cooldownSeconds,
+                cooldownRemaining = rem,
+                isActive = active
+            )
+        }
         return HudSnapshot(
             hp = hp,
             maxHp = GameConstants.MAX_HP,
@@ -997,7 +1396,10 @@ class GameEngine(
             isGliding = playerController.isGliding,
             isFreefalling = playerController.isFreefalling,
             windForceX = playerController.currentWindForceX,
-            windWarning = playerController.currentWindWarning
+            windWarning = playerController.currentWindWarning,
+            tailSwipeTimer = tailSwipeTimer,
+            tailSwipeDuration = GameConstants.TAIL_SWIPE_DURATION,
+            abilitySlots = abilitySlotSnapshots
         )
     }
 

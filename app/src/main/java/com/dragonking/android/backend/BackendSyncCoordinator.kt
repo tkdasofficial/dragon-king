@@ -1,0 +1,568 @@
+package com.dragonking.android.backend
+
+import android.content.Context
+import com.dragonking.android.entities.dragons.DragonRegistry
+import com.dragonking.android.progression.AuthProvider
+import com.dragonking.android.progression.CharacterProgressionEntry
+import com.dragonking.android.progression.GuestAccountValidator
+import com.dragonking.android.progression.LocalPlayerAccount
+import com.dragonking.android.progression.PersistedPlayerBundle
+import com.dragonking.android.progression.PlayerCatalog
+import com.dragonking.android.progression.PlayerProgressionState
+import com.dragonking.android.progression.PlayerWallet
+import com.dragonking.android.progression.localdb.BackendCacheEntity
+import com.dragonking.android.progression.localdb.DragonKingDatabase
+import com.dragonking.android.progression.localdb.PendingSyncOpEntity
+import com.dragonking.android.progression.localdb.PlayerLocalDao
+import com.dragonking.android.settings.GameSettings
+import com.dragonking.android.settings.HudElementId
+import com.dragonking.android.ui.PlayerProfileStats
+import com.dragonking.android.world.LevelRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+data class CloudSyncStatus(
+    val isConfigured: Boolean = false,
+    val isSyncing: Boolean = false,
+    val pendingQueueCount: Int = 0,
+    val lastSyncEpochMillis: Long = 0L,
+    val lastSyncMessage: String = "Offline mode"
+)
+
+data class BootstrapHydrationResult(
+    val bundle: PersistedPlayerBundle,
+    val remoteCatalog: RemoteServerCatalogSnapshot,
+    val missingAssets: List<MissingAssetReport>
+)
+
+/**
+ * Coordinates offline-first Room sync queue, local JSON bootstrap cache,
+ * server-authoritative Edge Function invocations, conflict resolution, and XP 1..100 updates.
+ */
+class BackendSyncCoordinator(
+    context: Context? = null,
+    val sessionManager: SessionManager = SessionManager(context),
+    val client: SupabaseClient = SupabaseClient(sessionManager)
+) {
+    private val dao: PlayerLocalDao? by lazy {
+        context?.applicationContext?.let { DragonKingDatabase.getInstance(it).playerLocalDao() }
+    }
+    private val queueMutex = Mutex()
+    private val memoryQueue = mutableListOf<PendingSyncOpEntity>()
+
+    suspend fun enqueueOperation(
+        endpoint: String,
+        payload: JSONObject,
+        idempotencyKey: String = UUID.randomUUID().toString()
+    ) = queueMutex.withLock {
+        val op = PendingSyncOpEntity(
+            id = UUID.randomUUID().toString(),
+            endpoint = endpoint,
+            payloadJson = payload.toString(),
+            idempotencyKey = idempotencyKey,
+            createdAtEpochMillis = System.currentTimeMillis()
+        )
+        val localDao = dao
+        if (localDao != null) {
+            withContext(Dispatchers.IO) { localDao.upsertSyncOp(op) }
+        } else {
+            memoryQueue += op
+        }
+    }
+
+    suspend fun pendingCount(): Int = queueMutex.withLock {
+        val localDao = dao
+        if (localDao != null) withContext(Dispatchers.IO) { localDao.getPendingSyncOps().size }
+        else memoryQueue.size
+    }
+
+    suspend fun flushPendingQueue(): Int = queueMutex.withLock {
+        if (!SupabaseConfig.current().isConfigured || !sessionManager.current.isSignedIn) {
+            return@withLock pendingCountUnlocked()
+        }
+        val ops = loadQueueUnlocked()
+        for (op in ops) {
+            val payload = runCatching { JSONObject(op.payloadJson) }.getOrElse { JSONObject() }
+            when (val res = client.invokeFunction(
+                functionName = op.endpoint,
+                body = payload,
+                idempotencyKey = op.idempotencyKey
+            )) {
+                is BackendResult.Success -> removeOpUnlocked(op.id)
+                is BackendResult.Error -> {
+                    if (!res.isNetworkError && res.httpStatus in 400..499 && res.httpStatus != 401 && res.httpStatus != 429) {
+                        // Permanent client/conflict rejection (e.g. already claimed idempotently or invalid payload)
+                        removeOpUnlocked(op.id)
+                    } else {
+                        val updated = op.copy(
+                            attemptCount = op.attemptCount + 1,
+                            lastAttemptEpochMillis = System.currentTimeMillis(),
+                            lastError = res.message
+                        )
+                        upsertOpUnlocked(updated)
+                        if (res.isNetworkError) break
+                    }
+                }
+            }
+        }
+        pendingCountUnlocked()
+    }
+
+    suspend fun fetchBootstrap(
+        currentBundle: PersistedPlayerBundle,
+        deviceId: String,
+        appVersion: String
+    ): BackendResult<BootstrapHydrationResult> {
+        // Flush any queued offline mutations first so server bootstrap includes them
+        flushPendingQueue()
+
+        val body = JSONObject().apply {
+            if (currentBundle.account.hasValidAccount) {
+                put("username", currentBundle.account.username)
+                put("age", currentBundle.account.age)
+                put("account_type", currentBundle.account.authProvider.name.lowercase())
+            }
+            put("device_id", deviceId)
+            put("app_version", appVersion)
+        }
+
+        return when (val res = client.invokeFunction("get-player-bootstrap", body)) {
+            is BackendResult.Success -> {
+                cacheJson(CACHE_KEY_BOOTSTRAP, res.data)
+                BackendResult.Success(hydrateFromBootstrapJson(res.data, currentBundle))
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun loadCachedBootstrap(currentBundle: PersistedPlayerBundle): BootstrapHydrationResult? {
+        val localDao = dao ?: return null
+        val cached = withContext(Dispatchers.IO) { localDao.getCacheEntry(CACHE_KEY_BOOTSTRAP) } ?: return null
+        val json = runCatching { JSONObject(cached.jsonPayload) }.getOrNull() ?: return null
+        return hydrateFromBootstrapJson(json, currentBundle)
+    }
+
+    suspend fun syncLevelCompletion(
+        levelId: String,
+        starsEarned: Int,
+        heartsRemaining: Int,
+        coinsCollected: Int,
+        enemiesDefeated: Int,
+        bossDefeated: Boolean,
+        cratesBurned: Int,
+        braziersLit: Int,
+        runDurationSeconds: Float
+    ): BackendResult<JSONObject> {
+        val idempKey = UUID.randomUUID().toString()
+        val payload = JSONObject().apply {
+            put("level_id", levelId)
+            put("stars_earned", starsEarned.coerceIn(1, 3))
+            put("hearts_remaining", heartsRemaining.coerceAtLeast(0))
+            put("coins_collected", coinsCollected.coerceAtLeast(0))
+            put("enemies_defeated", enemiesDefeated.coerceAtLeast(0))
+            put("boss_defeated", bossDefeated)
+            put("crates_burned", cratesBurned.coerceAtLeast(0))
+            put("braziers_lit", braziersLit.coerceAtLeast(0))
+            put("run_duration_seconds", runDurationSeconds.toInt().coerceAtLeast(5))
+            put("idempotency_key", idempKey)
+        }
+
+        val res = client.invokeFunction("complete-level", payload, idempotencyKey = idempKey)
+        if (res is BackendResult.Error && (res.isNetworkError || res.code == "SUPABASE_NOT_CONFIGURED")) {
+            enqueueOperation("complete-level", payload, idempKey)
+        }
+        return res
+    }
+
+    suspend fun syncPlayerSettings(settings: GameSettings): BackendResult<JSONObject> {
+        val body = JSONObject().apply {
+            put("settings", JSONObject().apply {
+                put("movement_control_mode", settings.controls.controlMode.name)
+                put("joystick_mode", settings.controls.joystickMode.name)
+                put("jump_control_mode", settings.controls.jumpInputMode.name)
+                put("view_distance", settings.controls.viewDistance.virtualHeight)
+                put("control_opacity", settings.controls.controlOpacity)
+                put("graphics_quality", settings.graphics.quality.name)
+                put("target_fps", settings.graphics.targetFps.fps)
+                put("shadows_enabled", settings.graphics.shadowsEnabled)
+                put("dynamic_resolution", settings.graphics.dynamicResolutionEnabled)
+                put("auto_fps_fallback", settings.graphics.autoFpsFallbackEnabled)
+                put("fps_overlay", settings.graphics.showPerformanceOverlay)
+                put("sound_settings_json", JSONObject().apply {
+                    put("master_enabled", settings.sound.masterEnabled)
+                    put("master_volume", settings.sound.masterVolume)
+                })
+                put("vibration_settings_json", JSONObject().apply {
+                    put("master_enabled", settings.vibration.masterEnabled)
+                    put("intensity", settings.vibration.intensity)
+                })
+            })
+            val hudArr = JSONArray()
+            HudElementId.entries.forEach { elemId ->
+                val tf = settings.controls.hudLayout.get(elemId)
+                hudArr.put(JSONObject().apply {
+                    put("element_id", elemId.name)
+                    put("offset_x_dp", tf.offsetXFraction)
+                    put("offset_y_dp", tf.offsetYFraction)
+                    put("scale", tf.scale)
+                    put("alpha", tf.alpha)
+                })
+            }
+            put("hud_elements", hudArr)
+        }
+        val res = client.invokeFunction("update-player-settings", body)
+        if (res is BackendResult.Error && res.isNetworkError) {
+            enqueueOperation("update-player-settings", body)
+        }
+        return res
+    }
+
+    suspend fun syncEquipmentOrStage(
+        selectedLevelId: String? = null,
+        equippedCharacterId: String? = null,
+        toggleEquipItemId: String? = null
+    ): BackendResult<JSONObject> {
+        val body = JSONObject().apply {
+            if (selectedLevelId != null) put("selected_level_id", selectedLevelId)
+            if (equippedCharacterId != null) put("equipped_character_id", equippedCharacterId)
+            if (toggleEquipItemId != null) put("toggle_equip_item_id", toggleEquipItemId)
+        }
+        val res = client.invokeFunction("sync-player-data", body)
+        if (res is BackendResult.Error && res.isNetworkError) {
+            enqueueOperation("sync-player-data", body)
+        }
+        return res
+    }
+
+    suspend fun purchaseStoreOffer(offerId: String): BackendResult<JSONObject> {
+        val idemp = UUID.randomUUID().toString()
+        val body = JSONObject().put("offer_id", offerId).put("quantity", 1).put("idempotency_key", idemp)
+        return client.invokeFunction("purchase-store-item", body, idempotencyKey = idemp)
+    }
+
+    suspend fun performRoyaleSpin(royaleId: String, spinCount: Int): BackendResult<JSONObject> {
+        val idemp = UUID.randomUUID().toString()
+        val body = JSONObject()
+            .put("royale_id", royaleId)
+            .put("spin_count", spinCount)
+            .put("idempotency_key", idemp)
+        return client.invokeFunction("perform-royale-spin", body, idempotencyKey = idemp)
+    }
+
+    suspend fun claimPassTier(seasonId: String, tierNumber: Int, track: String): BackendResult<JSONObject> {
+        val idemp = "pass:$seasonId:$tierNumber:$track"
+        val body = JSONObject()
+            .put("action", "CLAIM_TIER")
+            .put("season_id", seasonId)
+            .put("tier_number", tierNumber)
+            .put("track", track)
+            .put("idempotency_key", idemp)
+        return client.invokeFunction("claim-pass-reward", body, idempotencyKey = idemp)
+    }
+
+    suspend fun unlockPremiumPass(seasonId: String): BackendResult<JSONObject> {
+        val idemp = "pass_unlock:$seasonId:${UUID.randomUUID()}"
+        val body = JSONObject()
+            .put("action", "UNLOCK_PREMIUM")
+            .put("season_id", seasonId)
+            .put("idempotency_key", idemp)
+        return client.invokeFunction("claim-pass-reward", body, idempotencyKey = idemp)
+    }
+
+    suspend fun claimAchievement(achievementId: String): BackendResult<JSONObject> {
+        val idemp = "ach:$achievementId"
+        val body = JSONObject()
+            .put("reward_source", "ACHIEVEMENT")
+            .put("target_id", achievementId)
+            .put("idempotency_key", idemp)
+        return client.invokeFunction("claim-reward", body, idempotencyKey = idemp)
+    }
+
+    suspend fun fetchLeaderboard(leaderboardId: String = "lb_total_xp"): BackendResult<List<LeaderboardEntryViewModel>> {
+        return when (val res = client.invokeFunction(
+            functionName = "get-leaderboard",
+            method = "GET",
+            queryParams = mapOf("leaderboard_id" to leaderboardId, "limit" to "25"),
+            requireAuth = false
+        )) {
+            is BackendResult.Success -> BackendResult.Success(BackendJsonParsers.parseLeaderboardEntries(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun submitSupportTicket(category: String, subject: String, description: String): BackendResult<SupportTicketViewModel> {
+        val body = JSONObject()
+            .put("category", category)
+            .put("subject", subject)
+            .put("description", description)
+        return when (val res = client.invokeFunction("support-tickets", body)) {
+            is BackendResult.Success -> {
+                val t = res.data.optJSONObject("ticket") ?: JSONObject()
+                BackendResult.Success(
+                    SupportTicketViewModel(
+                        id = t.optString("id"),
+                        category = t.optString("category", category),
+                        subject = t.optString("subject", subject),
+                        description = t.optString("description", description),
+                        status = t.optString("status", "OPEN"),
+                        createdAt = t.optString("created_at"),
+                        latestReply = null
+                    )
+                )
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    fun hydrateFromBootstrapJson(
+        root: JSONObject,
+        currentBundle: PersistedPlayerBundle
+    ): BootstrapHydrationResult {
+        val profileObj = root.optJSONObject("profile")
+        val walletObj = root.optJSONObject("wallet")
+        val xpObj = root.optJSONObject("xp")
+        val progressObj = root.optJSONObject("progress")
+        val levelProgArr = root.optJSONArray("level_progress")
+        val inventoryArr = root.optJSONArray("inventory")
+        val equipObj = root.optJSONObject("equipment")
+        val catalogsObj = root.optJSONObject("catalogs")
+
+        val accountTypeStr = profileObj?.optString("account_type", "guest")?.uppercase() ?: "GUEST"
+        val authProvider = when (accountTypeStr) {
+            "GOOGLE" -> AuthProvider.GOOGLE
+            "HEAVEN" -> AuthProvider.EMAIL
+            else -> if (currentBundle.account.hasValidAccount) currentBundle.account.authProvider else AuthProvider.GUEST
+        }
+
+        val resolvedUsername = profileObj?.optString("username")
+            ?.takeIf { it.isNotBlank() }
+            ?: currentBundle.account.username.ifBlank { "DragonHero" }
+        val resolvedUid = profileObj?.optString("player_uid")
+            ?.takeIf { it.isNotBlank() }
+            ?: currentBundle.account.playerId.ifBlank { GuestAccountValidator.generateStablePlayerId() }
+        val resolvedAge = profileObj?.let { if (it.isNull("age")) currentBundle.account.age else it.optInt("age", 18) }
+            ?: currentBundle.account.age
+
+        val totalXp = xpObj?.optLong("total_xp", 0L) ?: 0L
+        val xpBreakdown = PlayerXpCalculator.computeBreakdown(totalXp)
+
+        val unlockedSet = currentBundle.unlockedLevelIds.toMutableSet()
+        val starsMap = currentBundle.bestStarsByLevel.toMutableMap()
+        if (levelProgArr != null) {
+            for (i in 0 until levelProgArr.length()) {
+                val lp = levelProgArr.optJSONObject(i) ?: continue
+                val lvlId = lp.optString("level_id")
+                if (lvlId.isNotBlank() && lp.optBoolean("unlocked", false)) {
+                    unlockedSet += lvlId
+                }
+                val stars = lp.optInt("best_stars", 0).coerceIn(0, 3)
+                if (stars > 0) {
+                    starsMap[lvlId] = maxOf(starsMap[lvlId] ?: 0, stars)
+                }
+            }
+        }
+        unlockedSet += LevelRegistry.defaultLevel.config.id
+
+        val serverOwnedIds = currentBundle.progression.ownedItemIds.toMutableSet()
+        var equippedCosmetic = currentBundle.progression.equippedCosmeticId
+        if (inventoryArr != null) {
+            for (i in 0 until inventoryArr.length()) {
+                val inv = inventoryArr.optJSONObject(i) ?: continue
+                val itemId = inv.optString("item_id")
+                if (itemId.isNotBlank() && inv.optInt("quantity", 0) > 0) {
+                    val resolvedAsset = ApkAssetRegistry.resolveCosmeticOrSkin(itemId)
+                    serverOwnedIds += itemId
+                    if (resolvedAsset.cosmeticAppearanceId != null) {
+                        serverOwnedIds += resolvedAsset.cosmeticAppearanceId
+                    }
+                    if (inv.optBoolean("is_equipped", false)) {
+                        equippedCosmetic = resolvedAsset.cosmeticAppearanceId ?: itemId
+                    }
+                }
+            }
+        }
+
+        val equippedCharId = equipObj?.optString("equipped_character_id")
+            ?.takeIf { it.isNotBlank() && ApkAssetRegistry.resolveCharacter(it).isAvailableInApk }
+            ?: DragonRegistry.RED_DRAGON.id
+
+        val itemPairs = buildList {
+            val itemsArr = catalogsObj?.optJSONArray("items")
+            if (itemsArr != null) {
+                for (i in 0 until itemsArr.length()) {
+                    val it = itemsArr.optJSONObject(i) ?: continue
+                    add(it.optString("id") to it.optString("apk_asset_key"))
+                }
+            }
+        }
+        val levelIds = buildList {
+            val lvlsArr = catalogsObj?.optJSONArray("levels")
+            if (lvlsArr != null) {
+                for (i in 0 until lvlsArr.length()) {
+                    val l = lvlsArr.optJSONObject(i) ?: continue
+                    if (l.optBoolean("is_released", true)) {
+                        add(l.optString("id"))
+                    }
+                }
+            }
+        }
+        val missingAssets = ApkAssetRegistry.auditCatalogBindings(itemPairs, levelIds)
+
+        val updatedBundle = currentBundle.copy(
+            progression = currentBundle.progression.copy(
+                wallet = PlayerWallet(
+                    coins = walletObj?.optInt("coins", currentBundle.progression.wallet.coins)
+                        ?: currentBundle.progression.wallet.coins,
+                    gems = walletObj?.optInt("gems", currentBundle.progression.wallet.gems)
+                        ?: currentBundle.progression.wallet.gems
+                ),
+                equippedCharacterId = equippedCharId,
+                characters = mapOf(
+                    DragonRegistry.RED_DRAGON.id to CharacterProgressionEntry(
+                        characterId = DragonRegistry.RED_DRAGON.id,
+                        level = currentBundle.progression.characterLevel(DragonRegistry.RED_DRAGON.id),
+                        owned = true
+                    )
+                ),
+                ownedItemIds = serverOwnedIds + setOf(
+                    PlayerCatalog.CHAR_RED_DRAGON_ITEM_ID,
+                    PlayerCatalog.COSMETIC_CLASSIC_SCALES
+                ),
+                equippedCosmeticId = equippedCosmetic,
+                dailyLoginStreak = progressObj?.optInt("daily_login_streak", currentBundle.progression.dailyLoginStreak)
+                    ?: currentBundle.progression.dailyLoginStreak
+            ),
+            profileStats = PlayerProfileStats(
+                playerId = resolvedUid,
+                accountLevel = xpBreakdown.accountLevel,
+                currentXp = xpBreakdown.currentLevelXp,
+                nextLevelXp = xpBreakdown.xpToNextLevel.coerceAtLeast(1),
+                totalPlayTimeSeconds = (progressObj?.optDouble("total_play_time_seconds", 0.0)?.toFloat()
+                    ?: currentBundle.profileStats.totalPlayTimeSeconds),
+                totalCoinsCollected = maxOf(
+                    currentBundle.profileStats.totalCoinsCollected,
+                    progressObj?.optInt("total_coins_collected", 0) ?: 0
+                ),
+                totalEnemiesDefeated = maxOf(
+                    currentBundle.profileStats.totalEnemiesDefeated,
+                    progressObj?.optInt("total_enemies_defeated", 0) ?: 0
+                ),
+                totalCratesBurned = maxOf(
+                    currentBundle.profileStats.totalCratesBurned,
+                    progressObj?.optInt("total_crates_burned", 0) ?: 0
+                ),
+                totalBraziersLit = maxOf(
+                    currentBundle.profileStats.totalBraziersLit,
+                    progressObj?.optInt("total_braziers_lit", 0) ?: 0
+                ),
+                totalLevelClears = maxOf(
+                    currentBundle.profileStats.totalLevelClears,
+                    progressObj?.optInt("total_clears", 0) ?: 0
+                )
+            ),
+            bestStarsByLevel = starsMap,
+            unlockedLevelIds = unlockedSet,
+            account = LocalPlayerAccount(
+                playerId = resolvedUid,
+                username = resolvedUsername,
+                age = resolvedAge.coerceIn(GuestAccountValidator.MIN_AGE, GuestAccountValidator.MAX_AGE),
+                accountCreated = true,
+                authProvider = authProvider,
+                createdAtEpochMillis = currentBundle.account.createdAtEpochMillis
+                    .takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+        )
+
+        val storeOffers = BackendJsonParsers.parseStoreOffers(catalogsObj?.optJSONArray("store_offers"))
+            .ifEmpty { RemoteServerCatalogSnapshot.defaultStoreOffers() }
+        val royaleConfig = BackendJsonParsers.parseRoyaleConfig(catalogsObj?.optJSONArray("royale_configs"))
+            ?: RemoteServerCatalogSnapshot.defaultRoyaleConfig()
+        val royalePool = BackendJsonParsers.parseRoyalePool(catalogsObj?.optJSONArray("royale_pools"))
+            .ifEmpty { RemoteServerCatalogSnapshot.defaultRoyalePool() }
+        val dragonPass = BackendJsonParsers.parseDragonPass(root.optJSONObject("dragon_pass"))
+            ?: RemoteServerCatalogSnapshot.defaultDragonPass()
+        val achievements = BackendJsonParsers.parseAchievements(root.optJSONObject("achievements"))
+        val xpRules = PlayerXpCalculator.parseRules(catalogsObj?.optJSONArray("xp_rules"))
+
+        val flagsMap = buildMap {
+            val flagsArr = root.optJSONArray("feature_flags")
+            if (flagsArr != null) {
+                for (i in 0 until flagsArr.length()) {
+                    val f = flagsArr.optJSONObject(i) ?: continue
+                    put(f.optString("key"), f.optBoolean("enabled", true))
+                }
+            }
+        }
+
+        val remoteCatalog = RemoteServerCatalogSnapshot(
+            xpRules = xpRules,
+            storeOffers = storeOffers,
+            royaleConfig = royaleConfig,
+            royalePool = royalePool,
+            dragonPass = dragonPass,
+            achievements = achievements,
+            featureFlags = flagsMap,
+            missingAssetReports = missingAssets,
+            lastSyncedLabel = "Synced"
+        )
+
+        return BootstrapHydrationResult(
+            bundle = updatedBundle,
+            remoteCatalog = remoteCatalog,
+            missingAssets = missingAssets
+        )
+    }
+
+    private suspend fun cacheJson(key: String, json: JSONObject) {
+        val localDao = dao ?: return
+        withContext(Dispatchers.IO) {
+            localDao.upsertCacheEntry(
+                BackendCacheEntity(
+                    cacheKey = key,
+                    jsonPayload = json.toString(),
+                    updatedAtEpochMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private suspend fun loadQueueUnlocked(): List<PendingSyncOpEntity> {
+        val localDao = dao
+        return if (localDao != null) withContext(Dispatchers.IO) { localDao.getPendingSyncOps() }
+        else memoryQueue.toList()
+    }
+
+    private suspend fun upsertOpUnlocked(op: PendingSyncOpEntity) {
+        val localDao = dao
+        if (localDao != null) {
+            withContext(Dispatchers.IO) { localDao.upsertSyncOp(op) }
+        } else {
+            val idx = memoryQueue.indexOfFirst { it.id == op.id }
+            if (idx >= 0) memoryQueue[idx] = op else memoryQueue += op
+        }
+    }
+
+    private suspend fun removeOpUnlocked(id: String) {
+        val localDao = dao
+        if (localDao != null) {
+            withContext(Dispatchers.IO) { localDao.deleteSyncOp(id) }
+        } else {
+            memoryQueue.removeAll { it.id == id }
+        }
+    }
+
+    private suspend fun pendingCountUnlocked(): Int {
+        val localDao = dao
+        return if (localDao != null) withContext(Dispatchers.IO) { localDao.getPendingSyncOps().size }
+        else memoryQueue.size
+    }
+
+    companion object {
+        private const val CACHE_KEY_BOOTSTRAP = "player_bootstrap_v1"
+    }
+}

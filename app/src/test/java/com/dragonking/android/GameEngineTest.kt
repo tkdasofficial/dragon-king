@@ -661,7 +661,7 @@ class GameEngineTest {
         assertEquals(null, vm.engine.vorakBoss)
         assertEquals(4, vm.engine.eliteEnemies.size)
 
-        // Defeat all 4 Elite Enemies so Level 4 Golden Gate unlocks, clear Level 4, and verify fallback notice when no Level 5 exists
+        // Defeat all 4 Elite Enemies so Level 4 Golden Gate unlocks, clear Level 4, and advance to Level 5
         vm.engine.eliteEnemies.forEach { elite ->
             while (elite.alive) {
                 elite.hitInvulnTimer = 0f
@@ -675,6 +675,27 @@ class GameEngineTest {
             vm.tick(GameConstants.FIXED_DT)
         }
         assertTrue("Should clear Level 4", vm.hudState.value.levelCleared)
+        vm.playNextLevel()
+        assertEquals("level-5", vm.engine.currentLevel.config.id)
+        assertEquals("level-5", vm.selectedLevelId.value)
+        assertFalse(vm.nextLevelNotice.value)
+        assertEquals(null, vm.engine.vorakBoss)
+        assertEquals(3, vm.engine.eliteEnemies.size)
+
+        // Defeat all 3 Elite Enemies so Level 5 Golden Gate unlocks, clear Level 5, and verify fallback notice after final level
+        vm.engine.eliteEnemies.forEach { elite ->
+            while (elite.alive) {
+                elite.hitInvulnTimer = 0f
+                com.dragonking.android.entities.enemies.eliteenemy.EliteEnemyAi.applyDamage(elite, 20, 1f)
+            }
+        }
+        vm.engine.grid[61][4] = TileType.GOAL
+        vm.touchRight = true
+        guard = 0
+        while (!vm.hudState.value.levelCleared && guard++ < 120) {
+            vm.tick(GameConstants.FIXED_DT)
+        }
+        assertTrue("Should clear Level 5", vm.hudState.value.levelCleared)
         vm.playNextLevel()
         assertTrue("Next button should show fallback notice when no next level exists", vm.nextLevelNotice.value)
 
@@ -899,11 +920,12 @@ class GameEngineTest {
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)
         assertEquals(GamePlayMode.RANK, vm.selectedMode.value)
         assertEquals("level-1", vm.selectedLevelId.value)
-        assertEquals(4, LevelRegistry.all.size)
+        assertEquals(5, LevelRegistry.all.size)
         assertEquals("level-1", LevelRegistry.all.first().config.id)
         assertEquals("level-2", LevelRegistry.all[1].config.id)
         assertEquals("level-3", LevelRegistry.all[2].config.id)
         assertEquals("level-4", LevelRegistry.all[3].config.id)
+        assertEquals("level-5", LevelRegistry.all[4].config.id)
 
         // Earn stars on Level 1 first to verify Mode Selection never wipes player progress
         vm.startGame()

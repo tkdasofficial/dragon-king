@@ -264,6 +264,18 @@ class PlayerDataRepository(
         }
     }
 
+    suspend fun clearAccountForSwitch() {
+        memoryBundle.value = defaultInitialBundle()
+        val localDao = dao ?: return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                dbMutex.withLock {
+                    localDao.clearPlayerSessionData()
+                }
+            }
+        }
+    }
+
     fun currentDateKey(): String = dateProvider()
 
     companion object {

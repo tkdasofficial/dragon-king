@@ -38,12 +38,28 @@ object GameConstants {
     const val COYOTE_TIME = 0.11f
     const val JUMP_BUFFER_TIME = 0.12f
 
-    // Fire Breath & Combat
+    // Fire Breath & Dragon Combat Abilities
     const val FIRE_DURATION = 0.24f
     const val FIRE_SPAWN_INTERVAL = 0.022f
     const val FIRE_RANGE_X = 64f
     const val FIRE_RANGE_Y = 20f
-    const val MAX_PARTICLES = 110
+    const val NORMAL_FIRE_COOLDOWN = 0f
+    const val NORMAL_FIRE_DAMAGE = 1
+    const val NORMAL_FIRE_HIT_INTERVAL = 0.24f
+
+    const val TAIL_SWIPE_COOLDOWN = 1.0f
+    const val TAIL_SWIPE_DURATION = 0.36f
+    const val TAIL_SWIPE_RADIUS = 38f
+    const val TAIL_SWIPE_DAMAGE = 2
+    const val TAIL_SWIPE_KNOCKBACK_MULT = 2.1f
+
+    const val FIRE_BLAST_COOLDOWN = 5.0f
+    const val FIRE_BLAST_DURATION = 0.42f
+    const val FIRE_BLAST_RANGE_X = FIRE_RANGE_X * 2f
+    const val FIRE_BLAST_DAMAGE = NORMAL_FIRE_DAMAGE * 3
+    const val FIRE_BLAST_KNOCKBACK_MULT = 1.45f
+
+    const val MAX_PARTICLES = 130
 
     const val INVULN_TIME = 1.15f
     const val MAX_HP = 3

@@ -86,13 +86,16 @@ fun LevelLoadingScreen(
     val isObsidian = state.biome == LevelBiome.OBSIDIAN_CRAGS
     val isCitadel = state.biome == LevelBiome.FORSAKEN_CITADEL
     val isAbyss = state.biome == LevelBiome.SHATTERED_ABYSS
+    val isCrucible = state.biome == LevelBiome.CINDERHEART_CRUCIBLE
     val primaryGlow = when {
+        isCrucible -> Color(0xFFFF3D1F)
         isAbyss -> Color(0xFFE61E3A)
         isObsidian -> DragonCrimson
         isCitadel -> Color(0xFF6B8FFF)
         else -> UiEmeraldLight
     }
     val secondaryGlow = when {
+        isCrucible -> Color(0xFFFF9800)
         isAbyss -> Color(0xFF7B3CE0)
         isObsidian -> DragonAmber
         isCitadel -> Color(0xFFB5CCFF)
@@ -166,6 +169,7 @@ fun LevelLoadingScreen(
                                 letterSpacing = 1.6.sp
                             ),
                             color = when {
+                                isCrucible -> Color(0xFFFF6E40)
                                 isAbyss -> Color(0xFFFF5C74)
                                 isObsidian -> UiCrimsonLight
                                 isCitadel -> Color(0xFFA8C5FF)
@@ -234,16 +238,19 @@ fun LevelLoadingScreen(
                     DragonLoadingProgressBar(
                         progress = animatedProgress,
                         accentStart = when {
+                            isCrucible -> Color(0xFFB71C1C)
                             isObsidian -> DragonCrimson
                             isCitadel -> Color(0xFF3E63B8)
                             else -> UiGoldDeep
                         },
                         accentMid = when {
+                            isCrucible -> Color(0xFFFF5722)
                             isObsidian -> DragonAmber
                             isCitadel -> Color(0xFF7CA4FF)
                             else -> UiGoldMid
                         },
                         accentEnd = when {
+                            isCrucible -> Color(0xFFFFD54F)
                             isObsidian -> DragonGold
                             isCitadel -> Color(0xFFDCEBFF)
                             else -> UiGoldLight

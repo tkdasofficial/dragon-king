@@ -437,9 +437,29 @@ enum class TargetFps(val label: String, val fps: Int) {
 
 enum class HudElementId(val displayName: String) {
     MOVE("MOVE CONTROL"),
-    FIRE("FIRE BUTTON"),
-    JUMP("JUMP BUTTON"),
-    PAUSE("PAUSE BUTTON")
+    MOVE_LEFT("MOVE LEFT"),
+    MOVE_RIGHT("MOVE RIGHT"),
+    FIRE("SLOT 1"),
+    JUMP("JUMP"),
+    PAUSE("PAUSE"),
+    ABILITY_1("SLOT 1"),
+    ABILITY_2("SLOT 2"),
+    ABILITY_3("SLOT 3"),
+    ABILITY_4("SLOT 4"),
+    ABILITY_5("SLOT 5"),
+    ABILITY_6("SLOT 6");
+
+    companion object {
+        fun forAbilitySlot(slotIndex: Int): HudElementId = when (slotIndex) {
+            0 -> ABILITY_1
+            1 -> ABILITY_2
+            2 -> ABILITY_3
+            3 -> ABILITY_4
+            4 -> ABILITY_5
+            5 -> ABILITY_6
+            else -> ABILITY_1
+        }
+    }
 }
 
 enum class SoundChannelId(val label: String, val description: String) {
@@ -492,22 +512,53 @@ data class CustomHudLayout(
     val moveControl: HudElementTransform = HudElementTransform(),
     val fireButton: HudElementTransform = HudElementTransform(),
     val jumpButton: HudElementTransform = HudElementTransform(),
-    val pauseButton: HudElementTransform = HudElementTransform()
+    val pauseButton: HudElementTransform = HudElementTransform(),
+    val moveLeftButton: HudElementTransform = HudElementTransform(),
+    val moveRightButton: HudElementTransform = HudElementTransform(),
+    val ability2Button: HudElementTransform = HudElementTransform(),
+    val ability3Button: HudElementTransform = HudElementTransform(),
+    val ability4Button: HudElementTransform = HudElementTransform(),
+    val ability5Button: HudElementTransform = HudElementTransform(),
+    val ability6Button: HudElementTransform = HudElementTransform()
 ) {
     fun get(id: HudElementId): HudElementTransform = when (id) {
         HudElementId.MOVE -> moveControl
-        HudElementId.FIRE -> fireButton
+        HudElementId.MOVE_LEFT -> moveLeftButton
+        HudElementId.MOVE_RIGHT -> moveRightButton
+        HudElementId.FIRE, HudElementId.ABILITY_1 -> fireButton
         HudElementId.JUMP -> jumpButton
         HudElementId.PAUSE -> pauseButton
+        HudElementId.ABILITY_2 -> ability2Button
+        HudElementId.ABILITY_3 -> ability3Button
+        HudElementId.ABILITY_4 -> ability4Button
+        HudElementId.ABILITY_5 -> ability5Button
+        HudElementId.ABILITY_6 -> ability6Button
+    }
+
+    fun abilitySlot(slotIndex: Int): HudElementTransform = when (slotIndex) {
+        0 -> fireButton
+        1 -> ability2Button
+        2 -> ability3Button
+        3 -> ability4Button
+        4 -> ability5Button
+        5 -> ability6Button
+        else -> fireButton
     }
 
     fun updated(id: HudElementId, transform: HudElementTransform): CustomHudLayout {
         val safe = transform.clamped()
         return when (id) {
             HudElementId.MOVE -> copy(moveControl = safe)
-            HudElementId.FIRE -> copy(fireButton = safe)
+            HudElementId.MOVE_LEFT -> copy(moveLeftButton = safe)
+            HudElementId.MOVE_RIGHT -> copy(moveRightButton = safe)
+            HudElementId.FIRE, HudElementId.ABILITY_1 -> copy(fireButton = safe)
             HudElementId.JUMP -> copy(jumpButton = safe)
             HudElementId.PAUSE -> copy(pauseButton = safe)
+            HudElementId.ABILITY_2 -> copy(ability2Button = safe)
+            HudElementId.ABILITY_3 -> copy(ability3Button = safe)
+            HudElementId.ABILITY_4 -> copy(ability4Button = safe)
+            HudElementId.ABILITY_5 -> copy(ability5Button = safe)
+            HudElementId.ABILITY_6 -> copy(ability6Button = safe)
         }
     }
 }
@@ -517,8 +568,11 @@ data class ControlsSettingsState(
     val joystickMode: JoystickMode = JoystickMode.FIXED,
     val jumpInputMode: JumpInputMode = JumpInputMode.TAP,
     val viewDistance: ViewDistance = ViewDistance.NORMAL,
-    val hudLayout: CustomHudLayout = CustomHudLayout()
-)
+    val hudLayout: CustomHudLayout = CustomHudLayout(),
+    val controlOpacity: Float = 0.85f
+) {
+    val clampedOpacity: Float get() = controlOpacity.coerceIn(0.25f, 1.0f)
+}
 
 data class GraphicsSettingsState(
     val quality: GraphicsQuality = GraphicsQuality.STANDARD,

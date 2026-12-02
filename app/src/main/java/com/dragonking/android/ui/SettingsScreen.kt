@@ -53,6 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
+import com.dragonking.android.backend.AuthSessionState
+import com.dragonking.android.backend.CloudSyncStatus
+import com.dragonking.android.backend.SupportTicketViewModel
 import com.dragonking.android.graphics.CompatibilityEvaluation
 import com.dragonking.android.graphics.CompatibilityStatus
 import com.dragonking.android.graphics.DeviceCapabilityDetector
@@ -60,6 +63,7 @@ import com.dragonking.android.graphics.DeviceCapabilityProfile
 import com.dragonking.android.graphics.DeviceTier
 import com.dragonking.android.graphics.GraphicsCompatibilityMatrix
 import com.dragonking.android.graphics.PerformanceTelemetrySnapshot
+import com.dragonking.android.progression.LocalPlayerAccount
 import com.dragonking.android.settings.AmbientOcclusionLevel
 import com.dragonking.android.settings.AnisotropicFilteringLevel
 import com.dragonking.android.settings.AntiAliasingMode
@@ -114,6 +118,7 @@ fun SettingsWindowOverlay(
     onJoystickModeChange: (JoystickMode) -> Unit,
     onJumpInputModeChange: (JumpInputMode) -> Unit,
     onViewDistanceChange: (ViewDistance) -> Unit,
+    onControlOpacityChange: (Float) -> Unit = {},
     onResetControls: () -> Unit,
     onGraphicsQualityChange: (GraphicsQuality) -> Unit,
     onTargetFpsChange: (TargetFps) -> Unit,
@@ -138,13 +143,29 @@ fun SettingsWindowOverlay(
     onResetGraphicsToDefault: () -> Unit = {},
     onApplyRecommendedGraphics: () -> Unit = {},
     onRunGraphicsBenchmark: () -> Unit = {},
+    playerAccount: LocalPlayerAccount = LocalPlayerAccount(),
+    authSession: AuthSessionState = AuthSessionState(),
+    cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
+    authBusy: Boolean = false,
+    authErrorMessage: String? = null,
+    authStatusMessage: String? = null,
+    supportTickets: List<SupportTicketViewModel> = emptyList(),
+    onManualCloudSync: () -> Unit = {},
+    onLinkGuestToHeaven: (String, String) -> Unit = { _, _ -> },
+    onSubmitSupportTicket: (String, String, String) -> Unit = { _, _, _ -> },
+    onSwitchOrSignOut: () -> Unit = {},
+    onClearAuthFeedback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
     var pendingWarningGraphics by remember { mutableStateOf<Pair<GraphicsSettingsState, CompatibilityEvaluation>?>(null) }
+    var showAccountDialog by remember { mutableStateOf(false) }
+    var showSupportDialog by remember { mutableStateOf(false) }
 
     BackHandler {
         when {
+            showSupportDialog -> showSupportDialog = false
+            showAccountDialog -> showAccountDialog = false
             pendingWarningGraphics != null -> pendingWarningGraphics = null
             showResetConfirm -> showResetConfirm = false
             else -> onClose()
@@ -244,6 +265,18 @@ fun SettingsWindowOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            SettingsCompactActionButton(
+                                label = "ACCOUNT",
+                                accentColor = DragonGold,
+                                borderColor = UiBorderGold,
+                                minWidth = 82.dp,
+                                fontSize = 10.sp,
+                                tag = "settings_account_button",
+                                onClick = {
+                                    onClearAuthFeedback()
+                                    showAccountDialog = true
+                                }
+                            )
                             Text(
                                 text = stringResource(R.string.settings_title),
                                 style = MaterialTheme.typography.labelLarge.copy(
@@ -288,6 +321,7 @@ fun SettingsWindowOverlay(
                                 onJoystickModeChange = onJoystickModeChange,
                                 onJumpInputModeChange = onJumpInputModeChange,
                                 onViewDistanceChange = onViewDistanceChange,
+                                onControlOpacityChange = onControlOpacityChange,
                                 onOpenHudEditor = onOpenHudEditor,
                                 onRequestReset = { showResetConfirm = true }
                             )
@@ -365,6 +399,46 @@ fun SettingsWindowOverlay(
                 modifier = Modifier.fillMaxSize()
             )
         }
+
+        if (showAccountDialog) {
+            AccountAndCloudSyncDialog(
+                account = playerAccount,
+                session = authSession,
+                syncStatus = cloudSyncStatus,
+                busy = authBusy,
+                errorMessage = authErrorMessage,
+                statusMessage = authStatusMessage,
+                onManualSync = onManualCloudSync,
+                onLinkGuestToHeaven = onLinkGuestToHeaven,
+                onOpenSupport = {
+                    showAccountDialog = false
+                    onClearAuthFeedback()
+                    showSupportDialog = true
+                },
+                onSwitchOrSignOut = {
+                    showAccountDialog = false
+                    onSwitchOrSignOut()
+                },
+                onDismiss = {
+                    onClearAuthFeedback()
+                    showAccountDialog = false
+                }
+            )
+        }
+
+        if (showSupportDialog) {
+            SupportTicketFormDialog(
+                tickets = supportTickets,
+                busy = authBusy,
+                errorMessage = authErrorMessage,
+                statusMessage = authStatusMessage,
+                onSubmitTicket = onSubmitSupportTicket,
+                onDismiss = {
+                    onClearAuthFeedback()
+                    showSupportDialog = false
+                }
+            )
+        }
     }
 }
 
@@ -375,6 +449,7 @@ private fun ControlsSettingsPage(
     onJoystickModeChange: (JoystickMode) -> Unit,
     onJumpInputModeChange: (JumpInputMode) -> Unit,
     onViewDistanceChange: (ViewDistance) -> Unit,
+    onControlOpacityChange: (Float) -> Unit,
     onOpenHudEditor: () -> Unit,
     onRequestReset: () -> Unit
 ) {
@@ -440,6 +515,20 @@ private fun ControlsSettingsPage(
                 labelOf = { it.label },
                 tagOf = { "ctrl_view_${it.name.lowercase()}" },
                 onSelect = onViewDistanceChange
+            )
+        }
+
+        SettingsRowContainer(
+            label = stringResource(R.string.settings_controls_opacity_label)
+        ) {
+            SettingsSliderControl(
+                value = (state.clampedOpacity * 100f).roundToInt(),
+                minValue = 25,
+                maxValue = 100,
+                step = 5,
+                valueSuffix = "%",
+                onValueChange = { pct -> onControlOpacityChange(pct / 100f) },
+                tagPrefix = "ctrl_opacity"
             )
         }
 

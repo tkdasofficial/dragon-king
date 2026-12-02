@@ -1,5 +1,6 @@
 package com.dragonking.android.core
 
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
@@ -267,7 +268,8 @@ class PressurePlate(
     val targetDoorIds: List<Int> = emptyList(),
     val targetCrusherIds: List<Int> = emptyList(),
     val targetBladeIds: List<Int> = emptyList(),
-    val retriggerCooldownSec: Float = 2.0f
+    val retriggerCooldownSec: Float = 2.0f,
+    val detectsEnemies: Boolean = false
 ) {
     var pressed: Boolean = false
         private set
@@ -395,7 +397,8 @@ class TrapMechanismCoordinator {
         onHazardHit: () -> Unit,
         onShake: (Float) -> Unit,
         onBurst: (Float, Float, ParticleKind, Int) -> Unit,
-        onTrapTriggered: (Int) -> Unit
+        onTrapTriggered: (Int) -> Unit,
+        enemies: List<BasicEnemy> = emptyList()
     ) {
         val ts = GameConstants.TILE_SIZE.toFloat()
         val dLeft = dragonX + 1.2f
@@ -409,8 +412,22 @@ class TrapMechanismCoordinator {
             plate.stepCooldown(dt)
             val px = plate.col * ts
             val py = plate.row * ts
-            val overlaps = dRight > px && dLeft < px + ts &&
+            var overlaps = dRight > px && dLeft < px + ts &&
                 dBottom >= py + ts - 6f && dTop < py + ts + 2f
+            if (!overlaps && plate.detectsEnemies) {
+                for (j in enemies.indices) {
+                    val e = enemies[j]
+                    if (e.isPermanentlyDead) continue
+                    val eRight = e.x + e.width
+                    val eBottom = e.y + e.height
+                    if (eRight > px && e.x < px + ts &&
+                        eBottom >= py + ts - 6f && e.y < py + ts + 2f
+                    ) {
+                        overlaps = true
+                        break
+                    }
+                }
+            }
             if (overlaps && plate.tryActivate()) {
                 for (doorId in plate.targetDoorIds) {
                     for (j in timedDoors.indices) {

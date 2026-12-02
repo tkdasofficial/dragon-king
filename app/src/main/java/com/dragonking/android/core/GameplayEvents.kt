@@ -27,6 +27,8 @@ sealed interface GameplayEvent {
     data class PlayerJumped(val jumpNumber: Int) : GameplayEvent
     data object PlayerLanded : GameplayEvent
     data object PlayerFired : GameplayEvent
+    data object PlayerTailSwiped : GameplayEvent
+    data object PlayerFireBlasted : GameplayEvent
     data class PlayerDamaged(val remainingHp: Int, val fellInPit: Boolean) : GameplayEvent
     data object PlayerDefeated : GameplayEvent
     data class PlayerRespawned(val spawnX: Float, val spawnY: Float) : GameplayEvent

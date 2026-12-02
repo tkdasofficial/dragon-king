@@ -88,6 +88,25 @@ data class KnownUsernameEntity(
     @PrimaryKey val normalizedUsername: String
 )
 
+@Entity(tableName = "pending_sync_ops")
+data class PendingSyncOpEntity(
+    @PrimaryKey val id: String,
+    val endpoint: String,
+    val payloadJson: String,
+    val idempotencyKey: String,
+    val createdAtEpochMillis: Long,
+    val attemptCount: Int = 0,
+    val lastAttemptEpochMillis: Long = 0L,
+    val lastError: String? = null
+)
+
+@Entity(tableName = "backend_cache")
+data class BackendCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val jsonPayload: String,
+    val updatedAtEpochMillis: Long
+)
+
 internal object LocalDbMapper {
     private const val SET_SEP = "\n"
 

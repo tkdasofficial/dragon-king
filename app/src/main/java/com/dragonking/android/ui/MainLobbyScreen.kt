@@ -58,6 +58,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
+import com.dragonking.android.backend.RemoteServerCatalogSnapshot
+import com.dragonking.android.backend.RoyaleSpinOutcome
+import com.dragonking.android.progression.PlayerWallet
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
@@ -120,6 +123,19 @@ fun MainLobbyOverlay(
     onDragonDragStart: () -> Unit = {},
     onDragonDrag: (Float) -> Unit = {},
     onDragonDragEnd: () -> Unit = {},
+    wallet: PlayerWallet = PlayerWallet(coins = walletCoins, gems = walletGems),
+    ownedItemIds: Set<String> = emptySet(),
+    equippedCosmeticId: String? = null,
+    remoteCatalog: RemoteServerCatalogSnapshot = RemoteServerCatalogSnapshot(),
+    royalePityCount: Int = 0,
+    royaleLastOutcome: RoyaleSpinOutcome? = null,
+    liveOpsFeedback: String? = null,
+    onClearLiveOpsFeedback: () -> Unit = {},
+    onClearRoyaleOutcome: () -> Unit = {},
+    onPurchaseStoreOffer: (String) -> Unit = {},
+    onSpinRoyale: (Int) -> Unit = {},
+    onClaimPassTier: (Int, String) -> Unit = { _, _ -> },
+    onUnlockPassPremium: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = activePlaceholder != null && !settingsOpen) {
@@ -288,12 +304,62 @@ fun MainLobbyOverlay(
                         enter = scaleIn(initialScale = 0.94f, animationSpec = tween(160)) + fadeIn(tween(160)),
                         exit = scaleOut(targetScale = 0.94f, animationSpec = tween(120)) + fadeOut(tween(120))
                     ) {
-                        LobbyPlaceholderDialog(
-                            section = section,
-                            soundEnabled = soundEnabled,
-                            onToggleSound = onToggleSound,
-                            onDismiss = onDismissPlaceholder
-                        )
+                        when (section) {
+                            LobbyPlaceholderSection.STORE -> StoreCatalogDialog(
+                                wallet = wallet,
+                                ownedItemIds = ownedItemIds,
+                                equippedCosmeticId = equippedCosmeticId,
+                                catalog = remoteCatalog,
+                                feedbackMessage = liveOpsFeedback,
+                                onClearFeedback = onClearLiveOpsFeedback,
+                                onBuyOrEquip = onPurchaseStoreOffer,
+                                onDismiss = onDismissPlaceholder
+                            )
+                            LobbyPlaceholderSection.LUCK_ROYAL -> LuckRoyaleDialog(
+                                wallet = wallet,
+                                catalog = remoteCatalog,
+                                pityCount = royalePityCount,
+                                lastOutcome = royaleLastOutcome,
+                                feedbackMessage = liveOpsFeedback,
+                                onClearOutcome = {
+                                    onClearLiveOpsFeedback()
+                                    onClearRoyaleOutcome()
+                                },
+                                onSpin = onSpinRoyale,
+                                onDismiss = onDismissPlaceholder
+                            )
+                            LobbyPlaceholderSection.DRAGON_PASS -> DragonPassDialog(
+                                wallet = wallet,
+                                catalog = remoteCatalog,
+                                feedbackMessage = liveOpsFeedback,
+                                onClaimTier = onClaimPassTier,
+                                onUnlockPremium = onUnlockPassPremium,
+                                onDismiss = {
+                                    onClearLiveOpsFeedback()
+                                    onDismissPlaceholder()
+                                }
+                            )
+                            LobbyPlaceholderSection.COINS,
+                            LobbyPlaceholderSection.GEMS -> CurrencyOverviewDialog(
+                                isGems = section == LobbyPlaceholderSection.GEMS,
+                                wallet = wallet,
+                                onOpenStore = {
+                                    onClearLiveOpsFeedback()
+                                    onSelectPlaceholder(LobbyPlaceholderSection.STORE)
+                                },
+                                onOpenEvents = {
+                                    onDismissPlaceholder()
+                                    onOpenEvents()
+                                },
+                                onDismiss = onDismissPlaceholder
+                            )
+                            else -> LobbyPlaceholderDialog(
+                                section = section,
+                                soundEnabled = soundEnabled,
+                                onToggleSound = onToggleSound,
+                                onDismiss = onDismissPlaceholder
+                            )
+                        }
                     }
                 }
             }

@@ -68,6 +68,7 @@ class SettingsRepository(context: Context? = null) {
         private val JOYSTICK_MODE = stringPreferencesKey("ctrl_joystick_mode")
         private val JUMP_INPUT_MODE = stringPreferencesKey("ctrl_jump_mode")
         private val VIEW_DISTANCE = stringPreferencesKey("ctrl_view_distance")
+        private val CONTROL_OPACITY = floatPreferencesKey("ctrl_opacity")
 
         private val HUD_MOVE_OX = floatPreferencesKey("hud_move_ox")
         private val HUD_MOVE_OY = floatPreferencesKey("hud_move_oy")
@@ -88,6 +89,11 @@ class SettingsRepository(context: Context? = null) {
         private val HUD_PAUSE_OY = floatPreferencesKey("hud_pause_oy")
         private val HUD_PAUSE_SCALE = floatPreferencesKey("hud_pause_scale")
         private val HUD_PAUSE_ALPHA = floatPreferencesKey("hud_pause_alpha")
+
+        private fun hudSlotOxKey(slotName: String) = floatPreferencesKey("hud_${slotName}_ox")
+        private fun hudSlotOyKey(slotName: String) = floatPreferencesKey("hud_${slotName}_oy")
+        private fun hudSlotScaleKey(slotName: String) = floatPreferencesKey("hud_${slotName}_scale")
+        private fun hudSlotAlphaKey(slotName: String) = floatPreferencesKey("hud_${slotName}_alpha")
 
         private val GFX_QUALITY = stringPreferencesKey("gfx_quality")
         private val GFX_FPS = stringPreferencesKey("gfx_fps")
@@ -151,6 +157,14 @@ class SettingsRepository(context: Context? = null) {
                 ?: defaults.controls.jumpInputMode
             val viewDistance = prefs[VIEW_DISTANCE]?.let { runCatching { ViewDistance.valueOf(it) }.getOrNull() }
                 ?: defaults.controls.viewDistance
+            val controlOpacity = (prefs[CONTROL_OPACITY] ?: defaults.controls.controlOpacity).coerceIn(0.25f, 1.0f)
+
+            fun decodeTransform(slotName: String) = HudElementTransform(
+                offsetXFraction = prefs[hudSlotOxKey(slotName)] ?: 0f,
+                offsetYFraction = prefs[hudSlotOyKey(slotName)] ?: 0f,
+                scale = prefs[hudSlotScaleKey(slotName)] ?: 1f,
+                alpha = prefs[hudSlotAlphaKey(slotName)] ?: 1f
+            ).clamped()
 
             val hudLayout = CustomHudLayout(
                 moveControl = HudElementTransform(
@@ -176,7 +190,14 @@ class SettingsRepository(context: Context? = null) {
                     offsetYFraction = prefs[HUD_PAUSE_OY] ?: 0f,
                     scale = prefs[HUD_PAUSE_SCALE] ?: 1f,
                     alpha = prefs[HUD_PAUSE_ALPHA] ?: 1f
-                ).clamped()
+                ).clamped(),
+                moveLeftButton = decodeTransform("move_left"),
+                moveRightButton = decodeTransform("move_right"),
+                ability2Button = decodeTransform("ab2"),
+                ability3Button = decodeTransform("ab3"),
+                ability4Button = decodeTransform("ab4"),
+                ability5Button = decodeTransform("ab5"),
+                ability6Button = decodeTransform("ab6")
             )
 
             val gfxQuality = GraphicsQuality.fromStored(prefs[GFX_QUALITY]) ?: defaults.graphics.quality
@@ -280,7 +301,8 @@ class SettingsRepository(context: Context? = null) {
                     joystickMode = joystickMode,
                     jumpInputMode = jumpMode,
                     viewDistance = viewDistance,
-                    hudLayout = hudLayout
+                    hudLayout = hudLayout,
+                    controlOpacity = controlOpacity
                 ),
                 graphics = GraphicsSettingsState(
                     quality = gfxQuality,
@@ -302,6 +324,14 @@ class SettingsRepository(context: Context? = null) {
             prefs[JOYSTICK_MODE] = settings.controls.joystickMode.name
             prefs[JUMP_INPUT_MODE] = settings.controls.jumpInputMode.name
             prefs[VIEW_DISTANCE] = settings.controls.viewDistance.name
+            prefs[CONTROL_OPACITY] = settings.controls.clampedOpacity
+
+            fun encodeTransform(slotName: String, t: HudElementTransform) {
+                prefs[hudSlotOxKey(slotName)] = t.offsetXFraction
+                prefs[hudSlotOyKey(slotName)] = t.offsetYFraction
+                prefs[hudSlotScaleKey(slotName)] = t.scale
+                prefs[hudSlotAlphaKey(slotName)] = t.alpha
+            }
 
             val hud = settings.controls.hudLayout
             prefs[HUD_MOVE_OX] = hud.moveControl.offsetXFraction
@@ -323,6 +353,14 @@ class SettingsRepository(context: Context? = null) {
             prefs[HUD_PAUSE_OY] = hud.pauseButton.offsetYFraction
             prefs[HUD_PAUSE_SCALE] = hud.pauseButton.scale
             prefs[HUD_PAUSE_ALPHA] = hud.pauseButton.alpha
+
+            encodeTransform("move_left", hud.moveLeftButton)
+            encodeTransform("move_right", hud.moveRightButton)
+            encodeTransform("ab2", hud.ability2Button)
+            encodeTransform("ab3", hud.ability3Button)
+            encodeTransform("ab4", hud.ability4Button)
+            encodeTransform("ab5", hud.ability5Button)
+            encodeTransform("ab6", hud.ability6Button)
 
             prefs[GFX_QUALITY] = settings.graphics.quality.name
             prefs[GFX_FPS] = settings.graphics.targetFps.name

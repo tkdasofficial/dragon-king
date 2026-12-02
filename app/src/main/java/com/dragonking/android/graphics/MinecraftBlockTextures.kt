@@ -162,11 +162,42 @@ object MinecraftBlockTextures {
         TileType.GOAL to paletteMap.getValue(TileType.GOAL)
     )
 
+    private val cruciblePaletteMap: Map<TileType, BlockFaceColors> = mapOf(
+        TileType.GRASS_TOP to BlockFaceColors(
+            topLit = 0xFFD94C2B.toInt(),
+            topDetail = 0xFF992C1F.toInt(),
+            sideShade = 0xFF211A1D.toInt(),
+            sideDeep = 0xFF140F12.toInt()
+        ),
+        TileType.DIRT to BlockFaceColors(
+            topLit = 0xFF423638.toInt(),
+            topDetail = 0xFF302629.toInt(),
+            sideShade = 0xFF211A1D.toInt(),
+            sideDeep = 0xFF140F12.toInt()
+        ),
+        TileType.STONE to BlockFaceColors(
+            topLit = 0xFF6B6266.toInt(),
+            topDetail = 0xFF4F484D.toInt(),
+            sideShade = 0xFF342F33.toInt(),
+            sideDeep = 0xFF1F1B1E.toInt()
+        ),
+        TileType.MOSS_STONE to BlockFaceColors(
+            topLit = 0xFFFF5722.toInt(),
+            topDetail = 0xFFB8321E.toInt(),
+            sideShade = 0xFF2E2629.toInt(),
+            sideDeep = 0xFF191417.toInt()
+        ),
+        TileType.CRACKED_STONE to citadelPaletteMap.getValue(TileType.CRACKED_STONE),
+        TileType.CRATE to paletteMap.getValue(TileType.CRATE),
+        TileType.GOAL to paletteMap.getValue(TileType.GOAL)
+    )
+
     fun faceColorsFor(type: TileType, biome: LevelBiome = LevelBiome.EMERALD_FOOTHILLS): BlockFaceColors? {
         return when (biome) {
             LevelBiome.OBSIDIAN_CRAGS -> obsidianPaletteMap[type]
             LevelBiome.FORSAKEN_CITADEL -> citadelPaletteMap[type]
             LevelBiome.SHATTERED_ABYSS -> abyssPaletteMap[type]
+            LevelBiome.CINDERHEART_CRUCIBLE -> cruciblePaletteMap[type]
             LevelBiome.EMERALD_FOOTHILLS -> paletteMap[type]
         }
     }
@@ -187,6 +218,10 @@ object MinecraftBlockTextures {
     val abyssDirt: Bitmap by lazy { bakeAbyssDirt() }
     val abyssStone: Bitmap by lazy { bakeAbyssStone(crimsonVeined = false) }
     val abyssVeinStone: Bitmap by lazy { bakeAbyssStone(crimsonVeined = true) }
+    val crucibleGrassTop: Bitmap by lazy { bakeCrucibleTurfFront() }
+    val crucibleDirt: Bitmap by lazy { bakeCrucibleDirt() }
+    val crucibleStone: Bitmap by lazy { bakeCrucibleStone(emberVeined = false) }
+    val crucibleEmberStone: Bitmap by lazy { bakeCrucibleStone(emberVeined = true) }
     val crackedStone: Bitmap by lazy { bakeCrackedStone() }
     val crate: Bitmap by lazy { bakeCrate() }
     val spike: Bitmap by lazy { bakeSpike() }
@@ -964,7 +999,72 @@ object MinecraftBlockTextures {
         return createBitmap(px)
     }
 
-    const val WARMUP_STEP_COUNT = 9
+    private fun bakeCrucibleTurfFront(): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val hangDepth = 7 + (hash2d(x / 2, 0, 911) % 4)
+                val isOverhang = y <= hangDepth
+                val noise = (hash2d(x / 2, y / 2, 929) % 14) - 7
+                val base = when {
+                    y == 0 -> PixelPalette.CRUCIBLE_TURF_RIM
+                    y in 1..2 -> PixelPalette.CRUCIBLE_TURF_BRIGHT
+                    isOverhang && y == hangDepth -> PixelPalette.CRUCIBLE_TURF_DARK
+                    isOverhang -> PixelPalette.CRUCIBLE_TURF_MID
+                    y < 14 -> PixelPalette.CRUCIBLE_DIRT_HIGHLIGHT
+                    y < 24 -> PixelPalette.CRUCIBLE_DIRT_LIGHT
+                    else -> PixelPalette.CRUCIBLE_DIRT_MID
+                }
+                px[y * TEX_SIZE + x] = tint(base, noise)
+            }
+        }
+        return createBitmap(px)
+    }
+
+    private fun bakeCrucibleDirt(): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val n = hash2d(x / 2, y / 2, 947)
+                val base = when {
+                    n % 11 == 0 -> PixelPalette.CRUCIBLE_DIRT_HIGHLIGHT
+                    n % 7 == 0 -> PixelPalette.CRUCIBLE_DIRT_DARK
+                    (x + y) % 5 == 0 -> PixelPalette.CRUCIBLE_DIRT_MID
+                    else -> PixelPalette.CRUCIBLE_DIRT_LIGHT
+                }
+                px[y * TEX_SIZE + x] = tint(base, (n % 12) - 6)
+            }
+        }
+        return createBitmap(px)
+    }
+
+    private fun bakeCrucibleStone(emberVeined: Boolean): Bitmap {
+        val px = IntArray(TEX_SIZE * TEX_SIZE)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val rowIdx = y / 8
+                val rowY = y % 8
+                val stagger = if ((rowIdx and 1) == 1) 8 else 0
+                val bx = (x + stagger) % 16
+                val isMortar = rowY == 0 || bx == 0
+                val isBevel = (rowY == 1 || bx == 1) && !isMortar
+                val isDarkEdge = (rowY == 7 || bx == 15) && !isMortar
+                val vein = emberVeined && ((abs(x - y) <= 1 && (x + y) % 3 == 0) || (y in 12..14 && x in 4..10 && (x % 2 == 0)))
+                val base = when {
+                    vein -> PixelPalette.CRUCIBLE_EMBER_VEIN
+                    isMortar -> PixelPalette.CRUCIBLE_MORTAR
+                    isBevel -> PixelPalette.CRUCIBLE_STONE_HIGHLIGHT
+                    isDarkEdge -> PixelPalette.CRUCIBLE_STONE_DARK
+                    else -> PixelPalette.CRUCIBLE_STONE_MID
+                }
+                val micro = if (vein) 0 else (hash2d(x / 2, y / 2, 967) % 12) - 6
+                px[y * TEX_SIZE + x] = tint(base, micro)
+            }
+        }
+        return createBitmap(px)
+    }
+
+    const val WARMUP_STEP_COUNT = 10
 
     fun warmUpStep(stepIndex: Int) {
         runSafeTextureWarmup {
@@ -1014,6 +1114,12 @@ object MinecraftBlockTextures {
                     checkpointOn
                     goalShrine
                 }
+                9 -> {
+                    crucibleGrassTop
+                    crucibleDirt
+                    crucibleStone
+                    crucibleEmberStone
+                }
             }
         }
     }
@@ -1032,6 +1138,9 @@ object MinecraftBlockTextures {
                 }
                 LevelBiome.SHATTERED_ABYSS -> {
                     abyssGrassTop; abyssDirt; abyssStone; abyssVeinStone
+                }
+                LevelBiome.CINDERHEART_CRUCIBLE -> {
+                    crucibleGrassTop; crucibleDirt; crucibleStone; crucibleEmberStone
                 }
             }
             crackedStone; crate; spike; brazierOff; brazierOn1; brazierOn2; gem1; gem2; checkpointOff; checkpointOn; goalShrine

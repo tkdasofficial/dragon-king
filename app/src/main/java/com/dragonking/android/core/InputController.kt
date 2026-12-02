@@ -27,11 +27,15 @@ class InputController {
     @Volatile var keyFire: Boolean = false
         private set
 
+    private var touchAbilityMask: Int = 0
+    private var keyAbilityMask: Int = 0
     private var prevCombinedJumpHeld: Boolean = false
     private var prevCombinedFireHeld: Boolean = false
+    private var prevCombinedAbilityMask: Int = 0
     private var queuedJumpPress: Boolean = false
     private var queuedJumpRelease: Boolean = false
     private var queuedFirePress: Boolean = false
+    private var queuedAbilityPressMask: Int = 0
 
     fun setTouchLeft(pressed: Boolean) {
         synchronized(lock) {
@@ -53,9 +57,23 @@ class InputController {
     }
 
     fun setTouchFire(pressed: Boolean) {
+        setTouchAbility(0, pressed)
+    }
+
+    fun setTouchAbility(slotIndex: Int, pressed: Boolean) {
+        if (slotIndex !in 0 until MAX_ABILITY_SLOTS) return
         synchronized(lock) {
-            touchFire = pressed
-            syncFireEdgeLocked()
+            val bit = 1 shl slotIndex
+            touchAbilityMask = if (pressed) {
+                touchAbilityMask or bit
+            } else {
+                touchAbilityMask and bit.inv()
+            }
+            if (slotIndex == 0) {
+                touchFire = pressed
+                syncFireEdgeLocked()
+            }
+            syncAbilityEdgesLocked()
         }
     }
 
@@ -79,9 +97,23 @@ class InputController {
     }
 
     fun setKeyFire(pressed: Boolean) {
+        setKeyAbility(0, pressed)
+    }
+
+    fun setKeyAbility(slotIndex: Int, pressed: Boolean) {
+        if (slotIndex !in 0 until MAX_ABILITY_SLOTS) return
         synchronized(lock) {
-            keyFire = pressed
-            syncFireEdgeLocked()
+            val bit = 1 shl slotIndex
+            keyAbilityMask = if (pressed) {
+                keyAbilityMask or bit
+            } else {
+                keyAbilityMask and bit.inv()
+            }
+            if (slotIndex == 0) {
+                keyFire = pressed
+                syncFireEdgeLocked()
+            }
+            syncAbilityEdgesLocked()
         }
     }
 
@@ -103,21 +135,34 @@ class InputController {
         prevCombinedFireHeld = combined
     }
 
+    private fun syncAbilityEdgesLocked() {
+        val combined = touchAbilityMask or keyAbilityMask
+        val risingEdges = combined and prevCombinedAbilityMask.inv()
+        queuedAbilityPressMask = queuedAbilityPressMask or risingEdges
+        prevCombinedAbilityMask = combined
+    }
+
     /**
-     * Atomically captures current held movement/fire/jump state along with any press/release
+     * Atomically captures current held movement/ability/jump state along with any press/release
      * transitions queued since the previous tick.
      */
     fun consumeFrameInput(): InputState = synchronized(lock) {
         val jumpHeld = touchJump || keyJump
         val fireHeld = touchFire || keyFire
+        val abilityMask = (touchAbilityMask or keyAbilityMask) or (if (fireHeld) 1 else 0)
         val justPressed = queuedJumpPress || (jumpHeld && !prevCombinedJumpHeld)
         val justReleased = queuedJumpRelease || (!jumpHeld && prevCombinedJumpHeld)
         val fireJustPressed = queuedFirePress || (fireHeld && !prevCombinedFireHeld)
+        val abilityJustPressed = queuedAbilityPressMask or
+            (abilityMask and prevCombinedAbilityMask.inv()) or
+            (if (fireJustPressed) 1 else 0)
         queuedJumpPress = false
         queuedJumpRelease = false
         queuedFirePress = false
+        queuedAbilityPressMask = 0
         prevCombinedJumpHeld = jumpHeld
         prevCombinedFireHeld = fireHeld
+        prevCombinedAbilityMask = abilityMask
         InputState(
             moveLeft = touchLeft || keyLeft,
             moveRight = touchRight || keyRight,
@@ -125,7 +170,9 @@ class InputController {
             jumpJustPressed = justPressed,
             jumpJustReleased = justReleased,
             fireHeld = fireHeld,
-            fireJustPressed = fireJustPressed
+            fireJustPressed = fireJustPressed,
+            abilityHeldMask = abilityMask,
+            abilityJustPressedMask = abilityJustPressed
         )
     }
 
@@ -135,15 +182,23 @@ class InputController {
             touchRight = false
             touchJump = false
             touchFire = false
+            touchAbilityMask = 0
             keyLeft = false
             keyRight = false
             keyJump = false
             keyFire = false
+            keyAbilityMask = 0
             prevCombinedJumpHeld = false
             prevCombinedFireHeld = false
+            prevCombinedAbilityMask = 0
             queuedJumpPress = false
             queuedJumpRelease = false
             queuedFirePress = false
+            queuedAbilityPressMask = 0
         }
+    }
+
+    private companion object {
+        const val MAX_ABILITY_SLOTS = 6
     }
 }
