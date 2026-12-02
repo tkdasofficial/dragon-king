@@ -183,13 +183,17 @@ fun SettingsWindowOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xEB07090E))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            )
             .testTag("settings_window")
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        )
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()

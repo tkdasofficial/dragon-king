@@ -395,14 +395,15 @@ class GameViewModel(
 
     private fun applyLoadedBundle(
         loaded: PersistedPlayerBundle,
-        mergeWithPendingChanges: Boolean
+        mergeWithPendingChanges: Boolean,
+        overwriteAccountFromServer: Boolean = false
     ) {
         if (!mergeWithPendingChanges) {
             _progressionState.value = loaded.progression
             _profileStats.value = loaded.profileStats
             _bestStarsByLevel.value = loaded.bestStarsByLevel
             _unlockedLevelIds.value = loaded.unlockedLevelIds
-            if (!_guestAccount.value.hasValidAccount) {
+            if (overwriteAccountFromServer || !_guestAccount.value.hasValidAccount) {
                 _guestAccount.value = loaded.account
             }
             _knownLocalUsernames.value = _knownLocalUsernames.value + loaded.knownLocalUsernames
@@ -1583,7 +1584,7 @@ class GameViewModel(
                     val syncRes = backendSyncCoordinator.fetchBootstrap(
                         currentBundle = currentBundleSnapshot(),
                         deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                        appVersion = "1.00.0"
+                        appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                     )
                     when (syncRes) {
                         is BackendResult.Success -> applyHydratedBootstrap(syncRes.data)
@@ -1790,7 +1791,7 @@ class GameViewModel(
                 val bootstrap = backendSyncCoordinator.fetchBootstrap(
                     currentBundle = currentBundleSnapshot(),
                     deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                    appVersion = "1.00.0"
+                    appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                 )
                 when (bootstrap) {
                     is BackendResult.Error -> {
@@ -1847,7 +1848,7 @@ class GameViewModel(
                     val bootstrap = backendSyncCoordinator.fetchBootstrap(
                         currentBundle = playerDataRepository.defaultInitialBundle(),
                         deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                        appVersion = "1.00.0"
+                        appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                     )
                     when (bootstrap) {
                         is BackendResult.Success -> {
@@ -2157,7 +2158,11 @@ class GameViewModel(
     private suspend fun applyHydratedBootstrap(hydrated: com.dragonking.android.backend.BootstrapHydrationResult) {
         _remoteCatalogSnapshot.value = hydrated.remoteCatalog
         _authMetaInfo.value = hydrated.authMeta
-        applyLoadedBundle(hydrated.bundle, mergeWithPendingChanges = false)
+        applyLoadedBundle(
+            loaded = hydrated.bundle,
+            mergeWithPendingChanges = false,
+            overwriteAccountFromServer = true
+        )
         runCatching { playerDataRepository.saveBundleAwait(hydrated.bundle) }
         val pending = runCatching { backendSyncCoordinator.pendingCount() }.getOrDefault(0)
         _cloudSyncStatus.value = CloudSyncStatus(
@@ -2245,7 +2250,9 @@ class GameViewModel(
                 is BackendResult.Success -> applyServerMutationEnvelope(res.data)
                 is BackendResult.Error -> {
                     if (res.isNetworkError) {
-                        backendSyncCoordinator.enqueueOperation("claim-reward", body)
+                        handleRuntimeDisconnect(res.message)
+                    } else if (res.code == "SESSION_EXPIRED" || res.httpStatus in listOf(401, 403)) {
+                        handleConfirmedSessionExpired(res.message)
                     }
                 }
             }
@@ -2261,8 +2268,15 @@ class GameViewModel(
                 .put("mail_id", mailId)
                 .put("idempotency_key", "mail:$mailId")
             val res = backendSyncCoordinator.client.invokeFunction("claim-mail-attachment", body)
-            if (res is BackendResult.Error && res.isNetworkError) {
-                backendSyncCoordinator.enqueueOperation("claim-mail-attachment", body)
+            when (res) {
+                is BackendResult.Success -> applyServerMutationEnvelope(res.data)
+                is BackendResult.Error -> {
+                    if (res.isNetworkError) {
+                        handleRuntimeDisconnect(res.message)
+                    } else if (res.code == "SESSION_EXPIRED" || res.httpStatus in listOf(401, 403)) {
+                        handleConfirmedSessionExpired(res.message)
+                    }
+                }
             }
             refreshPendingSyncCount()
         }
@@ -2343,7 +2357,7 @@ class GameViewModel(
             val res = backendSyncCoordinator.fetchBootstrap(
                 currentBundle = currentBundleSnapshot(),
                 deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                appVersion = "1.00.0"
+                appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
             )
             val pending = runCatching { backendSyncCoordinator.pendingCount() }.getOrDefault(0)
             when (res) {
@@ -2525,7 +2539,7 @@ class GameViewModel(
                         val bootstrap = backendSyncCoordinator.fetchBootstrap(
                             currentBundle = currentBundleSnapshot(),
                             deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                            appVersion = "1.00.0"
+                            appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                         )
                         if (bootstrap is BackendResult.Success) {
                             applyHydratedBootstrap(bootstrap.data)
@@ -2557,7 +2571,7 @@ class GameViewModel(
                     val bootstrap = backendSyncCoordinator.fetchBootstrap(
                         currentBundle = playerDataRepository.defaultInitialBundle(),
                         deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                        appVersion = "1.00.0"
+                        appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                     )
                     when (bootstrap) {
                         is BackendResult.Success -> {
@@ -2645,7 +2659,7 @@ class GameViewModel(
                     val bootstrap = backendSyncCoordinator.fetchBootstrap(
                         currentBundle = currentBundleSnapshot(),
                         deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                        appVersion = "1.00.0"
+                        appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                     )
                     when (bootstrap) {
                         is BackendResult.Success -> {
@@ -2699,7 +2713,7 @@ class GameViewModel(
                             val bootstrap = backendSyncCoordinator.fetchBootstrap(
                                 currentBundle = playerDataRepository.defaultInitialBundle(),
                                 deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                                appVersion = "1.00.0"
+                                appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                             )
                             when (bootstrap) {
                                 is BackendResult.Success -> {
@@ -2779,7 +2793,7 @@ class GameViewModel(
                     val bootstrap = backendSyncCoordinator.fetchBootstrap(
                         currentBundle = currentBundleSnapshot(),
                         deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                        appVersion = "1.00.0"
+                        appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                     )
                     when (bootstrap) {
                         is BackendResult.Success -> {
@@ -2830,7 +2844,7 @@ class GameViewModel(
                             val bootstrap = backendSyncCoordinator.fetchBootstrap(
                                 currentBundle = currentBundleSnapshot(),
                                 deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
-                                appVersion = "1.00.0"
+                                appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                             )
                             if (bootstrap is BackendResult.Success) {
                                 applyHydratedBootstrap(bootstrap.data)

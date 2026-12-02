@@ -317,9 +317,11 @@ class SupabaseClient(
                         val isAnon = obj.optBoolean("is_anonymous", current.accountType == "GUEST")
                         val resolvedProviders = extractProviders(obj, current.accountType)
                         val resolvedType = when {
-                            isAnon -> "GUEST"
                             resolvedProviders.contains("google") -> "GOOGLE"
-                            resolvedProviders.contains("email") || rawEmail.isNotBlank() -> "HEAVEN"
+                            resolvedProviders.contains("heaven") ||
+                                resolvedProviders.contains("email") ||
+                                (rawEmail.isNotBlank() && emailConfirmed) -> "HEAVEN"
+                            isAnon -> "GUEST"
                             else -> current.accountType
                         }
                         val updated = current.copy(
@@ -490,8 +492,9 @@ class SupabaseClient(
         val providers = extractProviders(userObj, expectedAccountType)
         val appMetaProvider = userObj?.optJSONObject("app_metadata")?.optString("provider").orEmpty()
         val resolvedType = when {
-            isAnon -> "GUEST"
             appMetaProvider.equals("google", ignoreCase = true) || providers.contains("google") -> "GOOGLE"
+            providers.contains("heaven") || (email.isNotBlank() && emailVerified) -> "HEAVEN"
+            isAnon -> "GUEST"
             expectedAccountType != "NONE" -> expectedAccountType
             else -> "HEAVEN"
         }
@@ -524,11 +527,6 @@ class SupabaseClient(
     private fun extractProviders(userObj: JSONObject?, fallbackAccountType: String): Set<String> {
         if (userObj == null) return emptySet()
         val set = linkedSetOf<String>()
-        val isAnon = userObj.optBoolean("is_anonymous", false)
-        if (isAnon) {
-            set += "guest"
-            return set
-        }
         val appMeta = userObj.optJSONObject("app_metadata")
         val primary = appMeta?.optString("provider").orEmpty().lowercase()
         if (primary == "google") set += "google"
@@ -541,6 +539,26 @@ class SupabaseClient(
                     "email" -> set += "heaven"
                 }
             }
+        }
+        val identities: JSONArray? = userObj.optJSONArray("identities")
+        if (identities != null) {
+            for (i in 0 until identities.length()) {
+                when (identities.optJSONObject(i)?.optString("provider").orEmpty().lowercase()) {
+                    "google" -> set += "google"
+                    "email" -> set += "heaven"
+                }
+            }
+        }
+        val rawEmail = userObj.optString("email").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+        val emailConfirmed = !userObj.isNull("email_confirmed_at") &&
+            userObj.optString("email_confirmed_at").isNotBlank()
+        if (set.isEmpty() && rawEmail.isNotBlank() && emailConfirmed) {
+            set += "heaven"
+        }
+        val isAnon = userObj.optBoolean("is_anonymous", false)
+        if (set.isEmpty() && isAnon) {
+            set += "guest"
+            return set
         }
         if (set.isEmpty()) {
             when (fallbackAccountType.uppercase()) {

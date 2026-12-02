@@ -20,3 +20,5 @@ debug.keystore
 *.keystore
 keystore.properties
 signing.properties
+supabase/.temp/
+supabase/.branches/

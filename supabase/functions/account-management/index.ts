@@ -108,6 +108,18 @@ Deno.serve(async (req) => {
         : (requestedProvider === "heaven" || user.email ? "heaven" : resolveAccountTypeFromUser(user));
       const accountType = provider === "google" ? "google" : (provider === "guest" ? "guest" : "heaven");
 
+      const identities = Array.isArray(user.identities) ? user.identities : [];
+      const matchingIdentity = identities.find((id) => id.provider === (provider === "heaven" ? "email" : provider));
+
+      if (provider !== "guest") {
+        await service.rpc("fn_promote_anonymous_user_identity", {
+          p_user_id: user.id,
+          p_provider: provider === "google" ? "google" : "email",
+          p_provider_subject: String(matchingIdentity?.id ?? user.id),
+          p_email: body.provider_email ?? user.email ?? null,
+        });
+      }
+
       const profileUpdates: Record<string, unknown> = {
         account_type: accountType,
         email_verified: Boolean(user.email_confirmed_at),
@@ -131,8 +143,6 @@ Deno.serve(async (req) => {
 
       await service.from("profiles").update(profileUpdates).eq("id", user.id);
 
-      const identities = Array.isArray(user.identities) ? user.identities : [];
-      const matchingIdentity = identities.find((id) => id.provider === provider);
       const masked = maskEmail(body.provider_email ?? user.email);
 
       await service.from("account_links").upsert({
@@ -206,6 +216,13 @@ Deno.serve(async (req) => {
         return errorResponse("LINK_FAILED", adminErr.message || "Unable to link Google account.", 409);
       }
 
+      await service.rpc("fn_promote_anonymous_user_identity", {
+        p_user_id: user.id,
+        p_provider: "google",
+        p_provider_subject: tokenInfo.sub,
+        p_email: tokenInfo.email,
+      });
+
       await service.from("profiles").update({
         account_type: "google",
         email_verified: true,
@@ -233,6 +250,8 @@ Deno.serve(async (req) => {
     }
   }
 
+  const { data: latestUserRes } = await service.auth.admin.getUserById(user.id);
+  const currentUser = latestUserRes?.user ?? user;
   const [profile, links] = await Promise.all([
     service.from("profiles").select("*").eq("id", user.id).single(),
     service.from("account_links").select("*").eq("user_id", user.id),
@@ -241,6 +260,6 @@ Deno.serve(async (req) => {
   return jsonResponse({
     profile: profile.data,
     account_links: links.data ?? [],
-    auth_meta: buildSafeAuthMeta(user, profile.data),
+    auth_meta: buildSafeAuthMeta(currentUser, profile.data),
   });
 });

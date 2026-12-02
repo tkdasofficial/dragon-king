@@ -542,6 +542,7 @@ class OnlineAuthSystemTest {
                                     }
                                 )
                                 put("wallet", JSONObject().put("coins", 300).put("gems", 25))
+                                put("xp", JSONObject().put("total_xp", 0))
                             }
                         )
                     path.endsWith("/auth/v1/logout") ->
@@ -682,6 +683,7 @@ class OnlineAuthSystemTest {
                                     }
                                 )
                                 put("wallet", JSONObject().put("coins", 500).put("gems", 50))
+                                put("xp", JSONObject().put("total_xp", 0))
                             }
                         )
                     else -> jsonResp(req, 404, JSONObject().put("error", "unhandled $path"))
@@ -883,6 +885,7 @@ class OnlineAuthSystemTest {
                                     }
                                 )
                                 put("wallet", JSONObject().put("coins", 2400).put("gems", 180))
+                                put("xp", JSONObject().put("total_xp", 0))
                             }
                         )
                     else -> jsonResp(req, 404, JSONObject().put("error", "unhandled $path"))
@@ -1146,6 +1149,7 @@ class OnlineAuthSystemTest {
                                     }
                                 )
                                 put("wallet", JSONObject().put("coins", 100).put("gems", 10))
+                                put("xp", JSONObject().put("total_xp", 0))
                             }
                         )
                     else -> jsonResp(req, 200, JSONObject())
@@ -1247,5 +1251,68 @@ class OnlineAuthSystemTest {
         composeRule.onNodeWithTag("google_username_input").assertIsDisplayed()
         composeRule.onNodeWithTag("google_username_submit").performClick()
         assertTrue(submitted)
+    }
+
+    @Test
+    fun `validateOrRefreshSession prioritizes verified google and heaven identities over stale is_anonymous`() = runTest {
+        SupabaseConfig.setOverrideForTests(testCfg)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var userPayload = JSONObject().apply {
+            put("id", "promoted-guest-1")
+            put("email", "hero.google@gmail.com")
+            put("email_confirmed_at", "2026-12-01T10:00:00Z")
+            put("is_anonymous", true)
+            put("app_metadata", JSONObject().put("providers", JSONArray(listOf("anonymous", "google"))))
+            put(
+                "identities",
+                JSONArray().put(
+                    JSONObject().put("provider", "google")
+                )
+            )
+        }
+        val okClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath.endsWith("/auth/v1/user")) {
+                    jsonResp(req, 200, userPayload)
+                } else {
+                    jsonResp(req, 200, JSONObject())
+                }
+            })
+            .build()
+
+        val sessionManager = SessionManager(null)
+        sessionManager.save(
+            AuthSessionState(
+                accessToken = "jwt_active",
+                refreshToken = "refresh_active",
+                userId = "promoted-guest-1",
+                accountType = "GUEST",
+                expiresAtEpochSeconds = (System.currentTimeMillis() / 1000L) + 3600L
+            )
+        )
+        val client = SupabaseClient(sessionManager = sessionManager, httpClient = okClient, ioDispatcher = dispatcher)
+
+        val googleRes = client.validateOrRefreshSession()
+        assertTrue(googleRes is BackendResult.Success)
+        val googleSession = (googleRes as BackendResult.Success).data
+        assertEquals("GOOGLE", googleSession.accountType)
+        assertTrue(googleSession.linkedProviders.contains("google"))
+        assertEquals("he***@gmail.com", googleSession.maskedEmail)
+
+        // Confirmed email identity also takes priority over stale is_anonymous
+        userPayload = JSONObject().apply {
+            put("id", "promoted-guest-1")
+            put("email", "knight@heaven.gg")
+            put("email_confirmed_at", "2026-12-01T10:00:00Z")
+            put("is_anonymous", true)
+            put("app_metadata", JSONObject().put("providers", JSONArray(listOf("email"))))
+        }
+        val heavenRes = client.validateOrRefreshSession()
+        assertTrue(heavenRes is BackendResult.Success)
+        val heavenSession = (heavenRes as BackendResult.Success).data
+        assertEquals("HEAVEN", heavenSession.accountType)
+        assertTrue(heavenSession.linkedProviders.contains("heaven"))
+        assertEquals("kn***@heaven.gg", heavenSession.maskedEmail)
     }
 }

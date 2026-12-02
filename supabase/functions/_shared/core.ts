@@ -268,15 +268,19 @@ export function maskEmail(email: string | null | undefined): string | null {
 export function resolveAccountTypeFromUser(user: User, explicitType?: string): "heaven" | "google" | "guest" {
   if (explicitType === "google") return "google";
   if (explicitType === "heaven") return "heaven";
-  if (explicitType === "guest" && user.is_anonymous) return "guest";
-  if (user.is_anonymous) return "guest";
   const providers = Array.isArray(user.app_metadata?.providers)
     ? (user.app_metadata.providers as unknown[]).map((p) => String(p).toLowerCase())
     : [];
   const primaryProvider = String(user.app_metadata?.provider ?? "").toLowerCase();
+  const identities = Array.isArray(user.identities) ? user.identities : [];
   const hasGoogle = primaryProvider === "google" || providers.includes("google") ||
-    (Array.isArray(user.identities) && user.identities.some((id) => id.provider === "google"));
+    identities.some((id) => id.provider === "google");
   if (hasGoogle) return "google";
+  const hasVerifiedEmail = Boolean(user.email && user.email_confirmed_at) ||
+    primaryProvider === "email" || providers.includes("email") ||
+    identities.some((id) => id.provider === "email");
+  if (hasVerifiedEmail) return "heaven";
+  if (explicitType === "guest" || user.is_anonymous) return "guest";
   return "heaven";
 }
 
@@ -289,11 +293,17 @@ export function buildSafeAuthMeta(user: User, profile?: Record<string, unknown> 
         last_sign_in_at: id.last_sign_in_at ?? null,
       }))
     : [];
-  const providers = Array.isArray(user.app_metadata?.providers)
-    ? (user.app_metadata.providers as unknown[]).map((p) => String(p))
-    : (user.app_metadata?.provider ? [String(user.app_metadata.provider)] : (user.is_anonymous ? ["guest"] : ["heaven"]));
+  const resolvedType = resolveAccountTypeFromUser(user, profile?.account_type as string | undefined);
+  const rawProviders = Array.isArray(user.app_metadata?.providers)
+    ? (user.app_metadata.providers as unknown[]).map((p) => String(p).toLowerCase())
+    : (user.app_metadata?.provider ? [String(user.app_metadata.provider).toLowerCase()] : []);
+  const mappedProviders = rawProviders
+    .map((p) => (p === "email" ? "heaven" : (p === "anonymous" ? "guest" : p)))
+    .filter((p) => Boolean(p) && (resolvedType === "guest" || p !== "guest"));
+  const providers = mappedProviders.length > 0 ? Array.from(new Set(mappedProviders)) : [resolvedType];
+  const effectiveIsAnonymous = Boolean(user.is_anonymous) && resolvedType === "guest";
   return {
-    is_anonymous: Boolean(user.is_anonymous),
+    is_anonymous: effectiveIsAnonymous,
     masked_email: maskEmail(user.email),
     email_verified: Boolean(user.email_confirmed_at),
     providers,
