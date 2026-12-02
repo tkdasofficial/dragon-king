@@ -10,10 +10,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.dragonking.android.core.GameEngine
+import com.dragonking.android.graphics.DeviceCapabilityProfile
+import com.dragonking.android.graphics.DeviceTier
 import com.dragonking.android.graphics.PixelRenderer
 import com.dragonking.android.settings.ControlMode
 import com.dragonking.android.settings.ControlsSettingsState
@@ -21,7 +25,6 @@ import com.dragonking.android.settings.GraphicsQuality
 import com.dragonking.android.settings.GraphicsSettingsState
 import com.dragonking.android.settings.JoystickMode
 import com.dragonking.android.settings.SettingsCategory
-import com.dragonking.android.settings.SettingsState
 import com.dragonking.android.settings.TargetFps
 import com.dragonking.android.settings.ViewDistance
 import com.dragonking.android.ui.GameTouchControls
@@ -126,15 +129,26 @@ class AuditUiAndLifecycleRobolectricTest {
         assertTrue("Joystick must recover cleanly for subsequent left drag", leftHeld)
     }
 
+    @Config(qualifiers = "w800dp-h480dp-land")
     @Test
     fun `SettingsScreen preserves unapplied graphics toggles across quick FPS preview and applies both`() {
         var settings by mutableStateOf(com.dragonking.android.settings.GameSettings())
         var appliedState: GraphicsSettingsState? = null
 
+        val flagship90Hz = DeviceCapabilityProfile(
+            deviceTier = DeviceTier.FLAGSHIP,
+            currentRefreshRateHz = 90f,
+            maxRefreshRateHz = 90f,
+            supports90HzPlus = true,
+            recommendedPreset = GraphicsQuality.HD,
+            recommendedFps = TargetFps.FPS_90
+        )
+
         composeRule.setContent {
             SettingsWindowOverlay(
                 settings = settings,
                 activeCategory = SettingsCategory.GRAPHICS,
+                deviceCapabilities = flagship90Hz,
                 onSelectCategory = {},
                 onClose = {},
                 onOpenHudEditor = {},
@@ -170,17 +184,85 @@ class AuditUiAndLifecycleRobolectricTest {
         }
 
         // Toggle dynamic resolution OFF in draft, then tap FPS 90 (which triggers quick preview callback)
-        composeRule.onNodeWithTag("gfx_dynres_off").performClick()
-        composeRule.onNodeWithTag("gfx_fps_90").performClick()
+        composeRule.onNodeWithTag("gfx_dynres_off").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Unsaved changes").assertExists()
+
+        composeRule.onNodeWithTag("gfx_fps_90").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("gfx_apply_button").performClick()
+        composeRule.waitForIdle()
 
         val applied = appliedState
-        assertTrue("Apply callback should fire", applied != null)
+        assertTrue("Apply callback should fire (applied=$applied)", applied != null)
         assertEquals(TargetFps.FPS_90, applied!!.targetFps)
         assertFalse(
-            "Dynamic resolution OFF toggle must NOT be wiped by quick FPS preview",
+            "Dynamic resolution OFF toggle must NOT be wiped by quick FPS preview (applied=$applied)",
             applied.dynamicResolutionEnabled
         )
+    }
+
+    @Config(qualifiers = "w800dp-h480dp-land")
+    @Test
+    fun `SettingsScreen shows 60Hz compatibility dialog for 90 FPS and confirms via Apply Anyway`() {
+        var settings by mutableStateOf(com.dragonking.android.settings.GameSettings())
+        var appliedState: GraphicsSettingsState? = null
+        val midRange60Hz = DeviceCapabilityProfile(
+            deviceTier = DeviceTier.MID_RANGE,
+            currentRefreshRateHz = 60f,
+            maxRefreshRateHz = 60f,
+            supports90HzPlus = false,
+            recommendedPreset = GraphicsQuality.STANDARD,
+            recommendedFps = TargetFps.FPS_60
+        )
+
+        composeRule.setContent {
+            SettingsWindowOverlay(
+                settings = settings,
+                activeCategory = SettingsCategory.GRAPHICS,
+                deviceCapabilities = midRange60Hz,
+                onSelectCategory = {},
+                onClose = {},
+                onOpenHudEditor = {},
+                onControlModeChange = {},
+                onJoystickModeChange = {},
+                onJumpInputModeChange = {},
+                onViewDistanceChange = {},
+                onResetControls = {},
+                onGraphicsQualityChange = { q ->
+                    settings = settings.copy(graphics = settings.graphics.withPreset(q))
+                },
+                onTargetFpsChange = { fps ->
+                    settings = settings.copy(graphics = settings.graphics.copy(targetFps = fps))
+                },
+                onShadowsEnabledChange = {},
+                onMasterSoundChange = {},
+                onMasterVolumeChange = {},
+                onSoundChannelToggle = { _, _ -> },
+                onSoundChannelVolume = { _, _ -> },
+                onMasterVibrationChange = {},
+                onVibrationIntensityChange = {},
+                onVibrationEventToggle = { _, _ -> },
+                onMasterNotificationsChange = {},
+                onNotificationTypeToggle = { _, _ -> },
+                onApplyGraphicsSettings = { candidate ->
+                    appliedState = candidate
+                    settings = settings.copy(graphics = candidate)
+                    true
+                }
+            )
+        }
+
+        composeRule.onNodeWithTag("gfx_dynres_off").performScrollTo().performClick()
+        composeRule.onNodeWithTag("gfx_fps_90").performScrollTo().performClick()
+        composeRule.onNodeWithTag("gfx_apply_button").performClick()
+        composeRule.onNodeWithTag("gfx_compat_confirm_dialog").assertExists()
+        composeRule.onNodeWithTag("gfx_compat_apply_anyway").performClick()
+
+        val applied = appliedState
+        assertTrue("Apply Anyway should confirm and commit 90 FPS settings", applied != null)
+        assertEquals(TargetFps.FPS_90, applied!!.targetFps)
+        assertFalse(applied.dynamicResolutionEnabled)
     }
 
     @Test
@@ -191,11 +273,11 @@ class AuditUiAndLifecycleRobolectricTest {
         renderer.viewDistance = ViewDistance.CLOSE
 
         val bitmap = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
-        renderer.renderFrame(Canvas(bitmap), engine, 640, 360)
+        renderer.render(engine, Canvas(bitmap), 640, 360)
         assertEquals(ViewDistance.CLOSE.virtualHeight, renderer.virtualHeight)
 
         renderer.viewDistance = ViewDistance.FAR
-        renderer.renderFrame(Canvas(bitmap), engine, 640, 360)
+        renderer.render(engine, Canvas(bitmap), 640, 360)
         assertEquals(ViewDistance.FAR.virtualHeight, renderer.virtualHeight)
         bitmap.recycle()
     }

@@ -3033,7 +3033,7 @@ class PixelRenderer {
             val baseTop: Int
             val baseSide: Int
             when (obj.material) {
-                DestructibleMaterial.WOOD -> {
+                DestructibleMaterial.WOOD, DestructibleMaterial.CRATE -> {
                     baseFront = PixelPalette.WOOD_MID
                     baseTop = PixelPalette.WOOD_HIGHLIGHT
                     baseSide = PixelPalette.WOOD_DARK
@@ -3433,7 +3433,7 @@ class PixelRenderer {
             val sy = (fy - camY) * scaleY
             val sz = f.size * scaleX
             val baseCol = when (f.material) {
-                DestructibleMaterial.WOOD -> PixelPalette.WOOD_LIGHT
+                DestructibleMaterial.WOOD, DestructibleMaterial.CRATE -> PixelPalette.WOOD_LIGHT
                 DestructibleMaterial.STONE -> PixelPalette.ABYSS_STONE_LIGHT
                 DestructibleMaterial.METAL -> PixelPalette.STEEL_LIGHT
                 DestructibleMaterial.ABYSSAL_CRYSTAL -> PixelPalette.ABYSS_ECLIPSE_RIM
@@ -4460,7 +4460,7 @@ class PixelRenderer {
         for (obj in engine.destructibles) {
             if (!obj.isVisible) continue
             val col = when (obj.material) {
-                DestructibleMaterial.WOOD -> PixelPalette.WOOD_MID
+                DestructibleMaterial.WOOD, DestructibleMaterial.CRATE -> PixelPalette.WOOD_MID
                 DestructibleMaterial.STONE -> PixelPalette.ABYSS_STONE_MID
                 DestructibleMaterial.METAL -> PixelPalette.STEEL_MID
                 DestructibleMaterial.ABYSSAL_CRYSTAL -> PixelPalette.ABYSS_ECLIPSE_RIM

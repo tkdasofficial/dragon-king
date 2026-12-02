@@ -147,15 +147,13 @@ class VorakBossAssetTest {
         }
 
         // Verify two-handed IK activates during Ground Slam windup/strike
-        driver.rig.reset()
-        driver.setAnimation(VorakAnimationId.GROUND_SLAM)
+        driver.forceReset(VorakAnimationId.GROUND_SLAM)
         repeat(15) { driver.step(0.06f, vfxEvents) }
         assertTrue(driver.rig.weaponInCenter)
         assertTrue(driver.runtime.twoHandBlend > 0.2f)
 
         // Verify Death detaches warhammer & prevents return to combat via VorakState
-        driver.rig.reset()
-        driver.setAnimation(VorakAnimationId.DEATH)
+        driver.forceReset(VorakAnimationId.DEATH)
         repeat(20) { driver.step(0.1f, vfxEvents) }
         assertTrue(driver.rig.weaponDetached)
 

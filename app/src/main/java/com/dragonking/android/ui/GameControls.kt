@@ -581,6 +581,9 @@ private fun HorizontalDPad(
                                     }
                                 }
                             }
+                            activePointers.keys.retainAll { trackedId ->
+                                event.changes.any { it.id == trackedId && it.pressed }
+                            }
                             syncDirections()
                         }
                     } finally {
@@ -716,6 +719,9 @@ private fun PixelActionButton(
                                         change.consume()
                                     }
                                 }
+                            }
+                            activePointers.retainAll { trackedId ->
+                                event.changes.any { it.id == trackedId && it.pressed }
                             }
                             val shouldBePressed = activePointers.isNotEmpty()
                             if (shouldBePressed != pressed) {

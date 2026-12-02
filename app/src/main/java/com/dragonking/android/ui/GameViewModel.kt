@@ -875,6 +875,19 @@ class GameViewModel(
         _performanceTelemetry.value = framePerformanceMonitor.latestTelemetry
     }
 
+    fun refreshDisplayCapabilities() {
+        val ctx = appContextOrNull ?: return
+        val existingBench = _deviceCapabilities.value.benchmarkResult
+        vmScope.launch(workerDispatcher) {
+            val updated = runCatching {
+                DeviceCapabilityDetector.detect(ctx, existingBenchmark = existingBench)
+            }.getOrNull() ?: return@launch
+            renderer.supportsHdrSurface = updated.supportsRgbaF16
+            _deviceCapabilities.value = updated
+            refreshCompatibilityEvaluation()
+        }
+    }
+
     private fun refreshCompatibilityEvaluation() {
         _compatibilityEvaluation.value = GraphicsCompatibilityMatrix.evaluate(
             _settings.value.graphics,
@@ -1172,11 +1185,11 @@ class GameViewModel(
             var next = state
             for (mail in PlayerCatalog.officialMails) {
                 val attachment = mail.attachment
-                val eligible = attachment != null &&
+                if (attachment != null &&
                     attachment.hasAnyReward &&
                     mail.id !in next.deletedMailIds &&
                     mail.id !in next.claimedMailIds
-                if (eligible && attachment != null) {
+                ) {
                     claimedCount++
                     next = applyReward(next, attachment).copy(
                         readMailIds = next.readMailIds + mail.id,

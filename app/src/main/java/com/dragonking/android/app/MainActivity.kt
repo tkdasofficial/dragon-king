@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (changed) {
                     window.attributes = attrs
+                    gameViewModel.refreshDisplayCapabilities()
                 }
             }
 

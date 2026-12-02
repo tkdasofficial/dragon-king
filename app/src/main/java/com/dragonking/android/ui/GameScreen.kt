@@ -287,7 +287,9 @@ fun GameScreen(
                         (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
                             keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_SPACE)
                     ) {
-                        gameViewModel.startGame()
+                        if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                            gameViewModel.startGame()
+                        }
                         return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent false
@@ -295,35 +297,44 @@ fun GameScreen(
                 val isDown = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN
                 val isUp = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP
                 if (!isDown && !isUp) return@onPreviewKeyEvent false
+                val isRepeatDown = isDown && keyEvent.nativeKeyEvent.repeatCount > 0
                 val gameplayInputsBlocked = gameViewModel.isPaused.value ||
                     gameViewModel.engine.isDead ||
                     gameViewModel.engine.levelCleared
                 val pressed = isDown && !gameplayInputsBlocked
                 when (keyEvent.nativeKeyEvent.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
-                        gameViewModel.inputController.setKeyLeft(pressed)
+                        if (!isRepeatDown || gameplayInputsBlocked) {
+                            gameViewModel.inputController.setKeyLeft(pressed)
+                        }
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> {
-                        gameViewModel.inputController.setKeyRight(pressed)
+                        if (!isRepeatDown || gameplayInputsBlocked) {
+                            gameViewModel.inputController.setKeyRight(pressed)
+                        }
                         true
                     }
                     KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_Z -> {
-                        gameViewModel.inputController.setKeyJump(pressed)
+                        if (!isRepeatDown || gameplayInputsBlocked) {
+                            gameViewModel.inputController.setKeyJump(pressed)
+                        }
                         true
                     }
                     KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_ENTER -> {
-                        gameViewModel.inputController.setKeyFire(pressed)
+                        if (!isRepeatDown || gameplayInputsBlocked) {
+                            gameViewModel.inputController.setKeyFire(pressed)
+                        }
                         true
                     }
                     KeyEvent.KEYCODE_P, KeyEvent.KEYCODE_ESCAPE -> {
-                        if (isDown && !gameViewModel.engine.isDead && !gameViewModel.engine.levelCleared) {
+                        if (isDown && !isRepeatDown && !gameViewModel.engine.isDead && !gameViewModel.engine.levelCleared) {
                             gameViewModel.togglePause()
                         }
                         true
                     }
                     KeyEvent.KEYCODE_R -> {
-                        if (isDown) gameViewModel.resetLevel()
+                        if (isDown && !isRepeatDown) gameViewModel.resetLevel()
                         true
                     }
                     else -> false

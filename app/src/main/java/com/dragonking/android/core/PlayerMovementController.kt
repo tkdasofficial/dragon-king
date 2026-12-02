@@ -213,7 +213,7 @@ class PlayerMovementController {
             activeWaterZoneId = waterZone.id
             isGliding = false
             isFreefalling = false
-            if (!wasUnderwater) {
+            if (!wasUnderwater && !waterExitJumping) {
                 vy *= 0.42f
                 onSplashEntered(waterZone.id)
                 session.emit(GameplayEvent.SplashEntered(waterZone.id))
@@ -240,6 +240,12 @@ class PlayerMovementController {
                 }
             }
 
+            if (input.jumpJustPressed || (holdToJump && input.jumpHeld && onGround)) {
+                jumpBufferTimer = GameConstants.JUMP_BUFFER_TIME
+            } else if (jumpBufferTimer > 0f) {
+                jumpBufferTimer = max(0f, jumpBufferTimer - dt)
+            }
+
             // 4-way swimming locomotion + water currents + crisp surface exit jump
             val moveDir = (if (input.moveRight) 1f else 0f) - (if (input.moveLeft) 1f else 0f)
             if (moveDir != 0f) {
@@ -251,14 +257,15 @@ class PlayerMovementController {
             vx = (vx + waterZone.currentVx * dt * 2.2f).coerceIn(-96f, 96f)
 
             val shallowSurfaceFloor = onGround && (centerY - waterZone.surfaceY) <= 18f
-            if ((nearSurface || shallowSurfaceFloor) && input.jumpJustPressed) {
+            if ((nearSurface || shallowSurfaceFloor) && jumpBufferTimer > 0f) {
                 vy = GameConstants.JUMP_VELOCITY * 0.84f
                 waterExitJumping = true
-                isUnderwater = false
                 onGround = false
                 coyoteTimer = 0f
                 jumpBufferTimer = 0f
                 jumpsRemaining = GameConstants.MAX_JUMPS - 1
+                firstJumpElapsed = 0f
+                firstJumpUncutVy = vy
                 session.emit(GameplayEvent.PlayerJumped(jumpNumber = 1))
             } else if (waterExitJumping && vy < 0f) {
                 // Preserve surface launch velocity until exiting water instead of clamping to -86f
@@ -278,9 +285,14 @@ class PlayerMovementController {
             prevY = y
             y += vy * dt
             standingCollapsingPlatformId = -1
-            val landedWater = resolveVerticalCollisions(
+            var landedWater = resolveVerticalCollisions(
                 grid, levelRows, levelCols, movingPlatforms, collapsingPlatforms, lockedGates, destructibles, timedDoors
             )
+            if (!landedWater && !waterExitJumping && vy >= 0f) {
+                landedWater = probeSurfaceSupport(
+                    grid, levelRows, levelCols, movingPlatforms, collapsingPlatforms, destructibles
+                )
+            }
             onGround = landedWater
             if (landedWater) {
                 waterExitJumping = false
@@ -362,11 +374,13 @@ class PlayerMovementController {
                 levelRows = levelRows,
                 levelCols = levelCols,
                 movingPlatforms = movingPlatforms,
+                collapsingPlatforms = collapsingPlatforms,
                 lockedGates = lockedGates,
                 destructibles = destructibles,
                 timedDoors = timedDoors
             )
-            if (headroom >= 2.0f) {
+            // Require >= 4.5px (> 1-tick upward travel at JUMP_VELOCITY) so tight overhangs never micro-hop or shake camera
+            if (headroom >= 4.5f) {
                 vy = GameConstants.JUMP_VELOCITY
                 onGround = false
                 isGliding = false
@@ -805,6 +819,7 @@ class PlayerMovementController {
         levelRows: Int,
         levelCols: Int,
         movingPlatforms: List<MovingPlatform>,
+        collapsingPlatforms: List<CollapsingPlatform>,
         lockedGates: List<LockedGate>,
         destructibles: List<DestructibleObject>,
         timedDoors: List<TimedDoor>
@@ -854,6 +869,14 @@ class PlayerMovementController {
             val mpBottom = mp.y + mp.height
             if (spanRight > mp.x + 0.25f && spanLeft < mp.x + mp.width - 0.25f && mpBottom <= y + 0.5f) {
                 minHeadroom = min(minHeadroom, max(0f, y - mpBottom))
+            }
+        }
+
+        for (cp in collapsingPlatforms) {
+            if (!cp.isSolid) continue
+            val cpBottom = cp.y + cp.height
+            if (spanRight > cp.x + 0.25f && spanLeft < cp.x + cp.width - 0.25f && cpBottom <= y + 0.5f) {
+                minHeadroom = min(minHeadroom, max(0f, y - cpBottom))
             }
         }
 
