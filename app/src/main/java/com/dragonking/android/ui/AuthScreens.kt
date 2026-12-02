@@ -1,6 +1,6 @@
 package com.dragonking.android.ui
 
-import androidx.activity.compose.BackHandler
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +43,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +53,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -58,10 +62,12 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -72,16 +78,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.dragonking.android.BuildConfig
 import com.dragonking.android.R
+import com.dragonking.android.backend.EmailMasker
+import com.dragonking.android.backend.GoogleUsernamePromptState
+import com.dragonking.android.backend.HeavenOtpFlowState
+import com.dragonking.android.backend.HeavenOtpStep
 import com.dragonking.android.backend.SupportTicketViewModel
-import com.dragonking.android.progression.GuestAccountFormState
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
@@ -90,6 +99,7 @@ import com.dragonking.android.ui.theme.UiBorderGold
 import com.dragonking.android.ui.theme.UiBorderGoldSoft
 import com.dragonking.android.ui.theme.UiBorderSubtle
 import com.dragonking.android.ui.theme.UiCrimsonLight
+import com.dragonking.android.ui.theme.UiEmeraldLight
 import com.dragonking.android.ui.theme.UiGlassBottom
 import com.dragonking.android.ui.theme.UiGlassInset
 import com.dragonking.android.ui.theme.UiGlassTop
@@ -98,8 +108,6 @@ import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
 
 private enum class AuthFrontendNotice {
-    HEAVEN_PREVIEW,
-    GOOGLE_PREVIEW,
     TERMS_OF_SERVICE,
     PRIVACY_POLICY,
     HELP_SUPPORT
@@ -111,10 +119,6 @@ private val AuthDarkInk = Color(0xFF151821)
 private val AuthGoogleBlue = Color(0xFF1877F2)
 private val AuthGoogleBluePressed = Color(0xFF1360C4)
 
-/**
- * Full-bleed Auth artwork backdrop (`dragon_king_auth_background`) with subtle atmospheric
- * top and bottom contrast scrims so foreground controls and corner branding stay razor-sharp.
- */
 @Composable
 internal fun AuthDragonBackgroundLayer(
     modifier: Modifier = Modifier
@@ -149,13 +153,9 @@ internal fun AuthDragonBackgroundLayer(
 }
 
 /**
- * Redesigned full-bleed Authentication Selection Screen modeled after the clean open-canvas
- * battle-royale login layout:
- * - Top-left: compact translucent version badge
- * - Top-right: crisp bold white DRAGON KING wordmark with ember accent
- * - Bottom-center: floating white/blue sign-in button stack ("Sign in with HEAVEN",
- *   "Sign in with Google", "or", side-by-side "Guest" and "More") without an enclosing box
- * - Bottom-left: compact independent Terms of Service and Privacy Policy checkboxes
+ * Full-bleed Authentication Selection Screen with strict online-only login gating:
+ * both Terms of Service and Privacy Policy checkboxes must be checked before any
+ * HEAVEN OTP, Google Sign-In, or online Guest action is permitted.
  */
 @Composable
 fun AuthSelectionScreen(
@@ -164,10 +164,7 @@ fun AuthSelectionScreen(
     authErrorMessage: String? = null,
     authStatusMessage: String? = null,
     supportTickets: List<SupportTicketViewModel> = emptyList(),
-    onHeavenSignIn: (email: String, password: String) -> Unit = { _, _ -> },
-    onHeavenSignUp: (email: String, password: String, username: String, ageText: String) -> Unit = { _, _, _, _ -> },
-    onSendPasswordReset: (email: String) -> Unit = {},
-    onResendVerification: (email: String) -> Unit = {},
+    onOpenHeavenOtp: () -> Unit = {},
     onGoogleSignIn: () -> Unit = {},
     onSubmitSupportTicket: (category: String, subject: String, description: String) -> Unit = { _, _, _ -> },
     onClearAuthFeedback: () -> Unit = {},
@@ -175,9 +172,21 @@ fun AuthSelectionScreen(
 ) {
     var termsChecked by rememberSaveable { mutableStateOf(false) }
     var privacyChecked by rememberSaveable { mutableStateOf(false) }
+    var policyWarningVisible by rememberSaveable { mutableStateOf(false) }
     var activeNotice by remember { mutableStateOf<AuthFrontendNotice?>(null) }
-    var showHeavenDialog by remember { mutableStateOf(false) }
     var showSupportDialog by remember { mutableStateOf(false) }
+
+    val policiesAccepted = termsChecked && privacyChecked
+
+    fun runWithPolicyCheck(action: () -> Unit) {
+        if (!policiesAccepted) {
+            policyWarningVisible = true
+            return
+        }
+        policyWarningVisible = false
+        onClearAuthFeedback()
+        action()
+    }
 
     val versionLabel = remember {
         BuildConfig.VERSION_NAME.substringBefore("-").ifBlank { "1.0.0" }
@@ -227,7 +236,10 @@ fun AuthSelectionScreen(
                 ) {
                     AuthCompactCheckboxRow(
                         checked = termsChecked,
-                        onCheckedChange = { termsChecked = it },
+                        onCheckedChange = {
+                            termsChecked = it
+                            if (it && privacyChecked) policyWarningVisible = false
+                        },
                         prefixText = stringResource(R.string.auth_terms_prefix),
                         linkText = stringResource(R.string.auth_terms_link),
                         onLinkClick = { activeNotice = AuthFrontendNotice.TERMS_OF_SERVICE },
@@ -237,7 +249,10 @@ fun AuthSelectionScreen(
                     )
                     AuthCompactCheckboxRow(
                         checked = privacyChecked,
-                        onCheckedChange = { privacyChecked = it },
+                        onCheckedChange = {
+                            privacyChecked = it
+                            if (termsChecked && it) policyWarningVisible = false
+                        },
                         prefixText = stringResource(R.string.auth_privacy_prefix),
                         linkText = stringResource(R.string.auth_privacy_link),
                         onLinkClick = { activeNotice = AuthFrontendNotice.PRIVACY_POLICY },
@@ -248,45 +263,44 @@ fun AuthSelectionScreen(
                 }
 
                 // Bottom-Center Floating Auth Button Stack
-                AuthFloatingActionStack(
-                    compactHeight = compactHeight,
-                    onHeavenClick = {
-                        onClearAuthFeedback()
-                        showHeavenDialog = true
-                    },
-                    onGoogleClick = {
-                        onClearAuthFeedback()
-                        onGoogleSignIn()
-                    },
-                    onGuestClick = onContinueAsGuest,
-                    onMoreClick = { activeNotice = AuthFrontendNotice.HELP_SUPPORT },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .widthIn(min = 196.dp, max = 222.dp)
-                        .fillMaxWidth()
-                )
-            } else {
-                // Narrow / Portrait fallback: keep center stack and checkboxes cleanly stacked
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .widthIn(min = 196.dp, max = 260.dp)
+                        .widthIn(min = 196.dp, max = 236.dp)
+                        .fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (policyWarningVisible && !policiesAccepted) {
+                        AuthPolicyWarningBanner()
+                    }
+                    AuthFloatingActionStack(
+                        compactHeight = compactHeight,
+                        onHeavenClick = { runWithPolicyCheck(onOpenHeavenOtp) },
+                        onGoogleClick = { runWithPolicyCheck(onGoogleSignIn) },
+                        onGuestClick = { runWithPolicyCheck(onContinueAsGuest) },
+                        onMoreClick = { activeNotice = AuthFrontendNotice.HELP_SUPPORT },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .widthIn(min = 196.dp, max = 264.dp)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (policyWarningVisible && !policiesAccepted) {
+                        AuthPolicyWarningBanner()
+                    }
                     AuthFloatingActionStack(
                         compactHeight = compactHeight,
-                        onHeavenClick = {
-                            onClearAuthFeedback()
-                            showHeavenDialog = true
-                        },
-                        onGoogleClick = {
-                            onClearAuthFeedback()
-                            onGoogleSignIn()
-                        },
-                        onGuestClick = onContinueAsGuest,
+                        onHeavenClick = { runWithPolicyCheck(onOpenHeavenOtp) },
+                        onGoogleClick = { runWithPolicyCheck(onGoogleSignIn) },
+                        onGuestClick = { runWithPolicyCheck(onContinueAsGuest) },
                         onMoreClick = { activeNotice = AuthFrontendNotice.HELP_SUPPORT },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -296,7 +310,10 @@ fun AuthSelectionScreen(
                     ) {
                         AuthCompactCheckboxRow(
                             checked = termsChecked,
-                            onCheckedChange = { termsChecked = it },
+                            onCheckedChange = {
+                                termsChecked = it
+                                if (it && privacyChecked) policyWarningVisible = false
+                            },
                             prefixText = stringResource(R.string.auth_terms_prefix),
                             linkText = stringResource(R.string.auth_terms_link),
                             onLinkClick = { activeNotice = AuthFrontendNotice.TERMS_OF_SERVICE },
@@ -306,7 +323,10 @@ fun AuthSelectionScreen(
                         )
                         AuthCompactCheckboxRow(
                             checked = privacyChecked,
-                            onCheckedChange = { privacyChecked = it },
+                            onCheckedChange = {
+                                privacyChecked = it
+                                if (termsChecked && it) policyWarningVisible = false
+                            },
                             prefixText = stringResource(R.string.auth_privacy_prefix),
                             linkText = stringResource(R.string.auth_privacy_link),
                             onLinkClick = { activeNotice = AuthFrontendNotice.PRIVACY_POLICY },
@@ -332,24 +352,6 @@ fun AuthSelectionScreen(
             )
         }
 
-        if (showHeavenDialog) {
-            HeavenAccountAuthDialog(
-                busy = authBusy,
-                errorMessage = authErrorMessage,
-                statusMessage = authStatusMessage,
-                onSignIn = onHeavenSignIn,
-                onSignUp = onHeavenSignUp,
-                onSendPasswordReset = onSendPasswordReset,
-                onResendVerification = onResendVerification,
-                onDismiss = {
-                    if (!authBusy) {
-                        onClearAuthFeedback()
-                        showHeavenDialog = false
-                    }
-                }
-            )
-        }
-
         if (showSupportDialog) {
             SupportTicketFormDialog(
                 tickets = supportTickets,
@@ -364,7 +366,7 @@ fun AuthSelectionScreen(
             )
         }
 
-        val standaloneFeedback = if (!showHeavenDialog && !showSupportDialog) {
+        val standaloneFeedback = if (!showSupportDialog) {
             authErrorMessage?.let { it to false } ?: authStatusMessage?.let { it to true }
         } else {
             null
@@ -376,6 +378,32 @@ fun AuthSelectionScreen(
                 onDismiss = onClearAuthFeedback
             )
         }
+    }
+}
+
+@Composable
+private fun AuthPolicyWarningBanner() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(3.dp))
+            .background(Color(0xEB2A0E14))
+            .border(0.9.dp, UiCrimsonLight, RoundedCornerShape(3.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .testTag("auth_policy_warning")
+    ) {
+        Text(
+            text = stringResource(R.string.auth_accept_policies_error),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 9.5.sp,
+                lineHeight = 12.sp
+            ),
+            color = UiCrimsonLight,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -833,16 +861,12 @@ private fun AuthFrontendInfoDialog(
     onDismiss: () -> Unit
 ) {
     val (title, body) = when (notice) {
-        AuthFrontendNotice.HEAVEN_PREVIEW ->
-            stringResource(R.string.auth_heaven) to stringResource(R.string.auth_frontend_preview_notice)
-        AuthFrontendNotice.GOOGLE_PREVIEW ->
-            stringResource(R.string.auth_google_desc) to stringResource(R.string.auth_frontend_preview_notice)
         AuthFrontendNotice.TERMS_OF_SERVICE ->
             stringResource(R.string.auth_terms_link) to stringResource(R.string.auth_terms_preview_body)
         AuthFrontendNotice.PRIVACY_POLICY ->
             stringResource(R.string.auth_privacy_link) to stringResource(R.string.auth_privacy_preview_body)
         AuthFrontendNotice.HELP_SUPPORT ->
-            stringResource(R.string.auth_help_support) to "Need help with your Dragon King account, rewards, or a bug report? Review our policies or submit a support ticket."
+            stringResource(R.string.auth_help_support) to stringResource(R.string.auth_help_preview_body)
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -927,23 +951,26 @@ private fun AuthFrontendInfoDialog(
     }
 }
 
+/**
+ * Complete 3-Step Passwordless HEAVEN Email OTP Popup:
+ * Step 1: Enter email and request 8-digit OTP.
+ * Step 2: 8 individual digit boxes (auto-advance, backspace-to-previous, paste, 60s countdown + Resend).
+ * Step 3: Username-only creation for new/unclaimed accounts (no Age / Password fields).
+ */
 @Composable
-private fun HeavenAccountAuthDialog(
-    busy: Boolean,
-    errorMessage: String?,
-    statusMessage: String?,
-    onSignIn: (String, String) -> Unit,
-    onSignUp: (String, String, String, String) -> Unit,
-    onSendPasswordReset: (String) -> Unit,
-    onResendVerification: (String) -> Unit,
+internal fun HeavenEmailOtpDialog(
+    state: HeavenOtpFlowState,
+    onEmailChange: (String) -> Unit,
+    onRequestOtp: () -> Unit,
+    onOtpDigitChange: (Int, String) -> Unit,
+    onPasteOtp: (String, Int) -> Unit,
+    onResendOtp: () -> Unit,
+    onVerifyOtp: () -> Unit,
+    onBackToEmail: () -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onSubmitUsername: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var createMode by rememberSaveable { mutableStateOf(false) }
-    var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var username by rememberSaveable { mutableStateOf("") }
-    var ageText by rememberSaveable { mutableStateOf("18") }
-
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = UiTextPrimary,
         unfocusedTextColor = UiTextPrimary,
@@ -952,13 +979,30 @@ private fun HeavenAccountAuthDialog(
         focusedBorderColor = DragonGold,
         unfocusedBorderColor = UiBorderSubtle,
         focusedLabelColor = DragonGold,
-        unfocusedLabelColor = UiTextSecondary
+        unfocusedLabelColor = UiTextSecondary,
+        cursorColor = DragonGold
     )
 
-    Dialog(onDismissRequest = onDismiss) {
+    val title = when {
+        state.isUpgradeFromGuest && state.step == HeavenOtpStep.EMAIL_ENTRY -> "LINK HEAVEN EMAIL"
+        state.step == HeavenOtpStep.EMAIL_ENTRY -> "HEAVEN EMAIL SIGN-IN"
+        state.step == HeavenOtpStep.OTP_VERIFY -> "VERIFY 8-DIGIT CODE"
+        else -> "CHOOSE USERNAME"
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = !state.isBusy,
+            dismissOnClickOutside = !state.isBusy,
+            usePlatformDefaultWidth = false
+        )
+    ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 300.dp, max = 440.dp)
+                .padding(horizontal = 16.dp)
+                .widthIn(min = 310.dp, max = 460.dp)
+                .fillMaxWidth(0.92f)
                 .dragonGlassPanel(
                     topColor = UiGlassTop,
                     bottomColor = UiGlassBottom,
@@ -967,7 +1011,7 @@ private fun HeavenAccountAuthDialog(
                 )
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState())
-                .testTag("heaven_auth_dialog"),
+                .testTag("heaven_otp_dialog"),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -976,108 +1020,480 @@ private fun HeavenAccountAuthDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (createMode) "CREATE HEAVEN ACCOUNT" else "HEAVEN SIGN IN",
+                    text = title,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 14.sp,
+                        letterSpacing = 0.6.sp
                     ),
                     color = DragonGold
                 )
                 DragonCloseIconButton(
-                    onClick = onDismiss,
+                    onClick = { if (!state.isBusy) onDismiss() },
                     visualSize = 30.dp,
                     iconSize = 12.dp,
-                    contentDesc = "Close HEAVEN sign in",
-                    tag = "heaven_auth_close_button"
+                    contentDesc = "Close HEAVEN verification",
+                    tag = "heaven_otp_close_button"
                 )
             }
 
+            // Step indicator bar
+            val totalSteps = if (state.isUpgradeFromGuest) 2 else 3
+            val currentIdx = when (state.step) {
+                HeavenOtpStep.EMAIL_ENTRY -> 1
+                HeavenOtpStep.OTP_VERIFY -> 2
+                HeavenOtpStep.USERNAME_CREATION -> 3
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                DragonTacticalButton(
-                    label = "SIGN IN",
-                    fontSize = 10.5.sp,
-                    textColor = if (!createMode) DragonGold else UiTextSecondary,
-                    borderColor = if (!createMode) DragonGold else UiBorderSubtle,
-                    onClick = { createMode = false },
-                    tag = "heaven_tab_signin",
-                    modifier = Modifier.weight(1f).height(48.dp)
-                )
-                DragonTacticalButton(
-                    label = "REGISTER",
-                    fontSize = 10.5.sp,
-                    textColor = if (createMode) DragonGold else UiTextSecondary,
-                    borderColor = if (createMode) DragonGold else UiBorderSubtle,
-                    onClick = { createMode = true },
-                    tag = "heaven_tab_register",
-                    modifier = Modifier.weight(1f).height(48.dp)
-                )
-            }
-
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                label = { Text("Email Address") },
-                singleLine = true,
-                colors = fieldColors,
-                shape = RectangleShape,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth().testTag("heaven_email_input")
-            )
-
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text("Password (min 6 chars)") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                colors = fieldColors,
-                shape = RectangleShape,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = if (createMode) ImeAction.Next else ImeAction.Done
-                ),
-                modifier = Modifier.fillMaxWidth().testTag("heaven_password_input")
-            )
-
-            if (createMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it },
-                        label = { Text("Username") },
-                        singleLine = true,
-                        colors = fieldColors,
-                        shape = RectangleShape,
-                        modifier = Modifier.weight(1.4f).testTag("heaven_username_input")
-                    )
-                    OutlinedTextField(
-                        value = ageText,
-                        onValueChange = { ageText = it },
-                        label = { Text("Age") },
-                        singleLine = true,
-                        colors = fieldColors,
-                        shape = RectangleShape,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(0.6f).testTag("heaven_age_input")
+                for (stepNum in 1..totalSteps) {
+                    val active = stepNum <= currentIdx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp)
+                            .background(
+                                color = if (active) DragonGold else UiBorderSubtle,
+                                shape = RectangleShape
+                            )
                     )
                 }
             }
 
-            errorMessage?.let { msg ->
+            when (state.step) {
+                HeavenOtpStep.EMAIL_ENTRY -> {
+                    Text(
+                        text = if (state.isUpgradeFromGuest) {
+                            "Link your Guest progress by verifying your email with an 8-digit code."
+                        } else {
+                            "Enter your email to receive an 8-digit HEAVEN sign-in verification code."
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        ),
+                        color = UiTextSecondary
+                    )
+
+                    OutlinedTextField(
+                        value = state.emailInput,
+                        onValueChange = onEmailChange,
+                        label = { Text("Email Address") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        shape = RectangleShape,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            if (!state.isBusy) onRequestOtp()
+                        }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("heaven_otp_email_input")
+                    )
+
+                    HeavenOtpFeedbackBanners(state.errorMessage, state.statusMessage)
+
+                    DragonGoldActionButton(
+                        label = if (state.isBusy) "SENDING OTP..." else "SEND 8-DIGIT OTP",
+                        onClick = { if (!state.isBusy) onRequestOtp() },
+                        tag = "heaven_otp_send_button",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    )
+                }
+
+                HeavenOtpStep.OTP_VERIFY -> {
+                    val masked = remember(state.emailInput) {
+                        EmailMasker.mask(state.emailInput.trim()).ifBlank { state.emailInput.trim() }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Code sent to $masked",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontSize = 11.sp
+                            ),
+                            color = UiTextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable(enabled = !state.isBusy, onClick = onBackToEmail)
+                                .padding(horizontal = 8.dp)
+                                .testTag("heaven_otp_back_email_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Change",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = HudBodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    textDecoration = TextDecoration.Underline
+                                ),
+                                color = DragonGold
+                            )
+                        }
+                    }
+
+                    // 8 individual OTP boxes with auto-advance, backspace-to-previous, and multi-digit paste
+                    OtpEightDigitBoxesRow(
+                        digits = state.otpDigits,
+                        enabled = !state.isBusy,
+                        onDigitChange = onOtpDigitChange,
+                        onPasteCode = onPasteOtp,
+                        onCompleteDone = { if (!state.isBusy) onVerifyOtp() }
+                    )
+
+                    HeavenOtpFeedbackBanners(state.errorMessage, state.statusMessage)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val canResend = !state.isBusy && state.resendCooldownSeconds <= 0
+                        DragonTacticalButton(
+                            label = if (state.resendCooldownSeconds > 0) {
+                                "RESEND (${state.resendCooldownSeconds}s)"
+                            } else {
+                                "RESEND OTP"
+                            },
+                            textColor = if (canResend) DragonGold else UiTextMuted,
+                            borderColor = if (canResend) UiBorderGold else UiBorderSubtle,
+                            fontSize = 10.5.sp,
+                            onClick = { if (canResend) onResendOtp() },
+                            tag = "heaven_otp_resend_button",
+                            modifier = Modifier
+                                .weight(0.45f)
+                                .height(48.dp)
+                        )
+                        DragonGoldActionButton(
+                            label = if (state.isBusy) "VERIFYING..." else "VERIFY CODE",
+                            onClick = { if (!state.isBusy) onVerifyOtp() },
+                            tag = "heaven_otp_verify_button",
+                            modifier = Modifier
+                                .weight(0.55f)
+                                .height(48.dp)
+                        )
+                    }
+                }
+
+                HeavenOtpStep.USERNAME_CREATION -> {
+                    Text(
+                        text = stringResource(R.string.guest_create_subtitle),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        ),
+                        color = UiTextSecondary
+                    )
+
+                    OutlinedTextField(
+                        value = state.usernameInput,
+                        onValueChange = onUsernameChange,
+                        label = { Text(stringResource(R.string.guest_username_label)) },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.guest_username_placeholder),
+                                color = UiTextMuted
+                            )
+                        },
+                        singleLine = true,
+                        colors = fieldColors,
+                        shape = RectangleShape,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            if (!state.isBusy) onSubmitUsername()
+                        }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("heaven_otp_username_input")
+                    )
+
+                    Text(
+                        text = stringResource(R.string.guest_username_hint),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = UiTextMuted
+                    )
+
+                    HeavenOtpFeedbackBanners(state.errorMessage, state.statusMessage)
+
+                    DragonGoldActionButton(
+                        label = if (state.isBusy) "CREATING..." else "ENTER DRAGON KING",
+                        onClick = { if (!state.isBusy) onSubmitUsername() },
+                        tag = "heaven_otp_username_submit",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeavenOtpFeedbackBanners(
+    errorMessage: String?,
+    statusMessage: String?
+) {
+    errorMessage?.let { msg ->
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(UiCrimsonLight.copy(alpha = 0.14f), RectangleShape)
+                .border(0.8.dp, UiCrimsonLight, RectangleShape)
+                .padding(8.dp)
+                .testTag("heaven_otp_error")
+        ) {
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                color = UiCrimsonLight
+            )
+        }
+    }
+
+    statusMessage?.let { msg ->
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(UiEmeraldLight.copy(alpha = 0.14f), RectangleShape)
+                .border(0.8.dp, UiEmeraldLight, RectangleShape)
+                .padding(8.dp)
+                .testTag("heaven_otp_status")
+        ) {
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                color = UiEmeraldLight
+            )
+        }
+    }
+}
+
+@Composable
+private fun OtpEightDigitBoxesRow(
+    digits: List<String>,
+    enabled: Boolean,
+    onDigitChange: (Int, String) -> Unit,
+    onPasteCode: (String, Int) -> Unit,
+    onCompleteDone: () -> Unit
+) {
+    val focusRequesters = remember { List(8) { FocusRequester() } }
+    LaunchedEffect(Unit) {
+        runCatching { focusRequesters.firstOrNull()?.requestFocus() }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("heaven_otp_boxes_row"),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 0 until 8) {
+            val digitValue = digits.getOrElse(i) { "" }
+            val hasValue = digitValue.isNotEmpty()
+            BasicTextField(
+                value = digitValue,
+                onValueChange = { raw ->
+                    val cleaned = raw.filter { it.isDigit() }
+                    when {
+                        cleaned.length >= 2 -> {
+                            onPasteCode(cleaned, if (cleaned.length >= 8) 0 else i)
+                            val targetIdx = ((if (cleaned.length >= 8) 0 else i) + cleaned.length).coerceAtMost(7)
+                            runCatching { focusRequesters[targetIdx].requestFocus() }
+                        }
+                        cleaned.length == 1 -> {
+                            onDigitChange(i, cleaned)
+                            if (i < 7) {
+                                runCatching { focusRequesters[i + 1].requestFocus() }
+                            }
+                        }
+                        else -> {
+                            onDigitChange(i, "")
+                        }
+                    }
+                },
+                enabled = enabled,
+                singleLine = true,
+                cursorBrush = SolidColor(DragonGold),
+                textStyle = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = UiTextPrimary,
+                    textAlign = TextAlign.Center
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = if (i == 7) ImeAction.Done else ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { if (i < 7) runCatching { focusRequesters[i + 1].requestFocus() } },
+                    onDone = { onCompleteDone() }
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .focusRequester(focusRequesters[i])
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.nativeKeyEvent.action == AndroidKeyEvent.ACTION_DOWN &&
+                            keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DEL &&
+                            digitValue.isEmpty() &&
+                            i > 0
+                        ) {
+                            onDigitChange(i - 1, "")
+                            runCatching { focusRequesters[i - 1].requestFocus() }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    .testTag("heaven_otp_box_$i"),
+                decorationBox = { innerTextField ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(UiGlassInset, RectangleShape)
+                            .border(
+                                width = if (hasValue) 1.2.dp else 0.9.dp,
+                                color = if (hasValue) DragonGold else UiBorderSubtle,
+                                shape = RectangleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        innerTextField()
+                    }
+                }
+            )
+        }
+    }
+}
+
+/**
+ * First-time Google Sign-In prompt collecting ONLY a unique alphanumeric username.
+ */
+@Composable
+internal fun GoogleUsernamePromptDialog(
+    state: GoogleUsernamePromptState,
+    onUsernameChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onCancelSignOut: () -> Unit
+) {
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = UiTextPrimary,
+        unfocusedTextColor = UiTextPrimary,
+        focusedContainerColor = UiGlassInset,
+        unfocusedContainerColor = UiGlassInset,
+        focusedBorderColor = DragonGold,
+        unfocusedBorderColor = UiBorderSubtle,
+        focusedLabelColor = DragonGold,
+        unfocusedLabelColor = UiTextSecondary,
+        cursorColor = DragonGold
+    )
+
+    Dialog(
+        onDismissRequest = { if (!state.isBusy) onCancelSignOut() },
+        properties = DialogProperties(
+            dismissOnBackPress = !state.isBusy,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .widthIn(min = 300.dp, max = 420.dp)
+                .fillMaxWidth(0.88f)
+                .dragonGlassPanel(
+                    topColor = UiGlassTop,
+                    bottomColor = UiGlassBottom,
+                    borderColor = UiBorderGoldSoft,
+                    borderWidth = 1.dp
+                )
+                .padding(16.dp)
+                .testTag("google_username_dialog"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "COMPLETE GOOGLE ACCOUNT",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    letterSpacing = 0.6.sp
+                ),
+                color = DragonGold
+            )
+            Text(
+                text = stringResource(R.string.guest_create_subtitle),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontSize = 11.5.sp
+                ),
+                color = UiTextSecondary
+            )
+
+            OutlinedTextField(
+                value = state.usernameInput,
+                onValueChange = onUsernameChange,
+                label = { Text(stringResource(R.string.guest_username_label)) },
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.guest_username_placeholder),
+                        color = UiTextMuted
+                    )
+                },
+                singleLine = true,
+                colors = fieldColors,
+                shape = RectangleShape,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Ascii,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (!state.isBusy) onSubmit()
+                }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("google_username_input")
+            )
+
+            Text(
+                text = stringResource(R.string.guest_username_hint),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = UiTextMuted
+            )
+
+            state.errorMessage?.let { msg ->
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(UiCrimsonLight.copy(alpha = 0.14f), RectangleShape)
                         .border(0.8.dp, UiCrimsonLight, RectangleShape)
                         .padding(8.dp)
-                        .testTag("heaven_auth_error")
+                        .testTag("google_username_error")
                 ) {
                     Text(
                         text = msg,
@@ -1087,61 +1503,97 @@ private fun HeavenAccountAuthDialog(
                 }
             }
 
-            statusMessage?.let { msg ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0x2222C55E), RectangleShape)
-                        .border(0.8.dp, Color(0xFF4ADE80), RectangleShape)
-                        .padding(8.dp)
-                        .testTag("heaven_auth_status")
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                        color = Color(0xFF4ADE80)
-                    )
-                }
-            }
-
-            DragonGoldActionButton(
-                label = when {
-                    busy -> "AUTHENTICATING..."
-                    createMode -> "CREATE ACCOUNT"
-                    else -> "SIGN IN WITH HEAVEN"
-                },
-                onClick = {
-                    if (!busy) {
-                        if (createMode) {
-                            onSignUp(email, password, username, ageText)
-                        } else {
-                            onSignIn(email, password)
-                        }
-                    }
-                },
-                tag = "heaven_submit_button",
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DragonTacticalButton(
-                    label = "RESET PASSWORD",
-                    fontSize = 9.5.sp,
-                    onClick = { if (!busy) onSendPasswordReset(email) },
-                    tag = "heaven_reset_password_button",
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    label = stringResource(R.string.logout_cancel_action).uppercase(),
+                    onClick = { if (!state.isBusy) onCancelSignOut() },
+                    tag = "google_username_cancel",
+                    modifier = Modifier
+                        .weight(0.4f)
+                        .height(48.dp)
                 )
-                DragonTacticalButton(
-                    label = "RESEND VERIFY",
-                    fontSize = 9.5.sp,
-                    onClick = { if (!busy) onResendVerification(email) },
-                    tag = "heaven_resend_verify_button",
-                    modifier = Modifier.weight(1f).height(48.dp)
+                DragonGoldActionButton(
+                    label = if (state.isBusy) "SAVING..." else "CONTINUE",
+                    onClick = { if (!state.isBusy) onSubmit() },
+                    tag = "google_username_submit",
+                    modifier = Modifier
+                        .weight(0.6f)
+                        .height(48.dp)
                 )
             }
+        }
+    }
+}
+
+/**
+ * Blocking runtime online-enforcement overlay displayed whenever connectivity or backend reachability
+ * drops while the user is authenticated. Does not delete saved session tokens.
+ */
+@Composable
+internal fun ConnectionLostBlockingOverlay(
+    message: String,
+    retrying: Boolean,
+    onRetry: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xD605070B))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .padding(20.dp)
+            .testTag("connection_lost_dialog"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 280.dp, max = 420.dp)
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = Color(0xF5211015),
+                    bottomColor = Color(0xFA10090C),
+                    borderColor = UiCrimsonLight,
+                    borderWidth = 1.dp
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = stringResource(R.string.connection_lost_title),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    letterSpacing = 0.8.sp
+                ),
+                color = UiCrimsonLight,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = message.ifBlank { stringResource(R.string.startup_offline_error) },
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp
+                ),
+                color = UiTextPrimary,
+                textAlign = TextAlign.Center
+            )
+            DragonGoldActionButton(
+                label = if (retrying) "RECONNECTING..." else stringResource(R.string.connection_lost_retry),
+                onClick = { if (!retrying) onRetry() },
+                tag = "connection_lost_retry_button",
+                modifier = Modifier
+                    .width(180.dp)
+                    .height(48.dp)
+            )
         }
     }
 }
@@ -1193,231 +1645,3 @@ private fun AuthFeedbackDialog(
     }
 }
 
-/**
- * Guest Account Creation Screen ("Create Your Account") collecting strict alphanumeric Username
- * and numeric Age, saving locally offline before entering the Dragon King Lobby.
- */
-@Composable
-fun GuestAccountCreationScreen(
-    formState: GuestAccountFormState,
-    onUsernameChange: (String) -> Unit,
-    onAgeChange: (String) -> Unit,
-    onSubmit: () -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    BackHandler(enabled = !formState.isSubmitting) {
-        onBack()
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF080303))
-            .testTag("guest_account_creation_screen")
-    ) {
-        AuthDragonBackgroundLayer(modifier = Modifier.fillMaxSize())
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val compact = maxHeight < 340.dp
-            val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = UiTextPrimary,
-                unfocusedTextColor = UiTextPrimary,
-                focusedContainerColor = UiGlassInset,
-                unfocusedContainerColor = UiGlassInset,
-                focusedBorderColor = DragonGold,
-                unfocusedBorderColor = UiBorderSubtle,
-                errorBorderColor = UiCrimsonLight,
-                focusedLabelColor = DragonGold,
-                unfocusedLabelColor = UiTextSecondary,
-                errorLabelColor = UiCrimsonLight,
-                cursorColor = DragonGold
-            )
-
-            Column(
-                modifier = Modifier
-                    .widthIn(min = 320.dp, max = 520.dp)
-                    .fillMaxWidth(0.82f)
-                    .verticalScroll(rememberScrollState())
-                    .dragonGlassPanel(
-                        topColor = UiGlassTop,
-                        bottomColor = UiGlassBottom,
-                        borderColor = UiBorderGoldSoft,
-                        borderWidth = 1.dp
-                    )
-                    .padding(horizontal = 20.dp, vertical = if (compact) 14.dp else 18.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .border(1.dp, UiBorderGold, RectangleShape)
-                                .background(Color(0xFF070403), RectangleShape)
-                                .padding(2.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_dragon_king_emblem),
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = stringResource(R.string.guest_create_title),
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = HudBodyFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 17.sp,
-                                    letterSpacing = 0.7.sp
-                                ),
-                                color = DragonGold,
-                                modifier = Modifier.testTag("guest_create_title")
-                            )
-                            Text(
-                                text = stringResource(R.string.guest_create_subtitle),
-                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 11.5.sp),
-                                color = UiTextSecondary
-                            )
-                        }
-                    }
-
-                    DragonCloseIconButton(
-                        onClick = { if (!formState.isSubmitting) onBack() },
-                        visualSize = 32.dp,
-                        iconSize = 13.dp,
-                        contentDesc = stringResource(R.string.guest_create_back),
-                        tag = "guest_back_button"
-                    )
-                }
-
-                // Player Username Field
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedTextField(
-                        value = formState.usernameInput,
-                        onValueChange = onUsernameChange,
-                        label = { Text(stringResource(R.string.guest_username_label)) },
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.guest_username_placeholder),
-                                color = UiTextMuted
-                            )
-                        },
-                        singleLine = true,
-                        isError = formState.usernameError != null,
-                        colors = fieldColors,
-                        shape = RectangleShape,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Next
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("guest_username_input")
-                    )
-
-                    if (formState.usernameError != null) {
-                        Text(
-                            text = formState.usernameError,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = UiCrimsonLight,
-                            modifier = Modifier.testTag("guest_username_error")
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.guest_username_hint),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                            color = UiTextMuted
-                        )
-                    }
-                }
-
-                // Age Field
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedTextField(
-                        value = formState.ageInput,
-                        onValueChange = onAgeChange,
-                        label = { Text(stringResource(R.string.guest_age_label)) },
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.guest_age_placeholder),
-                                color = UiTextMuted
-                            )
-                        },
-                        singleLine = true,
-                        isError = formState.ageError != null,
-                        colors = fieldColors,
-                        shape = RectangleShape,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("guest_age_input")
-                    )
-
-                    if (formState.ageError != null) {
-                        Text(
-                            text = formState.ageError,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = UiCrimsonLight,
-                            modifier = Modifier.testTag("guest_age_error")
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DragonTacticalButton(
-                        label = stringResource(R.string.guest_create_back),
-                        onClick = { if (!formState.isSubmitting) onBack() },
-                        fontSize = 12.sp,
-                        tag = "guest_cancel_button",
-                        modifier = Modifier
-                            .weight(0.35f)
-                            .height(48.dp)
-                    )
-                    DragonGoldActionButton(
-                        label = stringResource(R.string.guest_create_submit),
-                        icon = PixelHudIconKind.PLAY,
-                        iconSize = 16.dp,
-                        fontSize = 13.sp,
-                        onClick = { if (!formState.isSubmitting) onSubmit() },
-                        tag = "guest_create_submit_button",
-                        modifier = Modifier
-                            .weight(0.65f)
-                            .height(48.dp)
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.guest_privacy_note),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = UiTextMuted,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
-}

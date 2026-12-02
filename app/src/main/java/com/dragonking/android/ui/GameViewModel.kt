@@ -4,13 +4,21 @@ import android.content.Context
 import com.dragonking.android.audio.HapticFeedbackManager
 import com.dragonking.android.audio.RetroSoundPlayer
 import com.dragonking.android.audio.SoundCue
+import com.dragonking.android.backend.AuthMetaInfo
 import com.dragonking.android.backend.AuthSessionState
 import com.dragonking.android.backend.BackendResult
 import com.dragonking.android.backend.BackendSyncCoordinator
 import com.dragonking.android.backend.CloudSyncStatus
+import com.dragonking.android.backend.ConnectionLostUiState
+import com.dragonking.android.backend.ConnectivityChecker
+import com.dragonking.android.backend.EmailMasker
 import com.dragonking.android.backend.GoogleCredentialHelper
 import com.dragonking.android.backend.GoogleSignInCredentialResult
+import com.dragonking.android.backend.GoogleUsernamePromptState
+import com.dragonking.android.backend.HeavenOtpFlowState
+import com.dragonking.android.backend.HeavenOtpStep
 import com.dragonking.android.backend.LeaderboardEntryViewModel
+import com.dragonking.android.backend.NetworkConnectivityMonitor
 import com.dragonking.android.backend.PlayerXpCalculator
 import com.dragonking.android.backend.RemoteServerCatalogSnapshot
 import com.dragonking.android.backend.RoyalePrizeModel
@@ -146,7 +154,10 @@ class GameViewModel(
     private val startupTimingConfig: StartupTimingConfig = StartupTimingConfig(),
     mainDispatcher: CoroutineDispatcher? = null,
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val loadingHooks: LoadingExecutionHooks = DefaultLoadingExecutionHooks
+    private val loadingHooks: LoadingExecutionHooks = DefaultLoadingExecutionHooks,
+    backendSyncCoordinatorOverride: BackendSyncCoordinator? = null,
+    connectivityCheckerOverride: ConnectivityChecker? = null,
+    private val strictOnlineMode: Boolean = (appContext != null || backendSyncCoordinatorOverride != null || connectivityCheckerOverride != null)
 ) {
     private val appContextOrNull: Context? = appContext?.applicationContext
     private val bossAssetResolver: BossAssetPathResolver = appContextOrNull?.assets?.let { assets ->
@@ -172,13 +183,19 @@ class GameViewModel(
         hooks = loadingHooks,
         bossAssetResolver = bossAssetResolver
     )
-    val backendSyncCoordinator = BackendSyncCoordinator(appContext)
+    val backendSyncCoordinator: BackendSyncCoordinator =
+        backendSyncCoordinatorOverride ?: BackendSyncCoordinator(appContext)
+    private val connectivityChecker: ConnectivityChecker =
+        connectivityCheckerOverride ?: NetworkConnectivityMonitor(appContext)
     val authSessionState: StateFlow<AuthSessionState> = backendSyncCoordinator.sessionManager.session
+    val networkConnected: StateFlow<Boolean> = connectivityChecker.isConnected
 
     private var startupJob: Job? = null
     private var levelLoadJob: Job? = null
     private var benchmarkJob: Job? = null
     private var settingsSyncJob: Job? = null
+    private var otpCooldownJob: Job? = null
+    private var networkObserverJob: Job? = null
 
     private val _screenMode = MutableStateFlow(
         if (startWithStartupFlow) GameScreenMode.STARTUP_BLACK else GameScreenMode.HOME
@@ -303,6 +320,18 @@ class GameViewModel(
     private val _authActionMessage = MutableStateFlow<String?>(null)
     val authActionMessage: StateFlow<String?> = _authActionMessage.asStateFlow()
 
+    private val _heavenOtpState = MutableStateFlow(HeavenOtpFlowState())
+    val heavenOtpState: StateFlow<HeavenOtpFlowState> = _heavenOtpState.asStateFlow()
+
+    private val _googleUsernamePrompt = MutableStateFlow(GoogleUsernamePromptState())
+    val googleUsernamePrompt: StateFlow<GoogleUsernamePromptState> = _googleUsernamePrompt.asStateFlow()
+
+    private val _connectionLostState = MutableStateFlow<ConnectionLostUiState?>(null)
+    val connectionLostState: StateFlow<ConnectionLostUiState?> = _connectionLostState.asStateFlow()
+
+    private val _authMetaInfo = MutableStateFlow(AuthMetaInfo())
+    val authMetaInfo: StateFlow<AuthMetaInfo> = _authMetaInfo.asStateFlow()
+
     @Volatile private var userModifiedSettings = false
     @Volatile private var hasLoadedInitialSettings = false
     @Volatile private var userModifiedProgression = false
@@ -341,6 +370,16 @@ class GameViewModel(
                     userModifiedStarsOrLevels
                 hasLoadedInitialProgression = true
                 applyLoadedBundle(loaded, mergeWithPendingChanges = modifiedBeforeLoad)
+            }
+        }
+        if (strictOnlineMode) {
+            connectivityChecker.startMonitoring()
+            networkObserverJob = vmScope.launch {
+                connectivityChecker.isConnected.collect { connected ->
+                    if (!connected && isActiveAuthenticatedScreen(_screenMode.value)) {
+                        handleRuntimeDisconnect()
+                    }
+                }
             }
         }
         if (appContextOrNull != null) {
@@ -755,6 +794,11 @@ class GameViewModel(
     fun onAppResume() {
         appInForeground = true
         applyRuntimeSettings(_settings.value, persist = false)
+        if (strictOnlineMode && isActiveAuthenticatedScreen(_screenMode.value)) {
+            vmScope.launch {
+                verifyActiveSessionAndConnection(syncOnSuccess = false)
+            }
+        }
     }
 
     fun onAppPause() {
@@ -772,6 +816,9 @@ class GameViewModel(
 
     fun release() {
         clearHeldInputs()
+        connectivityChecker.stopMonitoring()
+        networkObserverJob?.cancel()
+        otpCooldownJob?.cancel()
         soundPlayer.release()
         renderer.releaseOffscreenResources()
     }
@@ -1208,6 +1255,7 @@ class GameViewModel(
     }
 
     fun claimDailyLoginReward(): Boolean {
+        if (!requireStrictOnlineForGameplayAction("claim daily login")) return false
         val today = playerDataRepository.currentDateKey()
         var claimedNow = false
         updateProgression { normalized ->
@@ -1230,6 +1278,7 @@ class GameViewModel(
     }
 
     fun claimDailyMission(missionId: String): Boolean {
+        if (!requireStrictOnlineForGameplayAction("claim daily mission")) return false
         val missionDef = PlayerCatalog.dailyMissions.firstOrNull { it.id == missionId } ?: return false
         var claimedNow = false
         updateProgression { normalized ->
@@ -1261,6 +1310,7 @@ class GameViewModel(
     }
 
     fun claimMailReward(mailId: String): Boolean {
+        if (!requireStrictOnlineForGameplayAction("claim mail reward")) return false
         val mail = PlayerCatalog.officialMails.firstOrNull { it.id == mailId } ?: return false
         val attachment = mail.attachment
         if (attachment == null || !attachment.hasAnyReward) return false
@@ -1286,6 +1336,7 @@ class GameViewModel(
     }
 
     fun claimAllMailRewards(): Int {
+        if (!requireStrictOnlineForGameplayAction("claim all mail")) return 0
         var claimedCount = 0
         val claimedIds = mutableListOf<String>()
         updateProgression { state ->
@@ -1442,8 +1493,115 @@ class GameViewModel(
     }
 
     // -------------------------------------------------------------------------
-    // 4-Stage Startup Flow, Offline Auth Selection & Guest Account Creation
+    // Strict Online-Only Startup, Session Restoration & Auth Flows
     // -------------------------------------------------------------------------
+
+    private fun isActiveAuthenticatedScreen(mode: GameScreenMode): Boolean = when (mode) {
+        GameScreenMode.HOME,
+        GameScreenMode.MODE_SELECT,
+        GameScreenMode.PROFILE,
+        GameScreenMode.CHARACTERS,
+        GameScreenMode.INVENTORY,
+        GameScreenMode.EVENTS,
+        GameScreenMode.MAIL,
+        GameScreenMode.LEVEL_LOADING,
+        GameScreenMode.PLAYING -> true
+        else -> false
+    }
+
+    private fun offlineConnectErrorMessage(): String =
+        "Unable to connect to Dragon King servers. Please check your internet connection and try again."
+
+    private fun handleRuntimeDisconnect(detail: String? = null) {
+        if (_screenMode.value == GameScreenMode.PLAYING) {
+            _isPaused.value = true
+            clearHeldInputs()
+        }
+        val current = _connectionLostState.value
+        if (current == null || (!current.requiresReauth)) {
+            _connectionLostState.value = ConnectionLostUiState(
+                message = offlineConnectErrorMessage(),
+                isRetrying = false,
+                errorDetail = detail,
+                requiresReauth = false
+            )
+        }
+    }
+
+    private suspend fun handleConfirmedSessionExpired(message: String) {
+        if (_screenMode.value == GameScreenMode.PLAYING) {
+            _isPaused.value = true
+            clearHeldInputs()
+        }
+        _connectionLostState.value = null
+        logoutAccountInternal(statusNotice = message)
+    }
+
+    fun retryActiveConnection() {
+        val currentLost = _connectionLostState.value ?: ConnectionLostUiState()
+        if (currentLost.isRetrying) return
+        if (currentLost.requiresReauth) {
+            vmScope.launch {
+                logoutAccountInternal(statusNotice = currentLost.message)
+            }
+            return
+        }
+        _connectionLostState.value = currentLost.copy(isRetrying = true, errorDetail = null)
+        vmScope.launch {
+            verifyActiveSessionAndConnection(syncOnSuccess = true)
+        }
+    }
+
+    private suspend fun verifyActiveSessionAndConnection(syncOnSuccess: Boolean) {
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            handleRuntimeDisconnect("No active internet connection.")
+            return
+        }
+        when (val health = backendSyncCoordinator.client.checkServerReachable()) {
+            is BackendResult.Error -> {
+                handleRuntimeDisconnect(health.message)
+                return
+            }
+            is BackendResult.Success -> Unit
+        }
+        val session = backendSyncCoordinator.sessionManager.current
+        if (!session.isSignedIn) {
+            handleConfirmedSessionExpired("No active server session. Please sign in again.")
+            return
+        }
+        when (val validated = backendSyncCoordinator.client.validateOrRefreshSession()) {
+            is BackendResult.Error -> {
+                if (validated.code == "SESSION_EXPIRED" || (!validated.isNetworkError && validated.httpStatus in listOf(401, 403))) {
+                    handleConfirmedSessionExpired(validated.message)
+                } else {
+                    handleRuntimeDisconnect(validated.message)
+                }
+                return
+            }
+            is BackendResult.Success -> {
+                if (syncOnSuccess) {
+                    val syncRes = backendSyncCoordinator.fetchBootstrap(
+                        currentBundle = currentBundleSnapshot(),
+                        deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                        appVersion = "1.00.0"
+                    )
+                    when (syncRes) {
+                        is BackendResult.Success -> applyHydratedBootstrap(syncRes.data)
+                        is BackendResult.Error -> {
+                            if (syncRes.code == "SESSION_EXPIRED" || (!syncRes.isNetworkError && syncRes.httpStatus in listOf(401, 403))) {
+                                handleConfirmedSessionExpired(syncRes.message)
+                                return
+                            } else {
+                                handleRuntimeDisconnect(syncRes.message)
+                                return
+                            }
+                        }
+                    }
+                }
+                _connectionLostState.value = null
+            }
+        }
+    }
 
     fun beginStartupFlow() {
         startupJob?.cancel()
@@ -1452,6 +1610,7 @@ class GameViewModel(
             _heavenLogoAlpha.value = 0f
             _startupBannerState.value = StartupBannerUiState(isInitializing = true, errorMessage = null)
             _mainLoadingState.value = MainLoadingUiState()
+            _connectionLostState.value = null
 
             if (startupTimingConfig.blackScreenMillis > 0L) {
                 delay(startupTimingConfig.blackScreenMillis)
@@ -1477,7 +1636,7 @@ class GameViewModel(
                 _heavenLogoAlpha.value = 0f
             }
 
-            // Stage 3: Dragon King Banner Screen + Core System Initialization
+            // Stage 3: Dragon King Banner Screen + Core System & Backend Connectivity Initialization
             executeStartupBannerStage()
         }
     }
@@ -1529,9 +1688,30 @@ class GameViewModel(
             }
             _knownLocalUsernames.value = _knownLocalUsernames.value + coreData.bundle.knownLocalUsernames
         }
+
+        if (strictOnlineMode) {
+            if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+                _startupBannerState.value = StartupBannerUiState(
+                    isInitializing = false,
+                    errorMessage = offlineConnectErrorMessage()
+                )
+                return
+            }
+            when (backendSyncCoordinator.client.checkServerReachable()) {
+                is BackendResult.Error -> {
+                    _startupBannerState.value = StartupBannerUiState(
+                        isInitializing = false,
+                        errorMessage = offlineConnectErrorMessage()
+                    )
+                    return
+                }
+                is BackendResult.Success -> Unit
+            }
+        }
+
         _startupBannerState.value = StartupBannerUiState(isInitializing = false, errorMessage = null)
 
-        // Stage 4: Main Game Loading Screen (real 0%-100% progress)
+        // Stage 4: Main Game Loading Screen (real 0%-100% progress + strict online session restore)
         executeMainGameLoadingStage()
     }
 
@@ -1567,39 +1747,126 @@ class GameViewModel(
             return
         }
 
-        // Restore cached cloud bootstrap & refresh session if signed in
-        val cachedBootstrap = runCatching {
-            backendSyncCoordinator.loadCachedBootstrap(currentBundleSnapshot())
-        }.getOrNull()
-        if (cachedBootstrap != null) {
-            _remoteCatalogSnapshot.value = cachedBootstrap.remoteCatalog
+        if (strictOnlineMode) {
+            if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+                _mainLoadingState.value = _mainLoadingState.value.copy(
+                    isComplete = false,
+                    errorMessage = offlineConnectErrorMessage()
+                )
+                return
+            }
+            when (backendSyncCoordinator.client.checkServerReachable()) {
+                is BackendResult.Error -> {
+                    _mainLoadingState.value = _mainLoadingState.value.copy(
+                        isComplete = false,
+                        errorMessage = offlineConnectErrorMessage()
+                    )
+                    return
+                }
+                is BackendResult.Success -> Unit
+            }
         }
 
         val session = backendSyncCoordinator.sessionManager.load()
-        // Route only after 100% completion: returning account/session -> Lobby; first-time user -> Auth Selection
-        if (_guestAccount.value.hasValidAccount || session.isSignedIn) {
-            _screenMode.value = GameScreenMode.HOME
-            if (SupabaseConfig.current().isConfigured && appContextOrNull != null && session.isSignedIn) {
-                vmScope.launch {
-                    val validated = backendSyncCoordinator.client.validateOrRefreshSession()
-                    if (validated is BackendResult.Success) {
-                        triggerManualCloudSync()
+        if (!session.isSignedIn) {
+            _screenMode.value = GameScreenMode.AUTH_SELECTION
+            return
+        }
+
+        // Strict session validation & refresh: never wipe tokens on network loss
+        when (val validated = backendSyncCoordinator.client.validateOrRefreshSession()) {
+            is BackendResult.Error -> {
+                if (validated.code == "SESSION_EXPIRED" || (!validated.isNetworkError && validated.httpStatus in listOf(401, 403))) {
+                    logoutAccountInternal(statusNotice = validated.message)
+                } else {
+                    _mainLoadingState.value = _mainLoadingState.value.copy(
+                        isComplete = false,
+                        errorMessage = offlineConnectErrorMessage()
+                    )
+                }
+                return
+            }
+            is BackendResult.Success -> {
+                val bootstrap = backendSyncCoordinator.fetchBootstrap(
+                    currentBundle = currentBundleSnapshot(),
+                    deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                    appVersion = "1.00.0"
+                )
+                when (bootstrap) {
+                    is BackendResult.Error -> {
+                        if (bootstrap.code == "SESSION_EXPIRED" || (!bootstrap.isNetworkError && bootstrap.httpStatus in listOf(401, 403))) {
+                            logoutAccountInternal(statusNotice = bootstrap.message)
+                        } else {
+                            _mainLoadingState.value = _mainLoadingState.value.copy(
+                                isComplete = false,
+                                errorMessage = offlineConnectErrorMessage()
+                            )
+                        }
+                        return
+                    }
+                    is BackendResult.Success -> {
+                        applyHydratedBootstrap(bootstrap.data)
+                        val hydratedAcc = bootstrap.data.bundle.account
+                        val verifiedSession = validated.data
+                        if (!hydratedAcc.usernameClaimed && verifiedSession.accountType != "GUEST") {
+                            _screenMode.value = GameScreenMode.AUTH_SELECTION
+                            if (verifiedSession.accountType == "GOOGLE" || hydratedAcc.authProvider == AuthProvider.GOOGLE) {
+                                _googleUsernamePrompt.value = GoogleUsernamePromptState(visible = true)
+                            } else {
+                                _heavenOtpState.value = HeavenOtpFlowState(
+                                    visible = true,
+                                    isUpgradeFromGuest = false,
+                                    step = HeavenOtpStep.USERNAME_CREATION,
+                                    emailInput = verifiedSession.email
+                                )
+                            }
+                            return
+                        }
+                        _screenMode.value = GameScreenMode.HOME
                     }
                 }
             }
-        } else {
-            _screenMode.value = GameScreenMode.AUTH_SELECTION
         }
     }
 
     fun selectContinueAsGuest() {
-        if (_guestAccount.value.hasValidAccount) {
-            _screenMode.value = GameScreenMode.HOME
+        signInAsGuestOnline()
+    }
+
+    fun signInAsGuestOnline() {
+        if (_authActionBusy.value) return
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            _authActionError.value = offlineConnectErrorMessage()
             return
         }
-        _guestFormState.value = GuestAccountFormState()
-        _screenMode.value = GameScreenMode.GUEST_ACCOUNT_CREATION
-        triggerUiFeedback()
+        clearAuthFeedback()
+        _authActionBusy.value = true
+        vmScope.launch {
+            when (val anon = backendSyncCoordinator.client.signInAnonymouslyAsGuest()) {
+                is BackendResult.Success -> {
+                    val bootstrap = backendSyncCoordinator.fetchBootstrap(
+                        currentBundle = playerDataRepository.defaultInitialBundle(),
+                        deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                        appVersion = "1.00.0"
+                    )
+                    when (bootstrap) {
+                        is BackendResult.Success -> {
+                            applyHydratedBootstrap(bootstrap.data)
+                            _screenMode.value = GameScreenMode.HOME
+                            triggerUiFeedback()
+                        }
+                        is BackendResult.Error -> {
+                            backendSyncCoordinator.sessionManager.clear()
+                            _authActionError.value = bootstrap.message.ifBlank { offlineConnectErrorMessage() }
+                        }
+                    }
+                }
+                is BackendResult.Error -> {
+                    _authActionError.value = anon.message.ifBlank { offlineConnectErrorMessage() }
+                }
+            }
+            _authActionBusy.value = false
+        }
     }
 
     fun backToAuthSelection() {
@@ -1635,73 +1902,7 @@ class GameViewModel(
     }
 
     fun submitGuestAccountCreation(): Boolean {
-        val form = _guestFormState.value
-        if (form.isSubmitting) return false
-        val usernameCheck = GuestAccountValidator.validateUsername(
-            rawInput = form.usernameInput,
-            existingNormalizedUsernames = _knownLocalUsernames.value
-        )
-        val ageCheck = GuestAccountValidator.validateAge(form.ageInput)
-        if (!usernameCheck.isValid || !ageCheck.isValid) {
-            _guestFormState.value = form.copy(
-                usernameError = usernameCheck.errorOrNull,
-                ageError = ageCheck.errorOrNull
-            )
-            return false
-        }
-
-        val parsedAge = form.ageInput.toInt()
-        val stableId = _guestAccount.value.playerId.takeIf { it.isNotBlank() }
-            ?: GuestAccountValidator.generateStablePlayerId()
-        val newAccount = LocalPlayerAccount(
-            playerId = stableId,
-            username = form.usernameInput,
-            age = parsedAge,
-            accountCreated = true,
-            authProvider = AuthProvider.GUEST,
-            createdAtEpochMillis = System.currentTimeMillis()
-        )
-        val updatedKnown = _knownLocalUsernames.value + form.usernameInput.lowercase(Locale.US)
-        val updatedStats = _profileStats.value.copy(playerId = stableId)
-        val today = playerDataRepository.currentDateKey()
-        val initializedProgression = PlayerDataRepository.normalizeForDate(_progressionState.value, today)
-
-        hasLoadedInitialProgression = true
-        userModifiedProgression = true
-        userModifiedProfileStats = true
-        _guestAccount.value = newAccount
-        _knownLocalUsernames.value = updatedKnown
-        _profileStats.value = updatedStats
-        _progressionState.value = initializedProgression
-        _guestFormState.value = form.copy(
-            usernameError = null,
-            ageError = null,
-            isSubmitting = true
-        )
-
-        val bundle = PersistedPlayerBundle(
-            progression = initializedProgression,
-            profileStats = updatedStats,
-            bestStarsByLevel = _bestStarsByLevel.value,
-            unlockedLevelIds = _unlockedLevelIds.value,
-            account = newAccount,
-            knownLocalUsernames = updatedKnown
-        )
-        vmScope.launch {
-            runCatching { playerDataRepository.saveBundleAwait(bundle) }
-            _guestFormState.value = _guestFormState.value.copy(isSubmitting = false)
-            _screenMode.value = GameScreenMode.HOME
-            triggerUiFeedback()
-            if (SupabaseConfig.current().isConfigured && appContextOrNull != null) {
-                val anonRes = backendSyncCoordinator.client.signInAnonymouslyAsGuest(
-                    username = newAccount.username,
-                    age = newAccount.age
-                )
-                if (anonRes is BackendResult.Success) {
-                    triggerManualCloudSync()
-                }
-            }
-        }
+        signInAsGuestOnline()
         return true
     }
 
@@ -1717,6 +1918,7 @@ class GameViewModel(
     }
 
     fun startGame() {
+        if (!requireStrictOnlineForGameplayAction("start stage")) return
         val chosen = LevelRegistry.getById(_selectedLevelId.value)
         if (useLevelLoadingScreen) {
             beginLevelLoading(chosen.config.id)
@@ -1856,6 +2058,7 @@ class GameViewModel(
     }
 
     fun playNextLevel() {
+        if (!requireStrictOnlineForGameplayAction("advance to next stage")) return
         val next = LevelRegistry.nextLevelAfter(engine.currentLevel.config.id)
         if (next != null) {
             userModifiedStarsOrLevels = true
@@ -1937,8 +2140,38 @@ class GameViewModel(
         }
     }
 
+    private fun requireStrictOnlineForGameplayAction(actionLabel: String): Boolean {
+        if (!strictOnlineMode) return true
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            handleRuntimeDisconnect("Network unavailable during $actionLabel.")
+            _liveOpsFeedback.value = "Internet connection required to $actionLabel."
+            return false
+        }
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            _liveOpsFeedback.value = "Sign in online required to $actionLabel."
+            return false
+        }
+        return true
+    }
+
+    private suspend fun applyHydratedBootstrap(hydrated: com.dragonking.android.backend.BootstrapHydrationResult) {
+        _remoteCatalogSnapshot.value = hydrated.remoteCatalog
+        _authMetaInfo.value = hydrated.authMeta
+        applyLoadedBundle(hydrated.bundle, mergeWithPendingChanges = false)
+        runCatching { playerDataRepository.saveBundleAwait(hydrated.bundle) }
+        val pending = runCatching { backendSyncCoordinator.pendingCount() }.getOrDefault(0)
+        _cloudSyncStatus.value = CloudSyncStatus(
+            isConfigured = SupabaseConfig.current().isConfigured,
+            isSyncing = false,
+            pendingQueueCount = pending,
+            lastSyncEpochMillis = System.currentTimeMillis(),
+            lastSyncMessage = "Synced (${hydrated.remoteCatalog.storeOffers.size} store offers)"
+        )
+    }
+
     private fun scheduleSettingsCloudSync(settings: GameSettings) {
-        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
+        if (!SupabaseConfig.current().isConfigured || !strictOnlineMode) return
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) return
         settingsSyncJob?.cancel()
         settingsSyncJob = vmScope.launch {
             delay(450L)
@@ -1952,7 +2185,8 @@ class GameViewModel(
         equippedCharacterId: String? = null,
         toggleEquipItemId: String? = null
     ) {
-        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
+        if (!SupabaseConfig.current().isConfigured || !strictOnlineMode) return
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) return
         vmScope.launch {
             backendSyncCoordinator.syncEquipmentOrStage(
                 selectedLevelId = selectedLevelId,
@@ -1974,7 +2208,8 @@ class GameViewModel(
         braziersLit: Int,
         runDurationSeconds: Float
     ) {
-        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
+        if (!SupabaseConfig.current().isConfigured || !strictOnlineMode) return
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) return
         vmScope.launch {
             val res = backendSyncCoordinator.syncLevelCompletion(
                 levelId = levelId,
@@ -1987,30 +2222,40 @@ class GameViewModel(
                 braziersLit = braziersLit,
                 runDurationSeconds = runDurationSeconds
             )
-            if (res is BackendResult.Success) {
-                applyServerMutationEnvelope(res.data)
+            when (res) {
+                is BackendResult.Success -> applyServerMutationEnvelope(res.data)
+                is BackendResult.Error -> {
+                    if (res.isNetworkError) handleRuntimeDisconnect(res.message)
+                }
             }
             refreshPendingSyncCount()
         }
     }
 
     private fun dispatchClaimRewardAsync(source: String, targetId: String) {
-        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
+        if (!SupabaseConfig.current().isConfigured || !strictOnlineMode) return
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) return
         vmScope.launch {
             val body = JSONObject()
                 .put("reward_source", source)
                 .put("target_id", targetId)
                 .put("idempotency_key", "$source:$targetId:${UUID.randomUUID()}")
             val res = backendSyncCoordinator.client.invokeFunction("claim-reward", body)
-            if (res is BackendResult.Error && res.isNetworkError) {
-                backendSyncCoordinator.enqueueOperation("claim-reward", body)
+            when (res) {
+                is BackendResult.Success -> applyServerMutationEnvelope(res.data)
+                is BackendResult.Error -> {
+                    if (res.isNetworkError) {
+                        backendSyncCoordinator.enqueueOperation("claim-reward", body)
+                    }
+                }
             }
             refreshPendingSyncCount()
         }
     }
 
     private fun dispatchMailClaimAsync(mailId: String) {
-        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
+        if (!SupabaseConfig.current().isConfigured || !strictOnlineMode) return
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) return
         vmScope.launch {
             val body = JSONObject()
                 .put("mail_id", mailId)
@@ -2068,7 +2313,16 @@ class GameViewModel(
                 isConfigured = false,
                 isSyncing = false,
                 pendingQueueCount = 0,
-                lastSyncMessage = "Offline mode (configure SUPABASE_URL & SUPABASE_ANON_KEY in supabase/config/config.kt)"
+                lastSyncMessage = "Backend not configured"
+            )
+            return
+        }
+        if (!connectivityChecker.isNetworkAvailableNow()) {
+            handleRuntimeDisconnect("Offline during manual cloud sync.")
+            _cloudSyncStatus.value = _cloudSyncStatus.value.copy(
+                isConfigured = true,
+                isSyncing = false,
+                lastSyncMessage = "No internet connection"
             )
             return
         }
@@ -2076,7 +2330,7 @@ class GameViewModel(
             _cloudSyncStatus.value = _cloudSyncStatus.value.copy(
                 isConfigured = true,
                 isSyncing = false,
-                lastSyncMessage = "Sign in with HEAVEN or Google to sync to cloud"
+                lastSyncMessage = "Authentication required"
             )
             return
         }
@@ -2093,152 +2347,346 @@ class GameViewModel(
             )
             val pending = runCatching { backendSyncCoordinator.pendingCount() }.getOrDefault(0)
             when (res) {
-                is BackendResult.Success -> {
-                    val hydrated = res.data
-                    _remoteCatalogSnapshot.value = hydrated.remoteCatalog
-                    applyLoadedBundle(hydrated.bundle, mergeWithPendingChanges = false)
-                    playerDataRepository.saveBundleAwait(hydrated.bundle)
-                    _cloudSyncStatus.value = CloudSyncStatus(
-                        isConfigured = true,
-                        isSyncing = false,
-                        pendingQueueCount = pending,
-                        lastSyncEpochMillis = System.currentTimeMillis(),
-                        lastSyncMessage = "Synced (${hydrated.remoteCatalog.storeOffers.size} store offers)"
-                    )
-                }
+                is BackendResult.Success -> applyHydratedBootstrap(res.data)
                 is BackendResult.Error -> {
-                    _cloudSyncStatus.value = _cloudSyncStatus.value.copy(
-                        isConfigured = true,
-                        isSyncing = false,
-                        pendingQueueCount = pending,
-                        lastSyncMessage = "Sync deferred: ${res.message}"
-                    )
-                }
-            }
-        }
-    }
-
-    fun signInHeavenEmail(email: String, password: String) {
-        if (_authActionBusy.value) return
-        if (email.isBlank() || !email.contains("@")) {
-            _authActionError.value = "Enter a valid email address."
-            return
-        }
-        if (password.length < 6) {
-            _authActionError.value = "Password must be at least 6 characters."
-            return
-        }
-        if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase credentials not configured in supabase/config/config.kt."
-            return
-        }
-        clearAuthFeedback()
-        _authActionBusy.value = true
-        vmScope.launch {
-            when (val res = backendSyncCoordinator.client.signInHeavenEmail(email, password)) {
-                is BackendResult.Success -> {
-                    completeCloudSignIn(AuthProvider.EMAIL, fallbackName = email.substringBefore("@"))
-                }
-                is BackendResult.Error -> {
-                    _authActionError.value = res.message
-                }
-            }
-            _authActionBusy.value = false
-        }
-    }
-
-    fun signUpHeavenEmail(email: String, password: String, username: String, ageText: String) {
-        if (_authActionBusy.value) return
-        if (email.isBlank() || !email.contains("@")) {
-            _authActionError.value = "Enter a valid email address."
-            return
-        }
-        if (password.length < 6) {
-            _authActionError.value = "Password must be at least 6 characters."
-            return
-        }
-        val userCheck = GuestAccountValidator.validateUsername(username)
-        if (!userCheck.isValid) {
-            _authActionError.value = userCheck.errorOrNull ?: "Invalid username."
-            return
-        }
-        val ageCheck = GuestAccountValidator.validateAge(ageText)
-        if (!ageCheck.isValid) {
-            _authActionError.value = ageCheck.errorOrNull ?: "Invalid age."
-            return
-        }
-        if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase credentials not configured in supabase/config/config.kt."
-            return
-        }
-        clearAuthFeedback()
-        _authActionBusy.value = true
-        vmScope.launch {
-            when (val res = backendSyncCoordinator.client.signUpHeavenEmail(
-                email = email,
-                password = password,
-                username = username.trim(),
-                age = ageText.toIntOrNull()
-            )) {
-                is BackendResult.Success -> {
-                    completeCloudSignIn(AuthProvider.EMAIL, fallbackName = username.trim(), age = ageText.toIntOrNull() ?: 18)
-                }
-                is BackendResult.Error -> {
-                    if (res.code == "EMAIL_CONFIRMATION_REQUIRED") {
-                        _authActionMessage.value = res.message
+                    if (res.code == "SESSION_EXPIRED" || (!res.isNetworkError && res.httpStatus in listOf(401, 403))) {
+                        handleConfirmedSessionExpired(res.message)
                     } else {
-                        _authActionError.value = res.message
+                        _cloudSyncStatus.value = _cloudSyncStatus.value.copy(
+                            isConfigured = true,
+                            isSyncing = false,
+                            pendingQueueCount = pending,
+                            lastSyncMessage = "Sync failed: ${res.message}"
+                        )
                     }
                 }
             }
-            _authActionBusy.value = false
         }
     }
 
-    fun sendHeavenPasswordReset(email: String) {
-        if (email.isBlank() || !email.contains("@")) {
-            _authActionError.value = "Enter your account email first."
-            return
-        }
-        if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase credentials not configured in supabase/config/config.kt."
+    // -------------------------------------------------------------------------
+    // HEAVEN 3-Step 8-Digit Email OTP Flow (Login, Signup & Guest Upgrade)
+    // -------------------------------------------------------------------------
+
+    fun openHeavenOtpPopup(isUpgradeFromGuest: Boolean = false) {
+        if (isUpgradeFromGuest && !backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            _authActionError.value = "Active server session required to upgrade Guest account."
             return
         }
         clearAuthFeedback()
-        _authActionBusy.value = true
+        otpCooldownJob?.cancel()
+        _heavenOtpState.value = HeavenOtpFlowState(
+            visible = true,
+            isUpgradeFromGuest = isUpgradeFromGuest,
+            step = HeavenOtpStep.EMAIL_ENTRY
+        )
+    }
+
+    fun closeHeavenOtpPopup() {
+        if (_heavenOtpState.value.isBusy) return
+        otpCooldownJob?.cancel()
+        _heavenOtpState.value = HeavenOtpFlowState()
+        clearAuthFeedback()
+    }
+
+    fun updateHeavenEmailInput(rawEmail: String) {
+        _heavenOtpState.value = _heavenOtpState.value.copy(
+            emailInput = rawEmail,
+            errorMessage = null
+        )
+    }
+
+    fun submitHeavenEmailOtpRequest() {
+        val state = _heavenOtpState.value
+        if (state.isBusy) return
+        val email = state.emailInput.trim()
+        if (email.isBlank() || !email.contains("@") || !email.substringAfter("@").contains(".")) {
+            _heavenOtpState.value = state.copy(errorMessage = "Enter a valid email address.")
+            return
+        }
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            _heavenOtpState.value = state.copy(errorMessage = offlineConnectErrorMessage())
+            return
+        }
+        _heavenOtpState.value = state.copy(isBusy = true, errorMessage = null, statusMessage = null)
         vmScope.launch {
-            when (val res = backendSyncCoordinator.client.sendPasswordReset(email)) {
-                is BackendResult.Success -> _authActionMessage.value = "Password reset link sent to ${email.trim()}."
-                is BackendResult.Error -> _authActionError.value = res.message
+            val res = if (state.isUpgradeFromGuest) {
+                backendSyncCoordinator.client.sendGuestUpgradeEmailOtp(email)
+            } else {
+                backendSyncCoordinator.client.sendHeavenEmailOtp(email)
             }
-            _authActionBusy.value = false
+            when (res) {
+                is BackendResult.Success -> {
+                    val masked = EmailMasker.mask(email).ifBlank { email }
+                    _heavenOtpState.value = _heavenOtpState.value.copy(
+                        step = HeavenOtpStep.OTP_VERIFY,
+                        otpDigits = List(8) { "" },
+                        isBusy = false,
+                        errorMessage = null,
+                        statusMessage = "Enter the 8-digit verification code sent to $masked."
+                    )
+                    startOtpResendCooldown(60)
+                }
+                is BackendResult.Error -> {
+                    _heavenOtpState.value = _heavenOtpState.value.copy(
+                        isBusy = false,
+                        errorMessage = res.message
+                    )
+                }
+            }
         }
     }
 
-    fun resendHeavenVerification(email: String) {
-        if (email.isBlank() || !email.contains("@")) {
-            _authActionError.value = "Enter your account email first."
+    fun resendHeavenEmailOtp() {
+        val state = _heavenOtpState.value
+        if (state.isBusy || state.resendCooldownSeconds > 0) return
+        val email = state.emailInput.trim()
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            _heavenOtpState.value = state.copy(errorMessage = offlineConnectErrorMessage())
             return
         }
-        if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase credentials not configured in supabase/config/config.kt."
-            return
-        }
-        clearAuthFeedback()
-        _authActionBusy.value = true
+        _heavenOtpState.value = state.copy(isBusy = true, errorMessage = null)
         vmScope.launch {
-            when (val res = backendSyncCoordinator.client.resendVerificationEmail(email)) {
-                is BackendResult.Success -> _authActionMessage.value = "Verification email resent to ${email.trim()}."
-                is BackendResult.Error -> _authActionError.value = res.message
+            val res = if (state.isUpgradeFromGuest) {
+                backendSyncCoordinator.client.sendGuestUpgradeEmailOtp(email)
+            } else {
+                backendSyncCoordinator.client.sendHeavenEmailOtp(email)
             }
-            _authActionBusy.value = false
+            when (res) {
+                is BackendResult.Success -> {
+                    val masked = EmailMasker.mask(email).ifBlank { email }
+                    _heavenOtpState.value = _heavenOtpState.value.copy(
+                        isBusy = false,
+                        errorMessage = null,
+                        statusMessage = "A new 8-digit verification code was sent to $masked."
+                    )
+                    startOtpResendCooldown(60)
+                }
+                is BackendResult.Error -> {
+                    _heavenOtpState.value = _heavenOtpState.value.copy(
+                        isBusy = false,
+                        errorMessage = res.message
+                    )
+                }
+            }
         }
     }
+
+    fun updateHeavenOtpDigit(index: Int, rawInput: String) {
+        if (index !in 0..7) return
+        val digitsOnly = rawInput.filter { it.isDigit() }
+        if (digitsOnly.length >= 2) {
+            pasteHeavenOtpCode(digitsOnly, startIndex = if (digitsOnly.length >= 8) 0 else index)
+            return
+        }
+        val nextDigits = _heavenOtpState.value.otpDigits.toMutableList()
+        nextDigits[index] = digitsOnly.take(1)
+        _heavenOtpState.value = _heavenOtpState.value.copy(
+            otpDigits = nextDigits,
+            errorMessage = null
+        )
+    }
+
+    fun pasteHeavenOtpCode(rawCode: String, startIndex: Int = 0) {
+        val digitsOnly = rawCode.filter { it.isDigit() }
+        if (digitsOnly.isEmpty()) return
+        val nextDigits = _heavenOtpState.value.otpDigits.toMutableList()
+        val effectiveStart = if (digitsOnly.length >= 8) 0 else startIndex.coerceIn(0, 7)
+        for (i in digitsOnly.indices) {
+            val targetIdx = effectiveStart + i
+            if (targetIdx in 0..7) {
+                nextDigits[targetIdx] = digitsOnly[i].toString()
+            }
+        }
+        _heavenOtpState.value = _heavenOtpState.value.copy(
+            otpDigits = nextDigits,
+            errorMessage = null
+        )
+    }
+
+    fun submitHeavenOtpVerification() {
+        val state = _heavenOtpState.value
+        if (state.isBusy) return
+        val code = state.otpCode
+        if (code.length != 8 || !code.all { it.isDigit() }) {
+            _heavenOtpState.value = state.copy(errorMessage = "Enter the complete 8-digit verification code.")
+            return
+        }
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            _heavenOtpState.value = state.copy(errorMessage = offlineConnectErrorMessage())
+            return
+        }
+        val email = state.emailInput.trim()
+        _heavenOtpState.value = state.copy(isBusy = true, errorMessage = null)
+        vmScope.launch {
+            if (state.isUpgradeFromGuest) {
+                when (val upgradeRes = backendSyncCoordinator.client.verifyGuestUpgradeEmailOtp(email, code)) {
+                    is BackendResult.Success -> {
+                        val bootstrap = backendSyncCoordinator.fetchBootstrap(
+                            currentBundle = currentBundleSnapshot(),
+                            deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                            appVersion = "1.00.0"
+                        )
+                        if (bootstrap is BackendResult.Success) {
+                            applyHydratedBootstrap(bootstrap.data)
+                        } else {
+                            val updatedAcc = _guestAccount.value.copy(
+                                authProvider = AuthProvider.EMAIL,
+                                maskedEmail = upgradeRes.data.resolveMaskedEmail()
+                            )
+                            _guestAccount.value = updatedAcc
+                            playerDataRepository.saveBundleAwait(currentBundleSnapshot())
+                        }
+                        otpCooldownJob?.cancel()
+                        _heavenOtpState.value = HeavenOtpFlowState()
+                        _authActionMessage.value = "Guest account upgraded to HEAVEN Email (${EmailMasker.mask(email)})!"
+                        triggerUiFeedback()
+                    }
+                    is BackendResult.Error -> {
+                        _heavenOtpState.value = _heavenOtpState.value.copy(
+                            isBusy = false,
+                            errorMessage = upgradeRes.message
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            when (val verifyRes = backendSyncCoordinator.client.verifyHeavenEmailOtp(email, code)) {
+                is BackendResult.Success -> {
+                    val bootstrap = backendSyncCoordinator.fetchBootstrap(
+                        currentBundle = playerDataRepository.defaultInitialBundle(),
+                        deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                        appVersion = "1.00.0"
+                    )
+                    when (bootstrap) {
+                        is BackendResult.Success -> {
+                            applyHydratedBootstrap(bootstrap.data)
+                            otpCooldownJob?.cancel()
+                            if (bootstrap.data.bundle.account.usernameClaimed) {
+                                _heavenOtpState.value = HeavenOtpFlowState()
+                                _screenMode.value = GameScreenMode.HOME
+                                triggerUiFeedback()
+                            } else {
+                                _heavenOtpState.value = _heavenOtpState.value.copy(
+                                    step = HeavenOtpStep.USERNAME_CREATION,
+                                    isBusy = false,
+                                    errorMessage = null,
+                                    statusMessage = "Email verified! Choose your unique Dragon King username."
+                                )
+                            }
+                        }
+                        is BackendResult.Error -> {
+                            _heavenOtpState.value = _heavenOtpState.value.copy(
+                                isBusy = false,
+                                errorMessage = bootstrap.message.ifBlank { offlineConnectErrorMessage() }
+                            )
+                        }
+                    }
+                }
+                is BackendResult.Error -> {
+                    _heavenOtpState.value = _heavenOtpState.value.copy(
+                        isBusy = false,
+                        errorMessage = verifyRes.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateHeavenUsernameInput(rawInput: String) {
+        _heavenOtpState.value = _heavenOtpState.value.copy(
+            usernameInput = rawInput,
+            errorMessage = null
+        )
+    }
+
+    fun submitHeavenUsernameCreation() {
+        val state = _heavenOtpState.value
+        if (state.isBusy) return
+        val candidate = state.usernameInput.trim()
+        val formatCheck = GuestAccountValidator.validateUsername(candidate)
+        if (!formatCheck.isValid) {
+            _heavenOtpState.value = state.copy(errorMessage = formatCheck.errorOrNull ?: "Invalid username.")
+            return
+        }
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            _heavenOtpState.value = state.copy(errorMessage = offlineConnectErrorMessage())
+            return
+        }
+        _heavenOtpState.value = state.copy(isBusy = true, errorMessage = null)
+        vmScope.launch {
+            when (val availRes = backendSyncCoordinator.client.checkUsernameAvailable(candidate)) {
+                is BackendResult.Error -> {
+                    _heavenOtpState.value = _heavenOtpState.value.copy(
+                        isBusy = false,
+                        errorMessage = availRes.message
+                    )
+                    return@launch
+                }
+                is BackendResult.Success -> {
+                    if (!availRes.data.first) {
+                        _heavenOtpState.value = _heavenOtpState.value.copy(
+                            isBusy = false,
+                            errorMessage = availRes.data.second ?: "This username is already taken."
+                        )
+                        return@launch
+                    }
+                }
+            }
+            when (val claimRes = backendSyncCoordinator.client.claimUsername(candidate, provider = "heaven")) {
+                is BackendResult.Error -> {
+                    _heavenOtpState.value = _heavenOtpState.value.copy(
+                        isBusy = false,
+                        errorMessage = claimRes.message
+                    )
+                }
+                is BackendResult.Success -> {
+                    val bootstrap = backendSyncCoordinator.fetchBootstrap(
+                        currentBundle = currentBundleSnapshot(),
+                        deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                        appVersion = "1.00.0"
+                    )
+                    when (bootstrap) {
+                        is BackendResult.Success -> {
+                            applyHydratedBootstrap(bootstrap.data)
+                            _heavenOtpState.value = HeavenOtpFlowState()
+                            _screenMode.value = GameScreenMode.HOME
+                            triggerUiFeedback()
+                        }
+                        is BackendResult.Error -> {
+                            _heavenOtpState.value = _heavenOtpState.value.copy(
+                                isBusy = false,
+                                errorMessage = bootstrap.message.ifBlank { offlineConnectErrorMessage() }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startOtpResendCooldown(seconds: Int) {
+        otpCooldownJob?.cancel()
+        otpCooldownJob = vmScope.launch {
+            var remaining = seconds.coerceAtLeast(0)
+            while (remaining >= 0) {
+                _heavenOtpState.value = _heavenOtpState.value.copy(resendCooldownSeconds = remaining)
+                if (remaining == 0) break
+                delay(1_000L)
+                remaining--
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Google Sign-In, Guest -> Google Upgrade & First-Time Username Prompt
+    // -------------------------------------------------------------------------
 
     fun signInWithGoogle(activityContext: Context) {
         if (_authActionBusy.value) return
-        if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase URL & Anon Key must be configured in supabase/config/config.kt first."
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            _authActionError.value = offlineConnectErrorMessage()
             return
         }
         clearAuthFeedback()
@@ -2248,11 +2696,26 @@ class GameViewModel(
                 is GoogleSignInCredentialResult.Success -> {
                     when (val res = backendSyncCoordinator.client.signInWithGoogleIdToken(cred.idToken, cred.rawNonce)) {
                         is BackendResult.Success -> {
-                            val name = cred.displayName?.filter { it.isLetterOrDigit() }?.take(16)
-                                ?.takeIf { it.length >= 3 }
-                                ?: cred.email?.substringBefore("@")?.filter { it.isLetterOrDigit() }?.take(16)
-                                ?: "DragonHero"
-                            completeCloudSignIn(AuthProvider.GOOGLE, fallbackName = name)
+                            val bootstrap = backendSyncCoordinator.fetchBootstrap(
+                                currentBundle = playerDataRepository.defaultInitialBundle(),
+                                deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                                appVersion = "1.00.0"
+                            )
+                            when (bootstrap) {
+                                is BackendResult.Success -> {
+                                    applyHydratedBootstrap(bootstrap.data)
+                                    if (bootstrap.data.bundle.account.usernameClaimed) {
+                                        _screenMode.value = GameScreenMode.HOME
+                                        triggerUiFeedback()
+                                    } else {
+                                        _googleUsernamePrompt.value = GoogleUsernamePromptState(visible = true)
+                                    }
+                                }
+                                is BackendResult.Error -> {
+                                    backendSyncCoordinator.sessionManager.clear()
+                                    _authActionError.value = bootstrap.message.ifBlank { offlineConnectErrorMessage() }
+                                }
+                            }
                         }
                         is BackendResult.Error -> _authActionError.value = res.message
                     }
@@ -2265,91 +2728,181 @@ class GameViewModel(
         }
     }
 
-    private suspend fun completeCloudSignIn(
-        provider: AuthProvider,
-        fallbackName: String,
-        age: Int = 18
-    ) {
-        val seedAccount = LocalPlayerAccount(
-            playerId = _guestAccount.value.playerId.ifBlank { GuestAccountValidator.generateStablePlayerId() },
-            username = fallbackName.filter { it.isLetterOrDigit() }.ifBlank { "DragonHero" }.take(16),
-            age = age.coerceIn(GuestAccountValidator.MIN_AGE, GuestAccountValidator.MAX_AGE),
-            accountCreated = true,
-            authProvider = provider,
-            createdAtEpochMillis = System.currentTimeMillis()
+    fun updateGooglePromptUsername(rawInput: String) {
+        _googleUsernamePrompt.value = _googleUsernamePrompt.value.copy(
+            usernameInput = rawInput,
+            errorMessage = null
         )
-        _guestAccount.value = seedAccount
-        val bootstrap = backendSyncCoordinator.fetchBootstrap(
-            currentBundle = currentBundleSnapshot().copy(account = seedAccount),
-            deviceId = seedAccount.playerId,
-            appVersion = "1.00.0"
-        )
-        if (bootstrap is BackendResult.Success) {
-            _remoteCatalogSnapshot.value = bootstrap.data.remoteCatalog
-            applyLoadedBundle(bootstrap.data.bundle, mergeWithPendingChanges = false)
-            playerDataRepository.saveBundleAwait(bootstrap.data.bundle)
-        } else {
-            playerDataRepository.saveBundleAwait(currentBundleSnapshot())
-        }
-        _screenMode.value = GameScreenMode.HOME
-        triggerUiFeedback()
     }
 
-    fun linkGuestAccountToHeaven(email: String, password: String) {
-        if (_authActionBusy.value) return
-        if (email.isBlank() || !email.contains("@")) {
-            _authActionError.value = "Enter a valid email address."
+    fun submitGooglePromptUsername() {
+        val state = _googleUsernamePrompt.value
+        if (state.isBusy) return
+        val candidate = state.usernameInput.trim()
+        val formatCheck = GuestAccountValidator.validateUsername(candidate)
+        if (!formatCheck.isValid) {
+            _googleUsernamePrompt.value = state.copy(errorMessage = formatCheck.errorOrNull ?: "Invalid username.")
             return
         }
-        if (password.length < 6) {
-            _authActionError.value = "Password must be at least 6 characters."
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            _googleUsernamePrompt.value = state.copy(errorMessage = offlineConnectErrorMessage())
+            return
+        }
+        _googleUsernamePrompt.value = state.copy(isBusy = true, errorMessage = null)
+        vmScope.launch {
+            when (val availRes = backendSyncCoordinator.client.checkUsernameAvailable(candidate)) {
+                is BackendResult.Error -> {
+                    _googleUsernamePrompt.value = _googleUsernamePrompt.value.copy(
+                        isBusy = false,
+                        errorMessage = availRes.message
+                    )
+                    return@launch
+                }
+                is BackendResult.Success -> {
+                    if (!availRes.data.first) {
+                        _googleUsernamePrompt.value = _googleUsernamePrompt.value.copy(
+                            isBusy = false,
+                            errorMessage = availRes.data.second ?: "This username is already taken."
+                        )
+                        return@launch
+                    }
+                }
+            }
+            when (val claimRes = backendSyncCoordinator.client.claimUsername(candidate, provider = "google")) {
+                is BackendResult.Error -> {
+                    _googleUsernamePrompt.value = _googleUsernamePrompt.value.copy(
+                        isBusy = false,
+                        errorMessage = claimRes.message
+                    )
+                }
+                is BackendResult.Success -> {
+                    val bootstrap = backendSyncCoordinator.fetchBootstrap(
+                        currentBundle = currentBundleSnapshot(),
+                        deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                        appVersion = "1.00.0"
+                    )
+                    when (bootstrap) {
+                        is BackendResult.Success -> {
+                            applyHydratedBootstrap(bootstrap.data)
+                            _googleUsernamePrompt.value = GoogleUsernamePromptState()
+                            _screenMode.value = GameScreenMode.HOME
+                            triggerUiFeedback()
+                        }
+                        is BackendResult.Error -> {
+                            _googleUsernamePrompt.value = _googleUsernamePrompt.value.copy(
+                                isBusy = false,
+                                errorMessage = bootstrap.message.ifBlank { offlineConnectErrorMessage() }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissGooglePrompt() {
+        if (_googleUsernamePrompt.value.isBusy) return
+        _googleUsernamePrompt.value = GoogleUsernamePromptState()
+        logoutAccount()
+    }
+
+    fun linkGuestWithGoogle(activityContext: Context) {
+        if (_authActionBusy.value) return
+        if (_guestAccount.value.authProvider != AuthProvider.GUEST) {
+            _authActionError.value = "Only Guest accounts can be upgraded via Google link."
+            return
+        }
+        if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+            _authActionError.value = offlineConnectErrorMessage()
+            return
+        }
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            _authActionError.value = "Active server session required to link Google Account."
             return
         }
         clearAuthFeedback()
-        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) {
-            _authActionError.value = "Connect Supabase & sign in online to upgrade this Guest account."
-            return
-        }
         _authActionBusy.value = true
         vmScope.launch {
-            when (val res = backendSyncCoordinator.client.linkGuestToHeavenEmail(email, password)) {
-                is BackendResult.Success -> {
-                    val upgraded = _guestAccount.value.copy(authProvider = AuthProvider.EMAIL)
-                    _guestAccount.value = upgraded
-                    playerDataRepository.saveBundleAwait(currentBundleSnapshot())
-                    _authActionMessage.value = "Account linked to ${email.trim()}! Check your inbox to verify."
+            when (val cred = GoogleCredentialHelper.requestGoogleIdToken(activityContext)) {
+                is GoogleSignInCredentialResult.Success -> {
+                    when (val res = backendSyncCoordinator.client.linkGuestWithGoogleIdToken(cred.idToken, cred.rawNonce)) {
+                        is BackendResult.Success -> {
+                            val bootstrap = backendSyncCoordinator.fetchBootstrap(
+                                currentBundle = currentBundleSnapshot(),
+                                deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
+                                appVersion = "1.00.0"
+                            )
+                            if (bootstrap is BackendResult.Success) {
+                                applyHydratedBootstrap(bootstrap.data)
+                            } else {
+                                _guestAccount.value = _guestAccount.value.copy(
+                                    authProvider = AuthProvider.GOOGLE,
+                                    maskedEmail = res.data.resolveMaskedEmail()
+                                )
+                                playerDataRepository.saveBundleAwait(currentBundleSnapshot())
+                            }
+                            _authActionMessage.value = "Guest account linked to Google (${res.data.resolveMaskedEmail()})!"
+                            triggerUiFeedback()
+                        }
+                        is BackendResult.Error -> _authActionError.value = res.message
+                    }
                 }
-                is BackendResult.Error -> _authActionError.value = res.message
+                is GoogleSignInCredentialResult.NotConfigured -> _authActionError.value = cred.message
+                is GoogleSignInCredentialResult.Cancelled -> _authActionMessage.value = cred.reason
+                is GoogleSignInCredentialResult.Failed -> _authActionError.value = cred.message
             }
             _authActionBusy.value = false
         }
     }
 
-    fun switchOrSignOutAccount() {
+    fun logoutAccount() {
         vmScope.launch {
-            backendSyncCoordinator.client.signOut()
-            playerDataRepository.clearAccountForSwitch()
-            hasLoadedInitialProgression = false
-            userModifiedProgression = false
-            userModifiedProfileStats = false
-            userModifiedStarsOrLevels = false
-            _guestAccount.value = LocalPlayerAccount()
-            _progressionState.value = playerDataRepository.defaultInitialState()
-            _profileStats.value = PlayerProfileStats()
-            _bestStarsByLevel.value = emptyMap()
-            _unlockedLevelIds.value = setOf(LevelRegistry.defaultLevel.config.id)
-            _selectedLevelId.value = LevelRegistry.defaultLevel.config.id
-            _remoteCatalogSnapshot.value = RemoteServerCatalogSnapshot()
-            _royaleLastOutcome.value = null
-            _settingsOpen.value = false
-            _hudEditorOpen.value = false
-            clearAuthFeedback()
-            _screenMode.value = GameScreenMode.AUTH_SELECTION
-            triggerUiFeedback()
+            logoutAccountInternal(statusNotice = null)
         }
     }
 
+    fun switchOrSignOutAccount() {
+        logoutAccount()
+    }
+
+    private suspend fun logoutAccountInternal(statusNotice: String?) {
+        settingsSyncJob?.cancel()
+        otpCooldownJob?.cancel()
+        clearHeldInputs()
+        backendSyncCoordinator.client.signOut()
+        runCatching { playerDataRepository.clearAccountForSwitch() }
+        runCatching { backendSyncCoordinator.clearPendingMemoryQueue() }
+        hasLoadedInitialProgression = false
+        userModifiedProgression = false
+        userModifiedProfileStats = false
+        userModifiedStarsOrLevels = false
+        _guestAccount.value = LocalPlayerAccount()
+        _authMetaInfo.value = AuthMetaInfo()
+        _heavenOtpState.value = HeavenOtpFlowState()
+        _googleUsernamePrompt.value = GoogleUsernamePromptState()
+        _connectionLostState.value = null
+        _progressionState.value = playerDataRepository.defaultInitialState()
+        _profileStats.value = PlayerProfileStats()
+        _bestStarsByLevel.value = emptyMap()
+        _unlockedLevelIds.value = setOf(LevelRegistry.defaultLevel.config.id)
+        _selectedLevelId.value = LevelRegistry.defaultLevel.config.id
+        _remoteCatalogSnapshot.value = RemoteServerCatalogSnapshot()
+        _royaleLastOutcome.value = null
+        _royalePityCount.value = 0
+        _supportTickets.value = emptyList()
+        _settingsOpen.value = false
+        _hudEditorOpen.value = false
+        _activeSettingsCategory.value = SettingsCategory.CONTROLS
+        clearAuthFeedback()
+        if (!statusNotice.isNullOrBlank()) {
+            _authActionError.value = statusNotice
+        }
+        _screenMode.value = GameScreenMode.AUTH_SELECTION
+        triggerUiFeedback()
+    }
+
     fun purchaseStoreOffer(offerId: String) {
+        if (!requireStrictOnlineForGameplayAction("purchase store offer")) return
         val offer = _remoteCatalogSnapshot.value.storeOffers.firstOrNull { it.id == offerId } ?: return
         val prog = _progressionState.value
         if (offer.itemId in prog.ownedItemIds) {
@@ -2368,7 +2921,7 @@ class GameViewModel(
             return
         }
 
-        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+        if (strictOnlineMode || (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn)) {
             vmScope.launch {
                 when (val res = backendSyncCoordinator.purchaseStoreOffer(offerId)) {
                     is BackendResult.Success -> {
@@ -2402,6 +2955,7 @@ class GameViewModel(
     }
 
     fun spinLuckRoyale(spinCount: Int) {
+        if (!requireStrictOnlineForGameplayAction("spin Luck Royale")) return
         val snap = _remoteCatalogSnapshot.value
         val cfg = snap.royaleConfig
         val count = if (spinCount >= cfg.multiSpinCount) cfg.multiSpinCount else 1
@@ -2413,7 +2967,7 @@ class GameViewModel(
             return
         }
 
-        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+        if (strictOnlineMode || (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn)) {
             vmScope.launch {
                 when (val res = backendSyncCoordinator.performRoyaleSpin(cfg.id, count)) {
                     is BackendResult.Success -> {
@@ -2465,7 +3019,7 @@ class GameViewModel(
             return
         }
 
-        // Local deterministic/random fallback when offline
+        // Pure local unit test mode (strictOnlineMode == false)
         val pool = snap.royalePool
         var pity = _royalePityCount.value
         var coins = prog.wallet.coins - if (cfg.currencyId == "coins") cost else 0
@@ -2525,6 +3079,7 @@ class GameViewModel(
     }
 
     fun claimDragonPassTier(tierNumber: Int, track: String) {
+        if (!requireStrictOnlineForGameplayAction("claim Dragon Pass tier")) return
         val snap = _remoteCatalogSnapshot.value
         val pass = snap.dragonPass
         val season = pass.season ?: return
@@ -2540,7 +3095,7 @@ class GameViewModel(
         }
         val tier = pass.tiers.firstOrNull { it.tierNumber == tierNumber && it.track == track } ?: return
 
-        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+        if (strictOnlineMode || (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn)) {
             vmScope.launch {
                 when (val res = backendSyncCoordinator.claimPassTier(season.id, tierNumber, track)) {
                     is BackendResult.Success -> {
@@ -2577,6 +3132,7 @@ class GameViewModel(
     }
 
     fun unlockDragonPassPremium() {
+        if (!requireStrictOnlineForGameplayAction("unlock Dragon Pass Premium")) return
         val snap = _remoteCatalogSnapshot.value
         val pass = snap.dragonPass
         val season = pass.season ?: return
@@ -2586,7 +3142,7 @@ class GameViewModel(
             return
         }
 
-        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+        if (strictOnlineMode || (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn)) {
             vmScope.launch {
                 when (val res = backendSyncCoordinator.unlockPremiumPass(season.id)) {
                     is BackendResult.Success -> {
@@ -2689,10 +3245,11 @@ class GameViewModel(
     private val _localClaimedAchievements = mutableSetOf<String>()
 
     fun claimAchievement(achievementId: String) {
+        if (!requireStrictOnlineForGameplayAction("claim achievement")) return
         val item = effectiveAchievements().firstOrNull { it.id == achievementId } ?: return
         if (!item.unlocked || item.rewardClaimed) return
 
-        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+        if (strictOnlineMode || (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn)) {
             vmScope.launch {
                 when (val res = backendSyncCoordinator.claimAchievement(achievementId)) {
                     is BackendResult.Success -> {
@@ -2759,10 +3316,20 @@ class GameViewModel(
             _authActionError.value = "Please enter a brief subject and description (min 8 characters)."
             return
         }
+        if (strictOnlineMode) {
+            if (!connectivityChecker.isNetworkAvailableNow() || !SupabaseConfig.current().isConfigured) {
+                _authActionError.value = offlineConnectErrorMessage()
+                return
+            }
+            if (!backendSyncCoordinator.sessionManager.current.isSignedIn) {
+                _authActionError.value = "Please sign in first to submit a support ticket."
+                return
+            }
+        }
         clearAuthFeedback()
         _authActionBusy.value = true
         vmScope.launch {
-            if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            if (strictOnlineMode || (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn)) {
                 when (val res = backendSyncCoordinator.submitSupportTicket(category, subject.trim(), description.trim())) {
                     is BackendResult.Success -> {
                         _supportTickets.value = listOf(res.data) + _supportTickets.value
@@ -2776,20 +3343,10 @@ class GameViewModel(
                     category = category,
                     subject = subject.trim(),
                     description = description.trim(),
-                    status = if (SupabaseConfig.current().isConfigured) "QUEUED" else "LOCAL_DRAFT",
+                    status = "LOCAL_DRAFT",
                     createdAt = "Just now",
                     latestReply = null
                 )
-                if (SupabaseConfig.current().isConfigured) {
-                    backendSyncCoordinator.enqueueOperation(
-                        "support-tickets",
-                        JSONObject()
-                            .put("category", category)
-                            .put("subject", subject.trim())
-                            .put("description", description.trim())
-                    )
-                    refreshPendingSyncCount()
-                }
                 _supportTickets.value = listOf(localTicket) + _supportTickets.value
                 _authActionMessage.value = "Support ticket recorded (${localTicket.status})."
             }

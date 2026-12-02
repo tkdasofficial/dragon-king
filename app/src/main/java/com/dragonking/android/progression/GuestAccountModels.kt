@@ -21,13 +21,17 @@ data class LocalPlayerAccount(
     val age: Int = 0,
     val accountCreated: Boolean = false,
     val authProvider: AuthProvider = AuthProvider.NONE,
-    val createdAtEpochMillis: Long = 0L
+    val createdAtEpochMillis: Long = 0L,
+    val usernameClaimed: Boolean = true,
+    val maskedEmail: String = "",
+    val createdAtIso: String = "",
+    val lastLoginAtIso: String = ""
 ) {
     val hasValidAccount: Boolean
         get() = accountCreated &&
             playerId.isNotBlank() &&
             username.isNotBlank() &&
-            age in GuestAccountValidator.MIN_AGE..GuestAccountValidator.MAX_AGE &&
+            (age == 0 || age in GuestAccountValidator.MIN_AGE..GuestAccountValidator.MAX_AGE) &&
             authProvider != AuthProvider.NONE
 }
 

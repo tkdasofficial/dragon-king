@@ -52,9 +52,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.dragonking.android.R
+import com.dragonking.android.backend.AuthMetaInfo
 import com.dragonking.android.backend.AuthSessionState
 import com.dragonking.android.backend.CloudSyncStatus
+import com.dragonking.android.backend.EmailMasker
 import com.dragonking.android.backend.SupportTicketViewModel
 import com.dragonking.android.graphics.CompatibilityEvaluation
 import com.dragonking.android.graphics.CompatibilityStatus
@@ -63,6 +67,7 @@ import com.dragonking.android.graphics.DeviceCapabilityProfile
 import com.dragonking.android.graphics.DeviceTier
 import com.dragonking.android.graphics.GraphicsCompatibilityMatrix
 import com.dragonking.android.graphics.PerformanceTelemetrySnapshot
+import com.dragonking.android.progression.AuthProvider
 import com.dragonking.android.progression.LocalPlayerAccount
 import com.dragonking.android.settings.AmbientOcclusionLevel
 import com.dragonking.android.settings.AnisotropicFilteringLevel
@@ -145,13 +150,15 @@ fun SettingsWindowOverlay(
     onRunGraphicsBenchmark: () -> Unit = {},
     playerAccount: LocalPlayerAccount = LocalPlayerAccount(),
     authSession: AuthSessionState = AuthSessionState(),
+    authMetaInfo: AuthMetaInfo = AuthMetaInfo(),
     cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
     authBusy: Boolean = false,
     authErrorMessage: String? = null,
     authStatusMessage: String? = null,
     supportTickets: List<SupportTicketViewModel> = emptyList(),
     onManualCloudSync: () -> Unit = {},
-    onLinkGuestToHeaven: (String, String) -> Unit = { _, _ -> },
+    onOpenHeavenOtpUpgrade: () -> Unit = {},
+    onLinkGuestWithGoogle: () -> Unit = {},
     onSubmitSupportTicket: (String, String, String) -> Unit = { _, _, _ -> },
     onSwitchOrSignOut: () -> Unit = {},
     onClearAuthFeedback: () -> Unit = {},
@@ -159,13 +166,13 @@ fun SettingsWindowOverlay(
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
     var pendingWarningGraphics by remember { mutableStateOf<Pair<GraphicsSettingsState, CompatibilityEvaluation>?>(null) }
-    var showAccountDialog by remember { mutableStateOf(false) }
     var showSupportDialog by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
 
     BackHandler {
         when {
+            showLogoutConfirm -> showLogoutConfirm = false
             showSupportDialog -> showSupportDialog = false
-            showAccountDialog -> showAccountDialog = false
             pendingWarningGraphics != null -> pendingWarningGraphics = null
             showResetConfirm -> showResetConfirm = false
             else -> onClose()
@@ -267,6 +274,7 @@ fun SettingsWindowOverlay(
                         ) {
                             SettingsCompactActionButton(
                                 label = "ACCOUNT",
+                                primaryGold = activeCategory == SettingsCategory.ACCOUNT,
                                 accentColor = DragonGold,
                                 borderColor = UiBorderGold,
                                 minWidth = 82.dp,
@@ -274,7 +282,7 @@ fun SettingsWindowOverlay(
                                 tag = "settings_account_button",
                                 onClick = {
                                     onClearAuthFeedback()
-                                    showAccountDialog = true
+                                    onSelectCategory(SettingsCategory.ACCOUNT)
                                 }
                             )
                             Text(
@@ -363,6 +371,23 @@ fun SettingsWindowOverlay(
                                 onMasterToggle = onMasterNotificationsChange,
                                 onTypeToggle = onNotificationTypeToggle
                             )
+                            SettingsCategory.ACCOUNT -> AccountSettingsPage(
+                                account = playerAccount,
+                                session = authSession,
+                                authMeta = authMetaInfo,
+                                syncStatus = cloudSyncStatus,
+                                busy = authBusy,
+                                errorMessage = authErrorMessage,
+                                statusMessage = authStatusMessage,
+                                onOpenHeavenOtpUpgrade = onOpenHeavenOtpUpgrade,
+                                onLinkGuestWithGoogle = onLinkGuestWithGoogle,
+                                onManualSync = onManualCloudSync,
+                                onOpenSupport = {
+                                    onClearAuthFeedback()
+                                    showSupportDialog = true
+                                },
+                                onRequestLogout = { showLogoutConfirm = true }
+                            )
                         }
                     }
                 }
@@ -400,29 +425,13 @@ fun SettingsWindowOverlay(
             )
         }
 
-        if (showAccountDialog) {
-            AccountAndCloudSyncDialog(
-                account = playerAccount,
-                session = authSession,
-                syncStatus = cloudSyncStatus,
-                busy = authBusy,
-                errorMessage = authErrorMessage,
-                statusMessage = authStatusMessage,
-                onManualSync = onManualCloudSync,
-                onLinkGuestToHeaven = onLinkGuestToHeaven,
-                onOpenSupport = {
-                    showAccountDialog = false
-                    onClearAuthFeedback()
-                    showSupportDialog = true
-                },
-                onSwitchOrSignOut = {
-                    showAccountDialog = false
+        if (showLogoutConfirm) {
+            LogoutConfirmationDialog(
+                onConfirm = {
+                    showLogoutConfirm = false
                     onSwitchOrSignOut()
                 },
-                onDismiss = {
-                    onClearAuthFeedback()
-                    showAccountDialog = false
-                }
+                onDismiss = { showLogoutConfirm = false }
             )
         }
 
@@ -1546,5 +1555,316 @@ private fun NotificationsSettingsPage(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AccountSettingsPage(
+    account: LocalPlayerAccount,
+    session: AuthSessionState,
+    authMeta: AuthMetaInfo,
+    syncStatus: CloudSyncStatus,
+    busy: Boolean,
+    errorMessage: String?,
+    statusMessage: String?,
+    onOpenHeavenOtpUpgrade: () -> Unit,
+    onLinkGuestWithGoogle: () -> Unit,
+    onManualSync: () -> Unit,
+    onOpenSupport: () -> Unit,
+    onRequestLogout: () -> Unit
+) {
+    var showAdvanced by remember { mutableStateOf(false) }
+
+    val accountTypeLabel = when (account.authProvider) {
+        AuthProvider.EMAIL -> "HEAVEN"
+        AuthProvider.GOOGLE -> "Google"
+        AuthProvider.GUEST -> "Guest"
+        AuthProvider.NONE -> "Unassigned"
+    }
+    val linkedMethodsLabel = remember(authMeta.providers, account.authProvider) {
+        val mapped = authMeta.providers.mapNotNull { raw ->
+            when (raw.trim().lowercase()) {
+                "heaven", "email" -> "HEAVEN"
+                "google" -> "Google"
+                "guest", "anonymous" -> "Guest"
+                "" -> null
+                else -> raw.trim().replaceFirstChar { ch -> ch.uppercase() }
+            }
+        }.distinct()
+        if (mapped.isNotEmpty()) mapped.joinToString(", ") else accountTypeLabel
+    }
+    val resolvedMaskedEmail = remember(authMeta.maskedEmail, account.maskedEmail, session.maskedEmail, session.email) {
+        val raw = authMeta.maskedEmail.ifBlank {
+            account.maskedEmail.ifBlank { session.resolveMaskedEmail() }
+        }
+        when {
+            raw.isBlank() -> "Not linked"
+            "***" in raw -> raw
+            else -> EmailMasker.mask(raw).ifBlank { "Not linked" }
+        }
+    }
+    val createdDateLabel = remember(authMeta.createdAtIso, account.createdAtIso) {
+        val iso = authMeta.createdAtIso.ifBlank { account.createdAtIso }
+        if (iso.length >= 10) iso.take(10) else "Active"
+    }
+    val accountStatusLabel = authMeta.accountStatus.ifBlank {
+        if (session.isSignedIn) "Online" else "Pending"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("settings_page_account")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            errorMessage?.let { msg ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(UiCrimsonLight.copy(alpha = 0.14f), RectangleShape)
+                        .border(0.8.dp, UiCrimsonLight, RectangleShape)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("settings_account_error")
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = UiCrimsonLight
+                    )
+                }
+            }
+            statusMessage?.let { msg ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(UiEmeraldLight.copy(alpha = 0.14f), RectangleShape)
+                        .border(0.8.dp, UiEmeraldLight, RectangleShape)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("settings_account_status")
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = UiEmeraldLight
+                    )
+                }
+            }
+
+            SettingsSectionHeader(stringResource(R.string.settings_account_section_overview))
+
+            AccountKeyValueRow(
+                label = "Username",
+                value = account.username.ifBlank { "DragonHero" },
+                valueTag = "account_value_username",
+                highlight = true
+            )
+            AccountKeyValueRow(
+                label = "Player ID",
+                value = account.playerId.ifBlank { "PENDING" },
+                valueTag = "account_value_player_id"
+            )
+            AccountKeyValueRow(
+                label = "Account Type",
+                value = accountTypeLabel,
+                valueTag = "account_value_type"
+            )
+            AccountKeyValueRow(
+                label = "Linked Methods",
+                value = linkedMethodsLabel,
+                valueTag = "account_value_linked_methods"
+            )
+            AccountKeyValueRow(
+                label = "Email",
+                value = resolvedMaskedEmail,
+                valueTag = "account_value_masked_email"
+            )
+            AccountKeyValueRow(
+                label = "Created",
+                value = createdDateLabel,
+                valueTag = "account_value_created_date"
+            )
+            AccountKeyValueRow(
+                label = "Status",
+                value = accountStatusLabel,
+                valueTag = "account_value_status",
+                valueColor = UiEmeraldLight
+            )
+
+            SettingsSectionHeader(stringResource(R.string.settings_account_section_security))
+
+            if (account.authProvider == AuthProvider.GUEST) {
+                SettingsRowContainer(
+                    label = "HEAVEN Email (OTP)",
+                    description = "Upgrade Guest with 8-digit verification",
+                    featured = true
+                ) {
+                    SettingsCompactActionButton(
+                        label = if (busy) "BUSY" else "LINK EMAIL",
+                        primaryGold = true,
+                        minWidth = 96.dp,
+                        tag = "account_link_heaven_otp_button",
+                        onClick = { if (!busy) onOpenHeavenOtpUpgrade() }
+                    )
+                }
+                SettingsRowContainer(
+                    label = "Google Account",
+                    description = "Link Google without losing Guest progress",
+                    featured = true
+                ) {
+                    SettingsCompactActionButton(
+                        label = if (busy) "BUSY" else "LINK GOOGLE",
+                        accentColor = DragonGold,
+                        borderColor = UiBorderGold,
+                        minWidth = 96.dp,
+                        tag = "account_link_google_button",
+                        onClick = { if (!busy) onLinkGuestWithGoogle() }
+                    )
+                }
+            }
+
+            SettingsRowContainer(
+                label = "Cloud Sync",
+                description = "${syncStatus.lastSyncMessage} (${syncStatus.pendingQueueCount} pending)"
+            ) {
+                SettingsCompactActionButton(
+                    label = if (syncStatus.isSyncing) "SYNCING" else "SYNC NOW",
+                    minWidth = 90.dp,
+                    tag = "account_sync_now_button",
+                    onClick = onManualSync
+                )
+            }
+
+            SettingsRowContainer(
+                label = "Player Support",
+                description = "Tickets & account assistance"
+            ) {
+                SettingsCompactActionButton(
+                    label = "SUPPORT",
+                    minWidth = 90.dp,
+                    tag = "account_open_support_button",
+                    onClick = onOpenSupport
+                )
+            }
+
+            SettingsRowContainer(
+                label = "Session",
+                description = "Sign out of this Dragon King account"
+            ) {
+                SettingsCompactActionButton(
+                    label = "LOGOUT",
+                    accentColor = UiCrimsonLight,
+                    borderColor = UiCrimsonLight.copy(alpha = 0.75f),
+                    fillColor = Color(0xFF281219),
+                    minWidth = 90.dp,
+                    tag = "account_sign_out_button",
+                    onClick = onRequestLogout
+                )
+            }
+
+            SettingsSectionHeader(stringResource(R.string.settings_account_section_advanced))
+
+            SettingsRowContainer(
+                label = "Technical Details",
+                description = if (showAdvanced) "Tap to collapse" else "Safe session metadata (no tokens)"
+            ) {
+                SettingsCompactActionButton(
+                    label = if (showAdvanced) "HIDE" else "VIEW",
+                    minWidth = 76.dp,
+                    tag = "settings_account_advanced_toggle",
+                    onClick = { showAdvanced = !showAdvanced }
+                )
+            }
+
+            if (showAdvanced) {
+                val safeLastSignIn = remember(authMeta.lastSignInAtIso, account.lastLoginAtIso) {
+                    val iso = authMeta.lastSignInAtIso.ifBlank { account.lastLoginAtIso }
+                    if (iso.length >= 16) iso.take(16).replace("T", " ") else if (iso.isBlank()) "Current session" else iso
+                }
+                val safeProviders = linkedMethodsLabel
+                val maskedUidRef = remember(session.userId, account.playerId) {
+                    val uid = session.userId.ifBlank { account.playerId }
+                    if (uid.length > 8) "${uid.take(4)}...${uid.takeLast(4)}" else uid.ifBlank { "N/A" }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SettingsRowBg, RectangleShape)
+                        .border(0.8.dp, SettingsRowBorder, RectangleShape)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("account_advanced_panel"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AdvancedAccountLine("Account Ref", maskedUidRef)
+                    AdvancedAccountLine("Auth Providers", safeProviders)
+                    AdvancedAccountLine("Email Verified", if (authMeta.emailVerified) "Yes" else "No")
+                    AdvancedAccountLine("Last Sign-In", safeLastSignIn)
+                    AdvancedAccountLine("Cloud Queue", "${syncStatus.pendingQueueCount} pending")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountKeyValueRow(
+    label: String,
+    value: String,
+    valueTag: String,
+    highlight: Boolean = false,
+    valueColor: Color = UiTextPrimary
+) {
+    SettingsRowContainer(
+        label = label,
+        featured = highlight
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.5.sp
+            ),
+            color = if (highlight) DragonGold else valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier
+                .widthIn(max = 200.dp)
+                .testTag(valueTag)
+        )
+    }
+}
+
+@Composable
+private fun AdvancedAccountLine(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = HudBodyFontFamily,
+                fontSize = 10.sp
+            ),
+            color = UiTextSecondary
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp
+            ),
+            color = UiTextPrimary
+        )
     }
 }

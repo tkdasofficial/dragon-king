@@ -255,6 +255,54 @@ export async function grantItemToPlayer(
   return { alreadyOwnedUnique: false, item };
 }
 
+export function maskEmail(email: string | null | undefined): string | null {
+  if (!email || !email.includes("@")) return null;
+  const parts = email.split("@");
+  if (parts.length !== 2) return null;
+  const [local, domain] = parts;
+  if (!local || !domain) return null;
+  const visible = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  return `${visible}***@${domain}`;
+}
+
+export function resolveAccountTypeFromUser(user: User, explicitType?: string): "heaven" | "google" | "guest" {
+  if (explicitType === "google") return "google";
+  if (explicitType === "heaven") return "heaven";
+  if (explicitType === "guest" && user.is_anonymous) return "guest";
+  if (user.is_anonymous) return "guest";
+  const providers = Array.isArray(user.app_metadata?.providers)
+    ? (user.app_metadata.providers as unknown[]).map((p) => String(p).toLowerCase())
+    : [];
+  const primaryProvider = String(user.app_metadata?.provider ?? "").toLowerCase();
+  const hasGoogle = primaryProvider === "google" || providers.includes("google") ||
+    (Array.isArray(user.identities) && user.identities.some((id) => id.provider === "google"));
+  if (hasGoogle) return "google";
+  return "heaven";
+}
+
+export function buildSafeAuthMeta(user: User, profile?: Record<string, unknown> | null) {
+  const identities = Array.isArray(user.identities)
+    ? user.identities.map((id) => ({
+        provider: String(id.provider ?? ""),
+        subject: String(id.id ?? ""),
+        created_at: id.created_at ?? null,
+        last_sign_in_at: id.last_sign_in_at ?? null,
+      }))
+    : [];
+  const providers = Array.isArray(user.app_metadata?.providers)
+    ? (user.app_metadata.providers as unknown[]).map((p) => String(p))
+    : (user.app_metadata?.provider ? [String(user.app_metadata.provider)] : (user.is_anonymous ? ["guest"] : ["heaven"]));
+  return {
+    is_anonymous: Boolean(user.is_anonymous),
+    masked_email: maskEmail(user.email),
+    email_verified: Boolean(user.email_confirmed_at),
+    providers,
+    identities,
+    created_at: user.created_at ?? (profile?.created_at as string | null | undefined) ?? null,
+    last_sign_in_at: user.last_sign_in_at ?? (profile?.last_login_at as string | null | undefined) ?? null,
+  };
+}
+
 export async function ensurePlayerInitialized(
   service: SupabaseClient,
   user: User,
@@ -262,19 +310,17 @@ export async function ensurePlayerInitialized(
   requestedAge?: number | null,
   accountType?: string,
 ): Promise<void> {
+  const inferredType = resolveAccountTypeFromUser(user, accountType);
   const { data: existing } = await service
     .from("profiles")
-    .select("id")
+    .select("id, account_type, email_verified")
     .eq("id", user.id)
     .maybeSingle();
 
   if (!existing) {
-    const inferredType = accountType ??
-      (user.is_anonymous ? "guest" : (user.app_metadata?.provider === "google" ? "google" : "heaven"));
     const baseName = requestedUsername ??
       (user.user_metadata?.username as string | undefined) ??
-      (user.user_metadata?.full_name as string | undefined) ??
-      "DragonHero";
+      "";
 
     await service.rpc("fn_initialize_player_account", {
       p_user_id: user.id,
@@ -283,10 +329,62 @@ export async function ensurePlayerInitialized(
       p_account_type: inferredType,
     });
   } else {
+    const updatePayload: Record<string, unknown> = {
+      last_login_at: new Date().toISOString(),
+    };
+    if (existing.account_type === "guest" && inferredType !== "guest") {
+      updatePayload.account_type = inferredType;
+    }
+    if (!existing.email_verified && Boolean(user.email_confirmed_at)) {
+      updatePayload.email_verified = true;
+    }
     await service
       .from("profiles")
-      .update({ last_login_at: new Date().toISOString() })
+      .update(updatePayload)
       .eq("id", user.id);
+  }
+
+  // Keep account_links aligned with verified auth identities
+  if (inferredType === "guest") {
+    await service.from("account_links").upsert(
+      {
+        user_id: user.id,
+        provider: "guest",
+        provider_subject: user.id,
+        provider_email: null,
+        is_primary: true,
+      },
+      { onConflict: "user_id,provider" },
+    );
+  } else {
+    const identities = Array.isArray(user.identities) ? user.identities : [];
+    const googleIdentity = identities.find((id) => id.provider === "google");
+    const hasEmailIdentity = identities.some((id) => id.provider === "email") || Boolean(user.email);
+
+    if (googleIdentity) {
+      await service.from("account_links").upsert(
+        {
+          user_id: user.id,
+          provider: "google",
+          provider_subject: String(googleIdentity.id ?? user.id),
+          provider_email: maskEmail(user.email),
+          is_primary: inferredType === "google",
+        },
+        { onConflict: "user_id,provider" },
+      );
+    }
+    if (hasEmailIdentity && inferredType === "heaven") {
+      await service.from("account_links").upsert(
+        {
+          user_id: user.id,
+          provider: "heaven",
+          provider_subject: user.id,
+          provider_email: maskEmail(user.email),
+          is_primary: true,
+        },
+        { onConflict: "user_id,provider" },
+      );
+    }
   }
 }
 

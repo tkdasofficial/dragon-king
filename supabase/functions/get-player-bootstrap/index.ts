@@ -1,4 +1,5 @@
 import {
+  buildSafeAuthMeta,
   corsHeaders,
   ensurePlayerInitialized,
   errorResponse,
@@ -38,6 +39,7 @@ Deno.serve(async (req) => {
   // Parallel bootstrap fetch across all game domains
   const [
     profileRes,
+    linksRes,
     walletRes,
     xpRes,
     progressRes,
@@ -73,6 +75,7 @@ Deno.serve(async (req) => {
     configRes,
   ] = await Promise.all([
     service.from("profiles").select("*").eq("id", user.id).single(),
+    service.from("account_links").select("*").eq("user_id", user.id),
     service.from("player_wallets").select("*").eq("user_id", user.id).single(),
     service.from("player_xp").select("*").eq("user_id", user.id).single(),
     service.from("player_progress").select("*").eq("user_id", user.id).single(),
@@ -111,6 +114,8 @@ Deno.serve(async (req) => {
   return jsonResponse({
     server_time: new Date().toISOString(),
     profile: profileRes.data,
+    account_links: linksRes.data ?? [],
+    auth_meta: buildSafeAuthMeta(user, profileRes.data),
     wallet: walletRes.data,
     xp: xpRes.data,
     progress: progressRes.data,

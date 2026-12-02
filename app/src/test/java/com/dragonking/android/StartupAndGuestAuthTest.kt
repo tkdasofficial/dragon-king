@@ -1,5 +1,12 @@
 package com.dragonking.android
 
+import com.dragonking.android.backend.AuthSessionState
+import com.dragonking.android.backend.BackendSyncCoordinator
+import com.dragonking.android.backend.ConnectivityChecker
+import com.dragonking.android.backend.SessionManager
+import com.dragonking.android.backend.SupabaseClient
+import com.dragonking.android.backend.SupabaseConfig
+import com.dragonking.android.backend.SupabaseRuntimeConfig
 import com.dragonking.android.core.LevelBiome
 import com.dragonking.android.core.LevelLoadingStep
 import com.dragonking.android.core.LoadingExecutionHooks
@@ -18,10 +25,21 @@ import com.dragonking.android.ui.GameViewModel
 import com.dragonking.android.ui.PlayerProfileStats
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -32,6 +50,20 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StartupAndGuestAuthTest {
+
+    @After
+    fun resetSupabaseOverride() {
+        SupabaseConfig.setOverrideForTests(null)
+    }
+
+    private fun jsonOk(req: okhttp3.Request, status: Int, body: JSONObject): Response =
+        Response.Builder()
+            .request(req)
+            .protocol(Protocol.HTTP_1_1)
+            .code(status)
+            .message(if (status < 400) "OK" else "Error")
+            .body(body.toString().toResponseBody("application/json".toMediaType()))
+            .build()
 
     private val zeroTimings = StartupTimingConfig(
         blackScreenMillis = 0L,
@@ -259,10 +291,80 @@ class StartupAndGuestAuthTest {
     }
 
     @Test
-    fun `guest account creation validates input persists profile and enters lobby`() = runTest {
+    fun `online guest login enforces connectivity then bootstraps server account and enters lobby`() = runTest {
+        SupabaseConfig.setOverrideForTests(
+            SupabaseRuntimeConfig(
+                url = "https://mockproj.supabase.co",
+                anonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mock_anon_key_value",
+                googleWebClientId = "123456.apps.googleusercontent.com"
+            )
+        )
         val dispatcher = StandardTestDispatcher(testScheduler)
         val playerRepo = PlayerDataRepository(context = null)
         val settingsRepo = SettingsRepository(context = null)
+        val onlineFlow = MutableStateFlow(true)
+        val connectivity = object : ConnectivityChecker {
+            override val isConnected: StateFlow<Boolean> = onlineFlow
+            override fun isNetworkAvailableNow(): Boolean = onlineFlow.value
+        }
+
+        val okClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/auth/v1/health") ->
+                        jsonOk(req, 200, JSONObject().put("name", "GoTrue").put("version", "2.0"))
+                    path.endsWith("/auth/v1/signup") ->
+                        jsonOk(
+                            req,
+                            200,
+                            JSONObject().apply {
+                                put("access_token", "guest_jwt_token")
+                                put("refresh_token", "guest_refresh_token")
+                                put("expires_in", 3600)
+                                put("expires_at", (System.currentTimeMillis() / 1000L) + 3600L)
+                                put(
+                                    "user",
+                                    JSONObject().apply {
+                                        put("id", "guest-user-1")
+                                        put("is_anonymous", true)
+                                        put("app_metadata", JSONObject().put("providers", JSONArray(listOf("anonymous"))))
+                                    }
+                                )
+                            }
+                        )
+                    path.endsWith("/functions/v1/get-player-bootstrap") ->
+                        jsonOk(
+                            req,
+                            200,
+                            JSONObject().apply {
+                                put(
+                                    "profile",
+                                    JSONObject().apply {
+                                        put("username", "Guest9001")
+                                        put("player_uid", "DK-GUEST9001")
+                                        put("account_type", "guest")
+                                        put("username_claimed", false)
+                                        put("created_at", "2026-12-01T10:00:00Z")
+                                    }
+                                )
+                                put("wallet", JSONObject().put("coins", 150).put("gems", 10))
+                                put("xp", JSONObject().put("total_xp", 0))
+                                put("level_progress", JSONArray().put(JSONObject().put("level_id", "level-1").put("unlocked", true).put("best_stars", 0)))
+                            }
+                        )
+                    else -> jsonOk(req, 404, JSONObject().put("error", "unhandled $path"))
+                }
+            })
+            .build()
+
+        val sessionManager = SessionManager(null)
+        val coordinator = BackendSyncCoordinator(
+            context = null,
+            sessionManager = sessionManager,
+            client = SupabaseClient(sessionManager = sessionManager, httpClient = okClient, ioDispatcher = dispatcher)
+        )
 
         val vm = GameViewModel(
             appContext = null,
@@ -272,75 +374,117 @@ class StartupAndGuestAuthTest {
             useLevelLoadingScreen = true,
             startupTimingConfig = zeroTimings,
             mainDispatcher = dispatcher,
-            workerDispatcher = dispatcher
+            workerDispatcher = dispatcher,
+            backendSyncCoordinatorOverride = coordinator,
+            connectivityCheckerOverride = connectivity
         )
         advanceUntilIdle()
         assertEquals(GameScreenMode.AUTH_SELECTION, vm.screenMode.value)
 
-        vm.selectContinueAsGuest()
-        assertEquals(GameScreenMode.GUEST_ACCOUNT_CREATION, vm.screenMode.value)
+        // Strict offline check: guest login must be blocked if internet drops
+        onlineFlow.value = false
+        vm.signInAsGuestOnline()
+        advanceUntilIdle()
+        assertEquals(GameScreenMode.AUTH_SELECTION, vm.screenMode.value)
+        assertTrue(vm.authActionError.value?.contains("Dragon King servers", ignoreCase = true) == true)
 
-        // Reject invalid inputs cleanly without advancing
-        vm.updateGuestUsernameInput("Bad Name!")
-        vm.updateGuestAgeInput("2")
-        assertFalse(vm.submitGuestAccountCreation())
-        assertEquals(GameScreenMode.GUEST_ACCOUNT_CREATION, vm.screenMode.value)
-        assertNotNull(vm.guestFormState.value.usernameError)
-        assertNotNull(vm.guestFormState.value.ageError)
-
-        // Accept valid alphanumeric username and age
-        vm.updateGuestUsernameInput("DragonHero9")
-        vm.updateGuestAgeInput("16")
-        assertTrue(vm.submitGuestAccountCreation())
+        // Restore internet -> guest login succeeds via backend & hydrates profile
+        onlineFlow.value = true
+        vm.signInAsGuestOnline()
         advanceUntilIdle()
 
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)
         assertTrue(vm.guestAccount.value.hasValidAccount)
-        assertEquals("DragonHero9", vm.guestAccount.value.username)
-        assertEquals(16, vm.guestAccount.value.age)
+        assertEquals("Guest9001", vm.guestAccount.value.username)
         assertEquals(AuthProvider.GUEST, vm.guestAccount.value.authProvider)
-        assertTrue(vm.guestAccount.value.playerId.startsWith("DK-"))
-        assertTrue("dragonhero9" in vm.knownLocalUsernames.value)
+        assertEquals("DK-GUEST9001", vm.guestAccount.value.playerId)
+        assertTrue(vm.authSessionState.value.isSignedIn)
 
         val persisted = playerRepo.loadInitialBundle()
-        assertTrue(persisted.account.hasValidAccount)
-        assertEquals("DragonHero9", persisted.account.username)
-        assertEquals(16, persisted.account.age)
-
-        // Navigating back from account creation before submit returns cleanly to auth selection
-        vm.backToAuthSelection()
-        assertEquals(GameScreenMode.AUTH_SELECTION, vm.screenMode.value)
+        assertEquals("Guest9001", persisted.account.username)
+        assertEquals(150, persisted.progression.wallet.coins)
     }
 
     @Test
-    fun `returning guest skips auth selection after stage 4 and restores full saved progress`() = runTest {
+    fun `returning guest with valid online session validates user hydrates bootstrap and enters lobby`() = runTest {
+        SupabaseConfig.setOverrideForTests(
+            SupabaseRuntimeConfig(
+                url = "https://mockproj.supabase.co",
+                anonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.mock_anon_key_value",
+                googleWebClientId = "123456.apps.googleusercontent.com"
+            )
+        )
         val dispatcher = StandardTestDispatcher(testScheduler)
         val playerRepo = PlayerDataRepository(context = null)
         val settingsRepo = SettingsRepository(context = null)
+        val onlineFlow = MutableStateFlow(true)
+        val connectivity = object : ConnectivityChecker {
+            override val isConnected: StateFlow<Boolean> = onlineFlow
+            override fun isNetworkAvailableNow(): Boolean = onlineFlow.value
+        }
 
-        playerRepo.saveBundleAwait(
-            PersistedPlayerBundle(
-                progression = PlayerProgressionState(
-                    wallet = PlayerWallet(coins = 740, gems = 35),
-                    dailyDateKey = playerRepo.currentDateKey()
-                ),
-                profileStats = PlayerProfileStats(
-                    playerId = "DK-ABCD1234",
-                    accountLevel = 4,
-                    totalCoinsCollected = 740,
-                    totalLevelClears = 2
-                ),
-                bestStarsByLevel = mapOf("level-1" to 3),
-                unlockedLevelIds = setOf("level-1", "level-2"),
-                account = LocalPlayerAccount(
-                    playerId = "DK-ABCD1234",
-                    username = "ReturningKing7",
-                    age = 21,
-                    accountCreated = true,
-                    authProvider = AuthProvider.GUEST
-                ),
-                knownLocalUsernames = setOf("returningking7")
+        val sessionManager = SessionManager(null)
+        sessionManager.save(
+            AuthSessionState(
+                accessToken = "valid_guest_jwt",
+                refreshToken = "valid_guest_refresh",
+                userId = "guest-returning-1",
+                accountType = "GUEST",
+                expiresAtEpochSeconds = (System.currentTimeMillis() / 1000L) + 3600L
             )
+        )
+
+        val okClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/auth/v1/health") ->
+                        jsonOk(req, 200, JSONObject().put("name", "GoTrue"))
+                    path.endsWith("/auth/v1/user") ->
+                        jsonOk(
+                            req,
+                            200,
+                            JSONObject().apply {
+                                put("id", "guest-returning-1")
+                                put("is_anonymous", true)
+                                put("app_metadata", JSONObject().put("providers", JSONArray(listOf("anonymous"))))
+                            }
+                        )
+                    path.endsWith("/functions/v1/get-player-bootstrap") ->
+                        jsonOk(
+                            req,
+                            200,
+                            JSONObject().apply {
+                                put(
+                                    "profile",
+                                    JSONObject().apply {
+                                        put("username", "ReturningKing7")
+                                        put("player_uid", "DK-ABCD1234")
+                                        put("age", 21)
+                                        put("account_type", "guest")
+                                        put("username_claimed", true)
+                                    }
+                                )
+                                put("wallet", JSONObject().put("coins", 740).put("gems", 35))
+                                put("xp", JSONObject().put("total_xp", 360))
+                                put(
+                                    "level_progress",
+                                    JSONArray()
+                                        .put(JSONObject().put("level_id", "level-1").put("unlocked", true).put("best_stars", 3))
+                                        .put(JSONObject().put("level_id", "level-2").put("unlocked", true).put("best_stars", 0))
+                                )
+                            }
+                        )
+                    else -> jsonOk(req, 404, JSONObject().put("error", "unhandled $path"))
+                }
+            })
+            .build()
+
+        val coordinator = BackendSyncCoordinator(
+            context = null,
+            sessionManager = sessionManager,
+            client = SupabaseClient(sessionManager = sessionManager, httpClient = okClient, ioDispatcher = dispatcher)
         )
 
         val vm = GameViewModel(
@@ -351,7 +495,9 @@ class StartupAndGuestAuthTest {
             useLevelLoadingScreen = true,
             startupTimingConfig = virtualTimings,
             mainDispatcher = dispatcher,
-            workerDispatcher = dispatcher
+            workerDispatcher = dispatcher,
+            backendSyncCoordinatorOverride = coordinator,
+            connectivityCheckerOverride = connectivity
         )
 
         val observedModes = mutableListOf<GameScreenMode>()

@@ -124,6 +124,10 @@ fun GameScreen(
     val authActionBusy by gameViewModel.authActionBusy.collectAsState()
     val authActionError by gameViewModel.authActionError.collectAsState()
     val authActionMessage by gameViewModel.authActionMessage.collectAsState()
+    val heavenOtpState by gameViewModel.heavenOtpState.collectAsState()
+    val googleUsernamePrompt by gameViewModel.googleUsernamePrompt.collectAsState()
+    val connectionLostState by gameViewModel.connectionLostState.collectAsState()
+    val authMetaInfo by gameViewModel.authMetaInfo.collectAsState()
     val context = LocalContext.current
     var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
     val frameTickState = remember { mutableLongStateOf(0L) }
@@ -293,7 +297,7 @@ fun GameScreen(
                 .focusRequester(focusRequester)
                 .focusable()
             .onPreviewKeyEvent { keyEvent ->
-                if (settingsOpen || hudEditorOpen) {
+                if (settingsOpen || hudEditorOpen || connectionLostState != null) {
                     return@onPreviewKeyEvent false
                 }
                 if (screenMode != GameScreenMode.HOME && screenMode != GameScreenMode.PLAYING) {
@@ -395,30 +399,19 @@ fun GameScreen(
                 state = mainLoadingState,
                 onRetry = { gameViewModel.retryMainLoading() }
             )
-            GameScreenMode.AUTH_SELECTION -> AuthSelectionScreen(
-                onContinueAsGuest = { gameViewModel.selectContinueAsGuest() },
+            GameScreenMode.AUTH_SELECTION,
+            GameScreenMode.GUEST_ACCOUNT_CREATION -> AuthSelectionScreen(
+                onContinueAsGuest = { gameViewModel.signInAsGuestOnline() },
                 authBusy = authActionBusy,
                 authErrorMessage = authActionError,
                 authStatusMessage = authActionMessage,
                 supportTickets = supportTickets,
-                onHeavenSignIn = { email, pwd -> gameViewModel.signInHeavenEmail(email, pwd) },
-                onHeavenSignUp = { email, pwd, username, ageText ->
-                    gameViewModel.signUpHeavenEmail(email, pwd, username, ageText)
-                },
-                onSendPasswordReset = { gameViewModel.sendHeavenPasswordReset(it) },
-                onResendVerification = { gameViewModel.resendHeavenVerification(it) },
+                onOpenHeavenOtp = { gameViewModel.openHeavenOtpPopup(isUpgradeFromGuest = false) },
                 onGoogleSignIn = { gameViewModel.signInWithGoogle(context) },
                 onSubmitSupportTicket = { cat, subj, desc ->
                     gameViewModel.submitSupportTicket(cat, subj, desc)
                 },
                 onClearAuthFeedback = { gameViewModel.clearAuthFeedback() }
-            )
-            GameScreenMode.GUEST_ACCOUNT_CREATION -> GuestAccountCreationScreen(
-                formState = guestFormState,
-                onUsernameChange = { gameViewModel.updateGuestUsernameInput(it) },
-                onAgeChange = { gameViewModel.updateGuestAgeInput(it) },
-                onSubmit = { gameViewModel.submitGuestAccountCreation() },
-                onBack = { gameViewModel.backToAuthSelection() }
             )
             GameScreenMode.LEVEL_LOADING -> LevelLoadingScreen(
                 state = levelLoadingState,
@@ -439,62 +432,66 @@ fun GameScreen(
                     accountLevel = profileStats.accountLevel,
                     walletCoins = progressionState.wallet.coins,
                     walletGems = progressionState.wallet.gems,
-                unreadMailCount = gameViewModel.unreadMailCount(progressionState),
-                hasEventsNotification = gameViewModel.hasEventsNotification(progressionState),
-                activePlaceholder = activeLobbyPlaceholder,
-                onSelectPlaceholder = { activeLobbyPlaceholder = it },
-                onDismissPlaceholder = { activeLobbyPlaceholder = null },
-                onToggleSound = { gameViewModel.toggleSound() },
-                onOpenSettings = {
-                    activeLobbyPlaceholder = null
-                    gameViewModel.openSettings()
-                },
-                settingsOpen = settingsOpen,
-                onOpenProfile = {
-                    activeLobbyPlaceholder = null
-                    gameViewModel.openProfile()
-                },
-                onOpenCharacters = {
-                    activeLobbyPlaceholder = null
-                    gameViewModel.openCharacters()
-                },
-                onOpenInventory = {
-                    activeLobbyPlaceholder = null
-                    gameViewModel.openInventory()
-                },
-                onOpenEvents = {
-                    activeLobbyPlaceholder = null
-                    gameViewModel.openEvents()
-                },
-                onOpenMail = {
-                    activeLobbyPlaceholder = null
-                    gameViewModel.openMail()
-                },
-                onOpenModeSelection = {
-                    activeLobbyPlaceholder = null
-                    gameViewModel.openModeSelection()
-                },
-                onStartGame = {
-                    activeLobbyPlaceholder = null
-                    gameViewModel.startGame()
-                },
-                onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
-                onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
-                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
-                wallet = progressionState.wallet,
-                ownedItemIds = progressionState.ownedItemIds,
-                equippedCosmeticId = progressionState.equippedCosmeticId,
-                remoteCatalog = remoteCatalogSnapshot,
-                royalePityCount = royalePityCount,
-                royaleLastOutcome = royaleLastOutcome,
-                liveOpsFeedback = liveOpsFeedback,
-                onClearLiveOpsFeedback = { gameViewModel.clearLiveOpsFeedback() },
-                onClearRoyaleOutcome = { gameViewModel.clearRoyaleOutcome() },
-                onPurchaseStoreOffer = { gameViewModel.purchaseStoreOffer(it) },
-                onSpinRoyale = { gameViewModel.spinLuckRoyale(it) },
-                onClaimPassTier = { tier, track -> gameViewModel.claimDragonPassTier(tier, track) },
-                onUnlockPassPremium = { gameViewModel.unlockDragonPassPremium() }
-            )
+                    unreadMailCount = gameViewModel.unreadMailCount(progressionState),
+                    hasEventsNotification = gameViewModel.hasEventsNotification(progressionState),
+                    activePlaceholder = activeLobbyPlaceholder,
+                    onSelectPlaceholder = { activeLobbyPlaceholder = it },
+                    onDismissPlaceholder = { activeLobbyPlaceholder = null },
+                    onToggleSound = { gameViewModel.toggleSound() },
+                    onOpenSettings = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.openSettings()
+                    },
+                    settingsOpen = settingsOpen,
+                    onOpenProfile = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.openProfile()
+                    },
+                    onOpenCharacters = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.openCharacters()
+                    },
+                    onOpenInventory = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.openInventory()
+                    },
+                    onOpenEvents = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.openEvents()
+                    },
+                    onOpenMail = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.openMail()
+                    },
+                    onOpenModeSelection = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.openModeSelection()
+                    },
+                    onStartGame = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.startGame()
+                    },
+                    onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
+                    onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
+                    onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+                    wallet = progressionState.wallet,
+                    ownedItemIds = progressionState.ownedItemIds,
+                    equippedCosmeticId = progressionState.equippedCosmeticId,
+                    remoteCatalog = remoteCatalogSnapshot,
+                    royalePityCount = royalePityCount,
+                    royaleLastOutcome = royaleLastOutcome,
+                    liveOpsFeedback = liveOpsFeedback,
+                    onClearLiveOpsFeedback = { gameViewModel.clearLiveOpsFeedback() },
+                    onClearRoyaleOutcome = { gameViewModel.clearRoyaleOutcome() },
+                    onPurchaseStoreOffer = { gameViewModel.purchaseStoreOffer(it) },
+                    onSpinRoyale = { gameViewModel.spinLuckRoyale(it) },
+                    onClaimPassTier = { tier, track -> gameViewModel.claimDragonPassTier(tier, track) },
+                    onUnlockPassPremium = { gameViewModel.unlockDragonPassPremium() },
+                    onRequestLogout = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.logoutAccount()
+                    }
+                )
             }
             GameScreenMode.PROFILE -> PlayerProfilePage(
                 stats = profileStats,
@@ -563,7 +560,7 @@ fun GameScreen(
                 PlayingTouchControlsLayer(
                     gameViewModel = gameViewModel,
                     controlsSettings = settings.controls,
-                    blockedByModal = settingsOpen || hudEditorOpen
+                    blockedByModal = settingsOpen || hudEditorOpen || connectionLostState != null
                 )
                 PlayingStateOverlaysLayer(
                     gameViewModel = gameViewModel,
@@ -618,13 +615,15 @@ fun GameScreen(
                 onRunGraphicsBenchmark = { gameViewModel.runGraphicsBenchmark() },
                 playerAccount = guestAccount,
                 authSession = authSessionState,
+                authMetaInfo = authMetaInfo,
                 cloudSyncStatus = cloudSyncStatus,
                 authBusy = authActionBusy,
                 authErrorMessage = authActionError,
                 authStatusMessage = authActionMessage,
                 supportTickets = supportTickets,
                 onManualCloudSync = { gameViewModel.triggerManualCloudSync() },
-                onLinkGuestToHeaven = { email, pwd -> gameViewModel.linkGuestAccountToHeaven(email, pwd) },
+                onOpenHeavenOtpUpgrade = { gameViewModel.openHeavenOtpPopup(isUpgradeFromGuest = true) },
+                onLinkGuestWithGoogle = { gameViewModel.linkGuestWithGoogle(context) },
                 onSubmitSupportTicket = { cat, subj, desc ->
                     gameViewModel.submitSupportTicket(cat, subj, desc)
                 },
@@ -643,6 +642,39 @@ fun GameScreen(
                     gameViewModel.closeHudEditor()
                 },
                 onCancel = { gameViewModel.closeHudEditor() }
+            )
+        }
+
+        if (heavenOtpState.visible) {
+            HeavenEmailOtpDialog(
+                state = heavenOtpState,
+                onEmailChange = { gameViewModel.updateHeavenEmailInput(it) },
+                onRequestOtp = { gameViewModel.submitHeavenEmailOtpRequest() },
+                onOtpDigitChange = { idx, value -> gameViewModel.updateHeavenOtpDigit(idx, value) },
+                onPasteOtp = { code, startIdx -> gameViewModel.pasteHeavenOtpCode(code, startIdx) },
+                onResendOtp = { gameViewModel.resendHeavenEmailOtp() },
+                onVerifyOtp = { gameViewModel.submitHeavenOtpVerification() },
+                onBackToEmail = { gameViewModel.openHeavenOtpPopup(heavenOtpState.isUpgradeFromGuest) },
+                onUsernameChange = { gameViewModel.updateHeavenUsernameInput(it) },
+                onSubmitUsername = { gameViewModel.submitHeavenUsernameCreation() },
+                onDismiss = { gameViewModel.closeHeavenOtpPopup() }
+            )
+        }
+
+        if (googleUsernamePrompt.visible) {
+            GoogleUsernamePromptDialog(
+                state = googleUsernamePrompt,
+                onUsernameChange = { gameViewModel.updateGooglePromptUsername(it) },
+                onSubmit = { gameViewModel.submitGooglePromptUsername() },
+                onCancelSignOut = { gameViewModel.dismissGooglePrompt() }
+            )
+        }
+
+        connectionLostState?.let { lost ->
+            ConnectionLostBlockingOverlay(
+                message = lost.message,
+                retrying = lost.isRetrying,
+                onRetry = { gameViewModel.retryActiveConnection() }
             )
         }
         }

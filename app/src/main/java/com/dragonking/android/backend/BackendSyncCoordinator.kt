@@ -31,13 +31,14 @@ data class CloudSyncStatus(
     val isSyncing: Boolean = false,
     val pendingQueueCount: Int = 0,
     val lastSyncEpochMillis: Long = 0L,
-    val lastSyncMessage: String = "Offline mode"
+    val lastSyncMessage: String = "Connecting..."
 )
 
 data class BootstrapHydrationResult(
     val bundle: PersistedPlayerBundle,
     val remoteCatalog: RemoteServerCatalogSnapshot,
-    val missingAssets: List<MissingAssetReport>
+    val missingAssets: List<MissingAssetReport>,
+    val authMeta: AuthMetaInfo = AuthMetaInfo()
 )
 
 /**
@@ -81,6 +82,10 @@ class BackendSyncCoordinator(
         else memoryQueue.size
     }
 
+    suspend fun clearPendingMemoryQueue() = queueMutex.withLock {
+        memoryQueue.clear()
+    }
+
     suspend fun flushPendingQueue(): Int = queueMutex.withLock {
         if (!SupabaseConfig.current().isConfigured || !sessionManager.current.isSignedIn) {
             return@withLock pendingCountUnlocked()
@@ -122,10 +127,16 @@ class BackendSyncCoordinator(
         flushPendingQueue()
 
         val body = JSONObject().apply {
-            if (currentBundle.account.hasValidAccount) {
+            if (currentBundle.account.hasValidAccount && currentBundle.account.usernameClaimed) {
                 put("username", currentBundle.account.username)
-                put("age", currentBundle.account.age)
-                put("account_type", currentBundle.account.authProvider.name.lowercase())
+                if (currentBundle.account.age in GuestAccountValidator.MIN_AGE..GuestAccountValidator.MAX_AGE) {
+                    put("age", currentBundle.account.age)
+                }
+                put("account_type", when (currentBundle.account.authProvider) {
+                    AuthProvider.EMAIL -> "heaven"
+                    AuthProvider.GOOGLE -> "google"
+                    else -> "guest"
+                })
             }
             put("device_id", deviceId)
             put("app_version", appVersion)
@@ -133,8 +144,17 @@ class BackendSyncCoordinator(
 
         return when (val res = client.invokeFunction("get-player-bootstrap", body)) {
             is BackendResult.Success -> {
+                val hydrated = runCatching {
+                    hydrateFromBootstrapJson(res.data, currentBundle)
+                }.getOrElse { ex ->
+                    return BackendResult.Error(
+                        code = "INVALID_BOOTSTRAP",
+                        message = ex.message ?: "Incomplete player profile received from server.",
+                        httpStatus = 502
+                    )
+                }
                 cacheJson(CACHE_KEY_BOOTSTRAP, res.data)
-                BackendResult.Success(hydrateFromBootstrapJson(res.data, currentBundle))
+                BackendResult.Success(hydrated)
             }
             is BackendResult.Error -> res
         }
@@ -144,7 +164,7 @@ class BackendSyncCoordinator(
         val localDao = dao ?: return null
         val cached = withContext(Dispatchers.IO) { localDao.getCacheEntry(CACHE_KEY_BOOTSTRAP) } ?: return null
         val json = runCatching { JSONObject(cached.jsonPayload) }.getOrNull() ?: return null
-        return hydrateFromBootstrapJson(json, currentBundle)
+        return runCatching { hydrateFromBootstrapJson(json, currentBundle) }.getOrNull()
     }
 
     suspend fun syncLevelCompletion(
@@ -324,31 +344,40 @@ class BackendSyncCoordinator(
         currentBundle: PersistedPlayerBundle
     ): BootstrapHydrationResult {
         val profileObj = root.optJSONObject("profile")
+            ?: error("Missing profile payload from server bootstrap.")
         val walletObj = root.optJSONObject("wallet")
+            ?: error("Missing wallet payload from server bootstrap.")
         val xpObj = root.optJSONObject("xp")
+            ?: error("Missing XP payload from server bootstrap.")
         val progressObj = root.optJSONObject("progress")
         val levelProgArr = root.optJSONArray("level_progress")
         val inventoryArr = root.optJSONArray("inventory")
         val equipObj = root.optJSONObject("equipment")
         val catalogsObj = root.optJSONObject("catalogs")
+        val authMeta = BackendJsonParsers.parseAuthMeta(root)
 
-        val accountTypeStr = profileObj?.optString("account_type", "guest")?.uppercase() ?: "GUEST"
+        val accountTypeStr = profileObj.optString("account_type", "guest").uppercase()
         val authProvider = when (accountTypeStr) {
             "GOOGLE" -> AuthProvider.GOOGLE
             "HEAVEN" -> AuthProvider.EMAIL
-            else -> if (currentBundle.account.hasValidAccount) currentBundle.account.authProvider else AuthProvider.GUEST
+            else -> AuthProvider.GUEST
         }
 
-        val resolvedUsername = profileObj?.optString("username")
-            ?.takeIf { it.isNotBlank() }
-            ?: currentBundle.account.username.ifBlank { "DragonHero" }
-        val resolvedUid = profileObj?.optString("player_uid")
-            ?.takeIf { it.isNotBlank() }
-            ?: currentBundle.account.playerId.ifBlank { GuestAccountValidator.generateStablePlayerId() }
-        val resolvedAge = profileObj?.let { if (it.isNull("age")) currentBundle.account.age else it.optInt("age", 18) }
-            ?: currentBundle.account.age
+        val resolvedUsername = profileObj.optString("username")
+            .takeIf { it.isNotBlank() && it != "null" }
+            ?: error("Missing username in server profile.")
+        val resolvedUid = profileObj.optString("player_uid")
+            .takeIf { it.isNotBlank() && it != "null" }
+            ?: error("Missing player UID in server profile.")
+        val resolvedAge = if (profileObj.isNull("age")) 0 else profileObj.optInt("age", 0)
+        val usernameClaimed = profileObj.optBoolean(
+            "username_claimed",
+            authProvider == AuthProvider.GUEST ||
+                (!resolvedUsername.startsWith("DragonHero") &&
+                    !resolvedUsername.matches(Regex("^Dragon[0-9A-Fa-f]{6}$")))
+        )
 
-        val totalXp = xpObj?.optLong("total_xp", 0L) ?: 0L
+        val totalXp = xpObj.optLong("total_xp", 0L)
         val xpBreakdown = PlayerXpCalculator.computeBreakdown(totalXp)
 
         val unlockedSet = currentBundle.unlockedLevelIds.toMutableSet()
@@ -470,11 +499,15 @@ class BackendSyncCoordinator(
             account = LocalPlayerAccount(
                 playerId = resolvedUid,
                 username = resolvedUsername,
-                age = resolvedAge.coerceIn(GuestAccountValidator.MIN_AGE, GuestAccountValidator.MAX_AGE),
+                age = if (resolvedAge in GuestAccountValidator.MIN_AGE..GuestAccountValidator.MAX_AGE) resolvedAge else 0,
                 accountCreated = true,
                 authProvider = authProvider,
                 createdAtEpochMillis = currentBundle.account.createdAtEpochMillis
-                    .takeIf { it > 0L } ?: System.currentTimeMillis()
+                    .takeIf { it > 0L } ?: System.currentTimeMillis(),
+                usernameClaimed = usernameClaimed,
+                maskedEmail = authMeta.maskedEmail.ifBlank { sessionManager.current.resolveMaskedEmail() },
+                createdAtIso = authMeta.createdAtIso.ifBlank { sessionManager.current.createdAtIso },
+                lastLoginAtIso = authMeta.lastSignInAtIso.ifBlank { sessionManager.current.lastLoginAtIso }
             )
         )
 
@@ -514,7 +547,8 @@ class BackendSyncCoordinator(
         return BootstrapHydrationResult(
             bundle = updatedBundle,
             remoteCatalog = remoteCatalog,
-            missingAssets = missingAssets
+            missingAssets = missingAssets,
+            authMeta = authMeta
         )
     }
 

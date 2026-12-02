@@ -73,7 +73,8 @@ class SettingsTest {
                 SettingsCategory.GRAPHICS,
                 SettingsCategory.SOUND,
                 SettingsCategory.VIBRATION,
-                SettingsCategory.NOTIFICATIONS
+                SettingsCategory.NOTIFICATIONS,
+                SettingsCategory.ACCOUNT
             ),
             SettingsCategory.entries
         )
@@ -277,10 +278,6 @@ class SettingsTest {
 
         // 4. Changing graphics settings never modifies player account, coins, gems, or unlocked levels
         val vm = GameViewModel(settingsRepository = repo)
-        vm.selectContinueAsGuest()
-        vm.updateGuestUsernameInput("DragonTester")
-        vm.updateGuestAgeInput("21")
-        assertTrue(vm.submitGuestAccountCreation())
         assertTrue(vm.claimDailyLoginReward())
         assertTrue(vm.claimMailReward("mail_welcome_starter"))
 

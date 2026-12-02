@@ -1508,7 +1508,9 @@ enum class PixelHudIconKind {
     SHIELD,
     POTION,
     NEWS,
-    GIFT
+    GIFT,
+    ACCOUNT,
+    LOGOUT
 }
 
 @Composable
@@ -2362,6 +2364,68 @@ fun PixelHudIcon(
                 drawLine(color = tint, start = pt(12f, 8f), end = pt(12f, 20.2f), strokeWidth = strokeMed)
                 drawCircle(color = tint, radius = 2.1f * u, center = pt(9.2f, 6f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeThin))
                 drawCircle(color = tint, radius = 2.1f * u, center = pt(14.8f, 6f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeThin))
+            }
+            PixelHudIconKind.ACCOUNT -> {
+                drawCircle(
+                    color = tint,
+                    radius = 8.8f * u,
+                    center = pt(12f, 12f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeMed)
+                )
+                drawCircle(color = tint, radius = 3.0f * u, center = pt(12f, 9.2f))
+                val bust = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(6.8f * u, 17.6f * u)
+                    cubicTo(7.8f * u, 14.3f * u, 9.7f * u, 13.4f * u, 12f * u, 13.4f * u)
+                    cubicTo(14.3f * u, 13.4f * u, 16.2f * u, 14.3f * u, 17.2f * u, 17.6f * u)
+                }
+                drawPath(
+                    path = bust,
+                    color = tint,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = strokeMed,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    )
+                )
+            }
+            PixelHudIconKind.LOGOUT -> {
+                // Door frame on left
+                val door = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(13.2f * u, 4.2f * u)
+                    lineTo(5.6f * u, 4.2f * u)
+                    lineTo(5.6f * u, 19.8f * u)
+                    lineTo(13.2f * u, 19.8f * u)
+                }
+                drawPath(
+                    path = door,
+                    color = tint,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = strokeMed,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                    )
+                )
+                // Exit arrow pointing right
+                drawLine(
+                    color = tint,
+                    start = pt(10.2f, 12f),
+                    end = pt(20.2f, 12f),
+                    strokeWidth = strokeMed,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+                val arrowHead = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(16.2f * u, 8.2f * u)
+                    lineTo(20.4f * u, 12f * u)
+                    lineTo(16.2f * u, 15.8f * u)
+                }
+                drawPath(
+                    path = arrowHead,
+                    color = tint,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = strokeMed,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                    )
+                )
             }
         }
     }

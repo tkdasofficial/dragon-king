@@ -1,6 +1,8 @@
 package com.dragonking.android.backend
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -27,6 +29,15 @@ sealed interface GoogleSignInCredentialResult {
  * cloud achievements and Play Games leaderboards.
  */
 object GoogleCredentialHelper {
+    private fun findActivity(context: Context): Activity? {
+        var current: Context? = context
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return null
+    }
+
     suspend fun requestGoogleIdToken(activityContext: Context): GoogleSignInCredentialResult {
         val cfg = SupabaseConfig.current()
         if (!cfg.isGoogleSignInConfigured) {
@@ -34,6 +45,7 @@ object GoogleCredentialHelper {
                 "Google Sign-In requires GOOGLE_WEB_CLIENT_ID in supabase/config/config.kt."
             )
         }
+        val hostContext: Context = findActivity(activityContext) ?: activityContext
         return runCatching {
             val rawNonce = UUID.randomUUID().toString()
             val hashedNonce = MessageDigest.getInstance("SHA-256")
@@ -51,10 +63,10 @@ object GoogleCredentialHelper {
                 .addCredentialOption(googleIdOption)
                 .build()
 
-            val credentialManager = CredentialManager.create(activityContext)
+            val credentialManager = CredentialManager.create(hostContext)
             val result = credentialManager.getCredential(
                 request = request,
-                context = activityContext
+                context = hostContext
             )
             val credential = result.credential
             if (credential is CustomCredential &&

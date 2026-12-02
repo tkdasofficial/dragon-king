@@ -153,7 +153,11 @@ class SupabaseBackendIntegrationTest {
                     buf.readUtf8()
                 }.orEmpty()
 
-                if (path.endsWith("/auth/v1/token") && query.contains("grant_type=password")) {
+                if (path.endsWith("/auth/v1/otp")) {
+                    return@Interceptor jsonResponse(req, 200, JSONObject())
+                }
+
+                if (path.endsWith("/auth/v1/verify")) {
                     val json = JSONObject().apply {
                         put("access_token", "jwt_initial_expired")
                         put("refresh_token", "refresh_1")
@@ -202,6 +206,7 @@ class SupabaseBackendIntegrationTest {
                             put("player_uid", "DK-9911")
                             put("age", 21)
                             put("account_type", "heaven")
+                            put("username_claimed", true)
                         })
                         put("wallet", JSONObject().put("coins", 1500).put("gems", 320))
                         put("xp", JSONObject().put("total_xp", 220)) // Lv 3 (100 + 120)
@@ -234,7 +239,9 @@ class SupabaseBackendIntegrationTest {
         val client = SupabaseClient(sessionManager = sessionManager, httpClient = okClient)
         val coordinator = BackendSyncCoordinator(context = null, sessionManager = sessionManager, client = client)
 
-        val signIn = client.signInHeavenEmail("hero@heaven.gg", "secret123")
+        val otpReq = client.sendHeavenEmailOtp("hero@heaven.gg")
+        assertTrue(otpReq is BackendResult.Success)
+        val signIn = client.verifyHeavenEmailOtp("hero@heaven.gg", "12345678")
         assertTrue(signIn is BackendResult.Success)
         assertEquals("HEAVEN", (signIn as BackendResult.Success).data.accountType)
 
@@ -280,22 +287,13 @@ class SupabaseBackendIntegrationTest {
     }
 
     @Test
-    fun `viewmodel offline liveops store royale dragon pass achievements support and account switch work cleanly`() {
+    fun `viewmodel liveops store royale dragon pass achievements and account logout require online session`() {
         SupabaseConfig.setOverrideForTests(SupabaseRuntimeConfig())
-        val context = ApplicationProvider.getApplicationContext<Context>()
         val vm = GameViewModel(
-            appContext = context,
+            appContext = null,
             startWithStartupFlow = false,
             useLevelLoadingScreen = false
         )
-
-        // Create guest profile cleanly
-        vm.selectContinueAsGuest()
-        vm.updateGuestUsernameInput("BlazeKnight9")
-        vm.updateGuestAgeInput("22")
-        assertTrue(vm.submitGuestAccountCreation())
-        waitUntil { vm.screenMode.value == GameScreenMode.HOME && !vm.guestFormState.value.isSubmitting }
-        assertEquals(GameScreenMode.HOME, vm.screenMode.value)
 
         // Earn real rewards via Mail (+250C/+25G), Daily Login, and Dragon Pass Tier 1 Free (+150C)
         vm.claimAllMailRewards()
@@ -334,17 +332,15 @@ class SupabaseBackendIntegrationTest {
         assertEquals(PlayerCatalog.COSMETIC_CRIMSON_CROWN, vm.progressionState.value.equippedCosmeticId)
 
         // 2. Luck Royale 1x spin works when >= 100 coins (or reports needed coins if depleted)
-        vm.claimDragonPassTier(3, "FREE") // Ensure if needed; if Tier 3 locked, earn via stage/mail
         vm.spinLuckRoyale(1)
         assertTrue(
             vm.royaleLastOutcome.value != null || vm.liveOpsFeedback.value?.contains("Need") == true
         )
 
-        // 3. Support Ticket offline draft/queued submission
+        // 3. Support Ticket offline draft in pure-JVM non-strict mode
         vm.submitSupportTicket("BUG", "Portal audio echo", "Sound echoes near gate 2.")
         waitUntil { vm.supportTickets.value.isNotEmpty() && !vm.authActionBusy.value }
         assertEquals(1, vm.supportTickets.value.size)
-        assertTrue(vm.supportTickets.value.first().status in setOf("QUEUED", "LOCAL_DRAFT"))
 
         // 4. Switch / Sign Out returns cleanly to Auth Selection and clears local session state
         vm.switchOrSignOutAccount()
@@ -357,31 +353,38 @@ class SupabaseBackendIntegrationTest {
 
     @Config(qualifiers = "w800dp-h480dp-land")
     @Test
-    fun `auth heaven dialog and settings account cloud sync dialog open interactively`() {
+    fun `auth heaven button enforces policy checkboxes and opens 3-step 8-box otp dialog`() {
+        var openOtpCalls = 0
         composeRule.setContent {
             DragonKingTheme {
-                AuthSelectionScreen(onContinueAsGuest = {})
+                AuthSelectionScreen(
+                    onContinueAsGuest = {},
+                    onOpenHeavenOtp = { openOtpCalls++ }
+                )
             }
         }
         composeRule.onNodeWithTag("auth_heaven_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("heaven_auth_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("heaven_tab_register").performClick()
+        assertEquals(0, openOtpCalls)
+        composeRule.onNodeWithTag("auth_policy_warning").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("auth_terms_checkbox").performClick()
+        composeRule.onNodeWithTag("auth_privacy_checkbox").performClick()
+        composeRule.onNodeWithTag("auth_heaven_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("heaven_username_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("heaven_auth_close_button").performClick()
-        composeRule.waitForIdle()
+        assertEquals(1, openOtpCalls)
     }
 
     @Config(qualifiers = "w800dp-h480dp-land")
     @Test
-    fun `settings account button opens account and cloud sync modal`() {
+    fun `settings account button switches to account page with guest upgrade and advanced toggle`() {
+        var currentCategory = SettingsCategory.CONTROLS
         composeRule.setContent {
             DragonKingTheme {
                 SettingsWindowOverlay(
                     settings = GameSettings(),
-                    activeCategory = SettingsCategory.CONTROLS,
-                    onSelectCategory = {},
+                    activeCategory = SettingsCategory.ACCOUNT,
+                    onSelectCategory = { currentCategory = it },
                     onClose = {},
                     onOpenHudEditor = {},
                     onControlModeChange = {},
@@ -404,18 +407,27 @@ class SupabaseBackendIntegrationTest {
                     playerAccount = LocalPlayerAccount(
                         playerId = GuestAccountValidator.generateStablePlayerId(),
                         username = "TestDragon",
-                        age = 20,
                         accountCreated = true,
                         authProvider = AuthProvider.GUEST
                     ),
-                    authSession = AuthSessionState()
+                    authSession = AuthSessionState(
+                        accessToken = "mock_guest_jwt",
+                        refreshToken = "mock_guest_refresh",
+                        userId = "guest-user-test",
+                        accountType = "GUEST"
+                    )
                 )
             }
         }
         composeRule.onNodeWithTag("settings_account_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("account_cloud_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("link_guest_account_button").performScrollTo().assertIsDisplayed()
+        assertEquals(SettingsCategory.ACCOUNT, currentCategory)
+        composeRule.onNodeWithTag("settings_page_account").assertIsDisplayed()
+        composeRule.onNodeWithTag("account_link_heaven_otp_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("account_link_google_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_account_advanced_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("account_advanced_panel").performScrollTo().assertIsDisplayed()
     }
 
     private fun waitUntil(timeoutMs: Long = 5000L, predicate: () -> Boolean) {

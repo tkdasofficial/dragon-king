@@ -35,7 +35,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -136,10 +138,16 @@ fun MainLobbyOverlay(
     onSpinRoyale: (Int) -> Unit = {},
     onClaimPassTier: (Int, String) -> Unit = { _, _ -> },
     onUnlockPassPremium: () -> Unit = {},
+    onRequestLogout: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    BackHandler(enabled = activePlaceholder != null && !settingsOpen) {
-        onDismissPlaceholder()
+    var showLogoutConfirm by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = (activePlaceholder != null || showLogoutConfirm) && !settingsOpen) {
+        when {
+            showLogoutConfirm -> showLogoutConfirm = false
+            activePlaceholder != null -> onDismissPlaceholder()
+        }
     }
 
     val uiQuality = LocalGraphicsSettings.current.toUiVisualQualityProfile()
@@ -210,12 +218,13 @@ fun MainLobbyOverlay(
             val leftNavWidth = (logicalW * 0.205f).coerceIn(136.dp, 168.dp)
             val leftNavCount = 6
             val leftTopOffset = topBarHeight + 4.dp
-            val leftAvailableH = (vpH - leftTopOffset).coerceAtLeast(220.dp)
-            val leftVisualHeight = ((leftAvailableH - 22.dp) / leftNavCount.toFloat()).coerceIn(30.dp, 38.dp)
+            val leftBottomLogoutReserve = 50.dp
+            val leftAvailableH = (vpH - leftTopOffset - leftBottomLogoutReserve).coerceAtLeast(184.dp)
+            val leftVisualHeight = ((leftAvailableH - 18.dp) / leftNavCount.toFloat()).coerceIn(28.dp, 36.dp)
             val leftTouchHeight = 48.dp
             val leftItemSpacing = if (leftAvailableH < leftTouchHeight * leftNavCount) {
                 -((leftTouchHeight.value * leftNavCount - leftAvailableH.value) / (leftNavCount - 1).toFloat())
-                    .coerceIn(0f, 10f).dp
+                    .coerceIn(0f, 12f).dp
             } else {
                 0.dp
             }
@@ -263,6 +272,17 @@ fun MainLobbyOverlay(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(top = leftTopOffset)
+            )
+
+            // 2b. LEFT-SIDE ICON-ONLY LOGOUT BUTTON (Zero text label, >= 48dp accessible hit area)
+            LobbyIconUtilityButton(
+                icon = PixelHudIconKind.LOGOUT,
+                iconTint = UiTextPrimary,
+                selected = showLogoutConfirm,
+                contentDesc = stringResource(R.string.logout_icon_desc),
+                tag = "lobby_logout_button",
+                onClick = { showLogoutConfirm = true },
+                modifier = Modifier.align(Alignment.BottomStart)
             )
 
             // 3. BOTTOM-RIGHT ACTION STACK: LEVEL SELECTION CARD + GOLD START BUTTON
@@ -362,6 +382,102 @@ fun MainLobbyOverlay(
                         }
                     }
                 }
+            }
+        }
+
+        if (showLogoutConfirm) {
+            LogoutConfirmationDialog(
+                onConfirm = {
+                    showLogoutConfirm = false
+                    onRequestLogout()
+                },
+                onDismiss = { showLogoutConfirm = false }
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LogoutConfirmationDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xAD06080E))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .padding(20.dp)
+            .testTag("logout_confirm_dialog"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 280.dp, max = 390.dp)
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = UiGlassTop,
+                    bottomColor = UiGlassBottom,
+                    borderColor = UiBorderGoldSoft,
+                    borderWidth = 1.dp
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = stringResource(R.string.logout_confirm_title),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.5.sp,
+                    letterSpacing = 0.8.sp
+                ),
+                color = DragonGold
+            )
+            Text(
+                text = stringResource(R.string.logout_confirm_body),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                ),
+                color = UiTextPrimary,
+                textAlign = TextAlign.Center
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DragonTacticalButton(
+                    label = stringResource(R.string.logout_cancel_action),
+                    onClick = onDismiss,
+                    tag = "logout_cancel_button",
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                )
+                DragonTacticalButton(
+                    label = stringResource(R.string.logout_confirm_action),
+                    topColor = Color(0xEB6B222E),
+                    bottomColor = Color(0xEB46141D),
+                    borderColor = com.dragonking.android.ui.theme.UiCrimsonLight,
+                    textColor = UiTextPrimary,
+                    onClick = onConfirm,
+                    tag = "logout_confirm_button",
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                )
             }
         }
     }
@@ -659,7 +775,8 @@ private fun LobbyIconUtilityButton(
     showBadge: Boolean = false,
     contentDesc: String,
     tag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -671,7 +788,7 @@ private fun LobbyIconUtilityButton(
     )
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(48.dp)
             .clickable(
                 interactionSource = interactionSource,

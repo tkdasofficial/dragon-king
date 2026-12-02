@@ -37,11 +37,14 @@ class SessionManager(context: Context? = null) {
             refreshToken = prefs[KEY_REFRESH_TOKEN].orEmpty(),
             userId = prefs[KEY_USER_ID].orEmpty(),
             email = prefs[KEY_EMAIL].orEmpty(),
+            maskedEmail = prefs[KEY_MASKED_EMAIL].orEmpty(),
             accountType = prefs[KEY_ACCOUNT_TYPE] ?: "NONE",
             expiresAtEpochSeconds = prefs[KEY_EXPIRES_AT] ?: 0L,
             emailVerified = prefs[KEY_EMAIL_VERIFIED] ?: false,
             linkedProviders = prefs[KEY_LINKED_PROVIDERS] ?: emptySet(),
-            lastValidatedEpochSeconds = prefs[KEY_LAST_VALIDATED] ?: 0L
+            lastValidatedEpochSeconds = prefs[KEY_LAST_VALIDATED] ?: 0L,
+            createdAtIso = prefs[KEY_CREATED_AT_ISO].orEmpty(),
+            lastLoginAtIso = prefs[KEY_LAST_LOGIN_AT_ISO].orEmpty()
         )
         _session.value = loaded
         return loaded
@@ -56,11 +59,14 @@ class SessionManager(context: Context? = null) {
                 prefs[KEY_REFRESH_TOKEN] = state.refreshToken
                 prefs[KEY_USER_ID] = state.userId
                 prefs[KEY_EMAIL] = state.email
+                prefs[KEY_MASKED_EMAIL] = state.resolveMaskedEmail()
                 prefs[KEY_ACCOUNT_TYPE] = state.accountType
                 prefs[KEY_EXPIRES_AT] = state.expiresAtEpochSeconds
                 prefs[KEY_EMAIL_VERIFIED] = state.emailVerified
                 prefs[KEY_LINKED_PROVIDERS] = state.linkedProviders
                 prefs[KEY_LAST_VALIDATED] = state.lastValidatedEpochSeconds
+                prefs[KEY_CREATED_AT_ISO] = state.createdAtIso
+                prefs[KEY_LAST_LOGIN_AT_ISO] = state.lastLoginAtIso
             }
         }
     }
@@ -79,10 +85,13 @@ class SessionManager(context: Context? = null) {
         private val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
         private val KEY_USER_ID = stringPreferencesKey("user_id")
         private val KEY_EMAIL = stringPreferencesKey("email")
+        private val KEY_MASKED_EMAIL = stringPreferencesKey("masked_email")
         private val KEY_ACCOUNT_TYPE = stringPreferencesKey("account_type")
         private val KEY_EXPIRES_AT = longPreferencesKey("expires_at_sec")
         private val KEY_EMAIL_VERIFIED = booleanPreferencesKey("email_verified")
         private val KEY_LINKED_PROVIDERS = stringSetPreferencesKey("linked_providers")
         private val KEY_LAST_VALIDATED = longPreferencesKey("last_validated_sec")
+        private val KEY_CREATED_AT_ISO = stringPreferencesKey("created_at_iso")
+        private val KEY_LAST_LOGIN_AT_ISO = stringPreferencesKey("last_login_at_iso")
     }
 }

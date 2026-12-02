@@ -242,8 +242,11 @@
     <!-- Startup & Loading Experience -->
     <string name="heaven_logo_desc">HEAVEN</string>
     <string name="dragon_king_emblem_desc">Dragon King Emblem</string>
-    <string name="startup_banner_error_title">INITIALIZATION FAILED</string>
-    <string name="loading_error_title">LOADING INTERRUPTED</string>
+    <string name="startup_banner_error_title">CONNECTION REQUIRED</string>
+    <string name="loading_error_title">CONNECTION REQUIRED</string>
+    <string name="startup_offline_error">Unable to connect to Dragon King servers. Please check your internet connection and try again.</string>
+    <string name="connection_lost_title">CONNECTION LOST</string>
+    <string name="connection_lost_retry">RETRY</string>
     <string name="loading_retry">RETRY</string>
     <string name="loading_back_lobby">RETURN TO LOBBY</string>
     <string name="loading_step_ready">Realm ready.</string>
@@ -257,7 +260,7 @@
     <string name="level_loading_step_entities">Spawning warriors, patrols, platforms, and gates...</string>
     <string name="level_loading_step_audio">Initializing stage audio and battle readiness...</string>
 
-    <!-- Authentication Selection (Frontend UI) -->
+    <!-- Authentication Selection -->
     <string name="auth_heaven">HEAVEN</string>
     <string name="auth_sign_in_heaven">Sign in with HEAVEN</string>
     <string name="auth_google_desc">Google</string>
@@ -270,22 +273,32 @@
     <string name="auth_privacy_prefix">I acknowledge the </string>
     <string name="auth_privacy_link">Privacy Policy</string>
     <string name="auth_help_support">Help &amp; Support</string>
-    <string name="auth_frontend_preview_notice">This option is a visual preview only. Guest sign-in is active offline.</string>
-    <string name="auth_terms_preview_body">Terms of Service preview for Dragon King. Full online account policies will be published in a future update.</string>
-    <string name="auth_privacy_preview_body">Privacy Policy preview for Dragon King. Offline guest profiles remain stored locally on this device.</string>
-    <string name="auth_help_preview_body">Offline Guest Mode is currently available. Cloud account recovery and support tickets will arrive in a future update.</string>
+    <string name="auth_accept_policies_error">Please agree to the Terms of Service and Privacy Policy before signing in.</string>
+    <string name="auth_terms_preview_body">By playing Dragon King, you agree to abide by fair-play rules, server-authoritative progression validation, and HEAVEN community standards.</string>
+    <string name="auth_privacy_preview_body">Dragon King stores your online profile, cloud progression, and linked sign-in identifiers securely on HEAVEN / Supabase servers.</string>
+    <string name="auth_help_preview_body">Need help with HEAVEN Email OTP, Google Sign-In, Guest account linking, or progression recovery? Review our policies or contact support.</string>
 
-    <!-- Guest Account Creation -->
+    <!-- Online Account Settings & Logout -->
+    <string name="settings_account_section_overview">ACCOUNT OVERVIEW</string>
+    <string name="settings_account_section_security">LINKING &amp; ACTIONS</string>
+    <string name="settings_account_section_advanced">ADVANCED ACCOUNT INFORMATION</string>
+    <string name="logout_icon_desc">Log out</string>
+    <string name="logout_confirm_title">LOG OUT</string>
+    <string name="logout_confirm_body">Are you sure you want to log out of Dragon King?</string>
+    <string name="logout_confirm_action">Logout</string>
+    <string name="logout_cancel_action">Cancel</string>
+
+    <!-- Username Creation -->
     <string name="guest_create_title">Create Your Account</string>
-    <string name="guest_create_subtitle">Claim your adventurer name to begin your offline journey.</string>
+    <string name="guest_create_subtitle">Claim your adventurer username to enter Dragon King.</string>
     <string name="guest_username_label">Player Username</string>
     <string name="guest_username_placeholder">e.g. DragonHero7</string>
     <string name="guest_username_hint">Letters &amp; numbers only (A-Z, a-z, 0-9), 3–16 characters</string>
     <string name="guest_age_label">Age</string>
     <string name="guest_age_placeholder">Enter age (5–120)</string>
-    <string name="guest_create_submit">CREATE GUEST ACCOUNT</string>
+    <string name="guest_create_submit">CONTINUE</string>
     <string name="guest_create_back">BACK</string>
-    <string name="guest_privacy_note">Saved locally on this device. No network connection required.</string>
+    <string name="guest_privacy_note">Saved securely on Dragon King cloud servers.</string>
 
     <!-- Level 3: The Forsaken Citadel -->
     <string name="boss_citadel_warden">CITADEL WARDEN</string>

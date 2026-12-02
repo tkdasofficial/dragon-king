@@ -128,11 +128,22 @@ class LaunchAndAuthScreensRobolectricTest {
         // Bottom-left checkboxes do not overlap the centered button stack
         assertTrue(termsBounds.right.value <= guestBounds.left.value + 1f)
 
+        // Clicking Guest before accepting BOTH Terms & Privacy triggers warning without continuing
+        composeRule.onNodeWithTag("auth_guest_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, guestClicks)
+        composeRule.onNodeWithTag("auth_policy_warning").assertIsDisplayed()
+
         // Checkboxes toggle independently
         composeRule.onNodeWithTag("auth_terms_checkbox").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("auth_terms_checkbox").assertIsOn()
         composeRule.onNodeWithTag("auth_privacy_checkbox").assertIsOff()
+
+        // Still blocked with only one checkbox checked
+        composeRule.onNodeWithTag("auth_guest_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, guestClicks)
 
         composeRule.onNodeWithTag("auth_privacy_checkbox").performClick()
         composeRule.waitForIdle()
@@ -146,7 +157,7 @@ class LaunchAndAuthScreensRobolectricTest {
         composeRule.onNodeWithTag("auth_frontend_dialog_close").performClick()
         composeRule.waitForIdle()
 
-        // Guest button preserves existing Guest Sign-In flow
+        // Guest button triggers online Guest Sign-In once policies are accepted
         composeRule.onNodeWithTag("auth_guest_button").performClick()
         composeRule.waitForIdle()
         assertEquals(1, guestClicks)

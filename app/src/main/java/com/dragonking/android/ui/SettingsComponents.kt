@@ -97,6 +97,7 @@ internal fun SettingsCategoryTabButton(
         SettingsCategory.SOUND -> PixelHudIconKind.SOUND_ON
         SettingsCategory.VIBRATION -> PixelHudIconKind.VIBRATION
         SettingsCategory.NOTIFICATIONS -> PixelHudIconKind.NOTIFICATIONS
+        SettingsCategory.ACCOUNT -> PixelHudIconKind.ACCOUNT
     }
 
     val interactionSource = remember { MutableInteractionSource() }

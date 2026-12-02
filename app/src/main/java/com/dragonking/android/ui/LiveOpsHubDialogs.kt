@@ -35,18 +35,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dragonking.android.backend.AuthSessionState
-import com.dragonking.android.backend.CloudSyncStatus
 import com.dragonking.android.backend.RemoteServerCatalogSnapshot
 import com.dragonking.android.backend.RoyaleSpinOutcome
 import com.dragonking.android.backend.SupportTicketViewModel
-import com.dragonking.android.progression.AuthProvider
-import com.dragonking.android.progression.LocalPlayerAccount
 import com.dragonking.android.progression.PlayerWallet
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
@@ -792,182 +787,6 @@ internal fun SupportTicketFormDialog(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun AccountAndCloudSyncDialog(
-    account: LocalPlayerAccount,
-    session: AuthSessionState,
-    syncStatus: CloudSyncStatus,
-    busy: Boolean,
-    errorMessage: String?,
-    statusMessage: String?,
-    onManualSync: () -> Unit,
-    onLinkGuestToHeaven: (email: String, password: String) -> Unit,
-    onOpenSupport: () -> Unit,
-    onSwitchOrSignOut: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var linkEmail by rememberSaveable { mutableStateOf("") }
-    var linkPassword by rememberSaveable { mutableStateOf("") }
-
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = UiTextPrimary,
-        unfocusedTextColor = UiTextPrimary,
-        focusedContainerColor = UiGlassInset,
-        unfocusedContainerColor = UiGlassInset,
-        focusedBorderColor = DragonGold,
-        unfocusedBorderColor = UiBorderSubtle,
-        focusedLabelColor = DragonGold,
-        unfocusedLabelColor = UiTextSecondary
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x9E04060B))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            )
-            .padding(16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(min = 310.dp, max = 460.dp)
-                .fillMaxWidth(0.92f)
-                .heightIn(max = 420.dp)
-                .dragonGlassPanel(
-                    cornerRadius = 0.dp,
-                    topColor = UiGlassTop,
-                    bottomColor = UiGlassBottom,
-                    borderColor = UiBorderGoldSoft,
-                    borderWidth = 1.dp
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
-                .padding(12.dp)
-                .verticalScroll(rememberScrollState())
-                .testTag("account_cloud_dialog"),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "ACCOUNT & CLOUD SYNC",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    ),
-                    color = DragonGold
-                )
-                DragonCloseIconButton(
-                    onClick = onDismiss,
-                    visualSize = 30.dp,
-                    iconSize = 12.dp,
-                    contentDesc = "Close account dialog",
-                    tag = "account_dialog_close_button"
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(UiGlassInset, RectangleShape)
-                    .border(0.8.dp, UiBorderSubtle, RectangleShape)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = "${account.username.ifBlank { "DragonHero" }} • ${account.authProvider.name}",
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                    color = UiTextPrimary
-                )
-                Text(
-                    text = "UID: ${account.playerId.ifBlank { "LOCAL" }}",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
-                    color = UiTextSecondary
-                )
-                Text(
-                    text = "Cloud Status: ${syncStatus.lastSyncMessage} (Queued: ${syncStatus.pendingQueueCount})",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
-                    color = if (syncStatus.isConfigured && session.isSignedIn) McXpGreen else DragonAmber
-                )
-            }
-
-            if (account.authProvider == AuthProvider.GUEST) {
-                Text(
-                    text = "UPGRADE GUEST TO HEAVEN ACCOUNT",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = DragonAmber
-                )
-                OutlinedTextField(
-                    value = linkEmail,
-                    onValueChange = { linkEmail = it },
-                    label = { Text("Email address") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    shape = RectangleShape,
-                    modifier = Modifier.fillMaxWidth().testTag("link_heaven_email_input")
-                )
-                OutlinedTextField(
-                    value = linkPassword,
-                    onValueChange = { linkPassword = it },
-                    label = { Text("New password (min 6 chars)") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    colors = fieldColors,
-                    shape = RectangleShape,
-                    modifier = Modifier.fillMaxWidth().testTag("link_heaven_password_input")
-                )
-                DragonGoldActionButton(
-                    label = if (busy) "LINKING..." else "LINK GUEST ACCOUNT",
-                    onClick = { if (!busy) onLinkGuestToHeaven(linkEmail, linkPassword) },
-                    tag = "link_guest_account_button",
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                )
-            }
-
-            errorMessage?.let { LiveOpsBanner(text = it, isPositive = false) }
-            statusMessage?.let { LiveOpsBanner(text = it, isPositive = true) }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DragonTacticalButton(
-                    label = if (syncStatus.isSyncing) "SYNCING..." else "SYNC NOW",
-                    onClick = onManualSync,
-                    tag = "account_sync_now_button",
-                    modifier = Modifier.weight(1f).height(48.dp)
-                )
-                DragonTacticalButton(
-                    label = "SUPPORT",
-                    onClick = onOpenSupport,
-                    tag = "account_open_support_button",
-                    modifier = Modifier.weight(1f).height(48.dp)
-                )
-            }
-
-            DragonTacticalButton(
-                label = "SWITCH / SIGN OUT ACCOUNT",
-                textColor = UiCrimsonLight,
-                borderColor = UiCrimsonLight.copy(alpha = 0.7f),
-                onClick = onSwitchOrSignOut,
-                tag = "account_sign_out_button",
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            )
         }
     }
 }

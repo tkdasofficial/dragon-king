@@ -13,19 +13,91 @@ sealed interface BackendResult<out T> {
     ) : BackendResult<Nothing>
 }
 
+object EmailMasker {
+    fun mask(rawEmail: String?): String {
+        val trimmed = rawEmail?.trim().orEmpty()
+        val at = trimmed.indexOf('@')
+        if (at <= 0 || at >= trimmed.length - 1) return ""
+        val local = trimmed.substring(0, at)
+        val domain = trimmed.substring(at + 1)
+        val visible = if (local.length <= 2) local.take(1) else local.take(2)
+        return "$visible***@$domain"
+    }
+}
+
+data class AccountLinkInfo(
+    val provider: String,
+    val providerSubject: String = "",
+    val maskedEmail: String = "",
+    val isPrimary: Boolean = false,
+    val linkedAtIso: String = ""
+)
+
+data class AuthMetaInfo(
+    val isAnonymous: Boolean = true,
+    val maskedEmail: String = "",
+    val emailVerified: Boolean = false,
+    val providers: List<String> = emptyList(),
+    val accountLinks: List<AccountLinkInfo> = emptyList(),
+    val createdAtIso: String = "",
+    val lastSignInAtIso: String = "",
+    val accountStatus: String = "Active"
+)
+
+enum class HeavenOtpStep {
+    EMAIL_ENTRY,
+    OTP_VERIFY,
+    USERNAME_CREATION
+}
+
+data class HeavenOtpFlowState(
+    val visible: Boolean = false,
+    val isUpgradeFromGuest: Boolean = false,
+    val step: HeavenOtpStep = HeavenOtpStep.EMAIL_ENTRY,
+    val emailInput: String = "",
+    val otpDigits: List<String> = List(8) { "" },
+    val usernameInput: String = "",
+    val isBusy: Boolean = false,
+    val errorMessage: String? = null,
+    val statusMessage: String? = null,
+    val resendCooldownSeconds: Int = 0
+) {
+    val otpCode: String get() = otpDigits.joinToString("")
+}
+
+data class GoogleUsernamePromptState(
+    val visible: Boolean = false,
+    val usernameInput: String = "",
+    val isBusy: Boolean = false,
+    val errorMessage: String? = null
+)
+
+data class ConnectionLostUiState(
+    val message: String = "Unable to connect to Dragon King servers. Please check your internet connection and try again.",
+    val isRetrying: Boolean = false,
+    val errorDetail: String? = null,
+    val requiresReauth: Boolean = false
+)
+
 data class AuthSessionState(
     val accessToken: String = "",
     val refreshToken: String = "",
     val userId: String = "",
     val email: String = "",
+    val maskedEmail: String = "",
     val accountType: String = "NONE", // HEAVEN, GOOGLE, GUEST, NONE
     val expiresAtEpochSeconds: Long = 0L,
     val emailVerified: Boolean = false,
     val linkedProviders: Set<String> = emptySet(),
-    val lastValidatedEpochSeconds: Long = 0L
+    val lastValidatedEpochSeconds: Long = 0L,
+    val createdAtIso: String = "",
+    val lastLoginAtIso: String = ""
 ) {
     val isSignedIn: Boolean
         get() = accessToken.isNotBlank() && userId.isNotBlank()
+
+    fun resolveMaskedEmail(): String =
+        maskedEmail.ifBlank { EmailMasker.mask(email) }
 
     fun isTokenExpired(nowEpochSeconds: Long = System.currentTimeMillis() / 1000L): Boolean =
         expiresAtEpochSeconds > 0L && nowEpochSeconds >= (expiresAtEpochSeconds - 30L)
@@ -410,5 +482,65 @@ internal object BackendJsonParsers {
                 )
             }
         }
+    }
+
+    fun parseAuthMeta(root: JSONObject?): AuthMetaInfo {
+        if (root == null) return AuthMetaInfo()
+        val metaObj = root.optJSONObject("auth_meta")
+        val profileObj = root.optJSONObject("profile")
+        val linksArr = root.optJSONArray("account_links")
+        val links = buildList {
+            if (linksArr != null) {
+                for (i in 0 until linksArr.length()) {
+                    val l = linksArr.optJSONObject(i) ?: continue
+                    val rawEmail = l.optString("provider_email").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+                    add(
+                        AccountLinkInfo(
+                            provider = l.optString("provider"),
+                            providerSubject = l.optString("provider_subject"),
+                            maskedEmail = if (rawEmail.contains("***")) rawEmail else EmailMasker.mask(rawEmail),
+                            isPrimary = l.optBoolean("is_primary", false),
+                            linkedAtIso = l.optString("linked_at")
+                        )
+                    )
+                }
+            }
+        }
+        val providersArr = metaObj?.optJSONArray("providers")
+        val providers = buildList {
+            if (providersArr != null) {
+                for (i in 0 until providersArr.length()) {
+                    val p = providersArr.optString(i)
+                    if (p.isNotBlank()) add(p)
+                }
+            }
+        }.ifEmpty { links.map { it.provider }.distinct() }
+
+        val maskedEmail = metaObj?.optString("masked_email")
+            ?.takeIf { it.isNotBlank() && it != "null" }
+            ?: links.firstOrNull { it.maskedEmail.isNotBlank() }?.maskedEmail.orEmpty()
+
+        val createdIso = metaObj?.optString("created_at")
+            ?.takeIf { it.isNotBlank() && it != "null" }
+            ?: profileObj?.optString("created_at")?.takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+
+        val lastLoginIso = metaObj?.optString("last_sign_in_at")
+            ?.takeIf { it.isNotBlank() && it != "null" }
+            ?: profileObj?.optString("last_login_at")?.takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+
+        val isBanned = profileObj?.optBoolean("is_banned", false) ?: false
+
+        return AuthMetaInfo(
+            isAnonymous = metaObj?.optBoolean("is_anonymous", false)
+                ?: (profileObj?.optString("account_type") == "guest"),
+            maskedEmail = maskedEmail,
+            emailVerified = metaObj?.optBoolean("email_verified", false)
+                ?: (profileObj?.optBoolean("email_verified", false) ?: false),
+            providers = providers,
+            accountLinks = links,
+            createdAtIso = createdIso,
+            lastSignInAtIso = lastLoginIso,
+            accountStatus = if (isBanned) "Suspended" else "Active"
+        )
     }
 }
