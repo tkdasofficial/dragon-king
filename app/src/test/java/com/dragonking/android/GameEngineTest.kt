@@ -640,11 +640,11 @@ class GameEngineTest {
         assertEquals("level-3", vm.selectedLevelId.value)
         assertFalse(vm.nextLevelNotice.value)
 
-        // Defeat Elite Warden so Level 3 Golden Gate unlocks, then clear Level 3 -> advances to Level 4
-        vm.engine.enemies.filter { it.isElite }.forEach { enemy ->
-            while (enemy.alive) {
-                enemy.hitInvulnTimer = 0f
-                com.dragonking.android.entities.enemies.basicenemy.BasicEnemyAi.applyDamage(enemy, 10, 1f)
+        // Defeat both Elite Enemies so Level 3 Golden Gate unlocks, then clear Level 3 -> advances to Level 4
+        vm.engine.eliteEnemies.forEach { elite ->
+            while (elite.alive) {
+                elite.hitInvulnTimer = 0f
+                com.dragonking.android.entities.enemies.eliteenemy.EliteEnemyAi.applyDamage(elite, 20, 1f)
             }
         }
         vm.engine.grid[9][4] = TileType.GOAL
@@ -658,12 +658,15 @@ class GameEngineTest {
         assertEquals("level-4", vm.engine.currentLevel.config.id)
         assertEquals("level-4", vm.selectedLevelId.value)
         assertFalse(vm.nextLevelNotice.value)
+        assertEquals(null, vm.engine.vorakBoss)
+        assertEquals(4, vm.engine.eliteEnemies.size)
 
-        // Defeat VORAK so Level 4 Golden Gate unlocks, clear Level 4, and verify fallback notice when no Level 5 exists
-        vm.engine.vorakBoss?.let { boss ->
-            boss.hp = 0
-            boss.isPermanentlyDefeated = true
-            boss.state = com.dragonking.android.entities.bosses.vorak.VorakBossState.DEFEATED
+        // Defeat all 4 Elite Enemies so Level 4 Golden Gate unlocks, clear Level 4, and verify fallback notice when no Level 5 exists
+        vm.engine.eliteEnemies.forEach { elite ->
+            while (elite.alive) {
+                elite.hitInvulnTimer = 0f
+                com.dragonking.android.entities.enemies.eliteenemy.EliteEnemyAi.applyDamage(elite, 20, 1f)
+            }
         }
         vm.engine.grid[58][4] = TileType.GOAL
         vm.touchRight = true

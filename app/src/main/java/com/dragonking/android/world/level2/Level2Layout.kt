@@ -6,6 +6,8 @@ import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyArchetype
 import com.dragonking.android.entities.enemies.basicenemy.EnemyConfig
 import com.dragonking.android.entities.enemies.basicenemy.EnemySpawnConfig
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemy
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemySpawnConfig
 import com.dragonking.android.world.LevelBlueprint
 import com.dragonking.android.world.LevelLayoutParser
 import com.dragonking.android.world.MovingPlatformConfig
@@ -14,7 +16,8 @@ import com.dragonking.android.world.MovingPlatformConfig
  * Data-driven layout blueprint for Level 2 ("Obsidian Crags", 12 rows x 143 cols, Golden Gate at col 135):
  * - ~130% playable distance of Level 1 (2148 px vs 1652 px).
  * - Rail-guided Moving Platforms (horizontal ravine gliders and a vertical lift).
- * - 7 Basic Enemy warriors (including an elevated stone-bridge sentinel),
+ * - 6 Basic Enemy warriors (including an elevated stone-bridge sentinel),
+ *   1 Red-Black Elite Enemy guarding the final approach (cols 123..132),
  *   3 Silver Checkpoint Gates (cols 49, 80, 105), and risk-reward high moss ledges.
  */
 object Level2Layout {
@@ -57,10 +60,12 @@ object Level2Layout {
         EnemySpawnConfig(
             id = 6, col = 113, row = 9, patrolMinCol = 110, patrolMaxCol = 117, facingRight = false,
             config = EnemyConfig.forArchetype(BasicEnemyArchetype.BRUTE)
-        ),
-        EnemySpawnConfig(
-            id = 7, col = 127, row = 9, patrolMinCol = 124, patrolMaxCol = 131, facingRight = false,
-            config = EnemyConfig.forArchetype(BasicEnemyArchetype.BRUTE)
+        )
+    )
+
+    val eliteEnemySpawns: List<EliteEnemySpawnConfig> = listOf(
+        EliteEnemySpawnConfig(
+            id = 101, col = 128, row = 9, patrolMinCol = 123, patrolMaxCol = 132, facingRight = false
         )
     )
 
@@ -117,12 +122,15 @@ object Level2Layout {
         config = Level2Config.config,
         rows = rows,
         enemySpawns = enemySpawns,
+        eliteEnemySpawns = eliteEnemySpawns,
         movingPlatforms = movingPlatformConfigs
     )
 
     fun createGrid(): Array<Array<TileType>> = LevelLayoutParser.parseGrid(rows)
 
     fun createEnemies(): MutableList<BasicEnemy> = LevelLayoutParser.createEnemies(enemySpawns)
+
+    fun createEliteEnemies(): MutableList<EliteEnemy> = LevelLayoutParser.createEliteEnemies(eliteEnemySpawns)
 
     fun createMovingPlatforms(): MutableList<MovingPlatform> =
         LevelLayoutParser.createMovingPlatforms(movingPlatformConfigs)

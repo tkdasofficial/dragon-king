@@ -1,9 +1,14 @@
 package com.dragonking.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,7 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,322 +27,544 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.dragonking.android.R
 import com.dragonking.android.progression.GuestAccountFormState
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
-import com.dragonking.android.ui.theme.PixelFontFamily
 import com.dragonking.android.ui.theme.UiBorderGold
 import com.dragonking.android.ui.theme.UiBorderGoldSoft
-import com.dragonking.android.ui.theme.UiBorderMuted
 import com.dragonking.android.ui.theme.UiBorderSubtle
 import com.dragonking.android.ui.theme.UiCrimsonLight
 import com.dragonking.android.ui.theme.UiGlassBottom
 import com.dragonking.android.ui.theme.UiGlassInset
 import com.dragonking.android.ui.theme.UiGlassTop
+import com.dragonking.android.ui.theme.UiGoldBorder
+import com.dragonking.android.ui.theme.UiGoldDeep
+import com.dragonking.android.ui.theme.UiGoldLight
+import com.dragonking.android.ui.theme.UiGoldMid
 import com.dragonking.android.ui.theme.UiTextMuted
+import com.dragonking.android.ui.theme.UiTextOnGold
 import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
 
+private enum class AuthFrontendNotice {
+    HEAVEN_PREVIEW,
+    GOOGLE_PREVIEW,
+    TERMS_OF_SERVICE,
+    PRIVACY_POLICY,
+    HELP_SUPPORT
+}
+
 /**
- * Offline-first Authentication Selection Screen shown strictly to first-time users after Stage 4 loading.
- * - Continue with Google: visibly unavailable / Coming Soon (never fakes auth)
- * - Continue with Email: visibly unavailable / Coming Soon (never fakes auth)
- * - Continue as Guest: fully functional primary CTA routing to Guest Account Creation
+ * Full-bleed Auth artwork backdrop (`dragon_king_auth_background`) with subtle atmospheric
+ * contrast scrim so the artwork remains central while foreground controls stay crisp.
+ */
+@Composable
+internal fun AuthDragonBackgroundLayer(
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF080303))
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.dragon_king_auth_background),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("auth_dragon_background")
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0x26080303),
+                        0.45f to Color.Transparent,
+                        0.78f to Color(0x88080303),
+                        1.0f to Color(0xCC080303)
+                    )
+                )
+        )
+    }
+}
+
+/**
+ * Minimal, clean Frontend Authentication Screen.
+ * Contains strictly the 5 stacked interactive elements over `dragon_king_auth_background`:
+ * 1. Prominent HEAVEN button
+ * 2. Equal-sized Google & Guest icon buttons side-by-side
+ * 3. Terms of Service checkbox row (unchecked by default)
+ * 4. Privacy Policy checkbox row (unchecked by default)
+ * 5. Help & Support text button
+ *
+ * Only Guest sign-in proceeds into offline guest account creation / lobby.
  */
 @Composable
 fun AuthSelectionScreen(
     onContinueAsGuest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var termsChecked by rememberSaveable { mutableStateOf(false) }
+    var privacyChecked by rememberSaveable { mutableStateOf(false) }
+    var activeNotice by remember { mutableStateOf<AuthFrontendNotice?>(null) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF09090D))
+            .background(Color(0xFF080303))
             .testTag("auth_selection_screen")
     ) {
-        AtmosphericEmberBackdrop(modifier = Modifier.fillMaxSize())
+        AuthDragonBackgroundLayer(modifier = Modifier.fillMaxSize())
 
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            contentAlignment = Alignment.Center
+                .padding(horizontal = 24.dp, vertical = 16.dp)
         ) {
             val wideLandscape = maxWidth >= 600.dp
-            val compactHeight = maxHeight < 330.dp
+            val compactHeight = maxHeight < 360.dp
 
-            if (wideLandscape) {
-                Row(
+            val panelAlignment = when {
+                wideLandscape && compactHeight -> Alignment.CenterEnd
+                wideLandscape -> Alignment.BottomEnd
+                else -> Alignment.BottomCenter
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(panelAlignment)
+                    .padding(
+                        end = if (wideLandscape) 12.dp else 0.dp,
+                        bottom = if (compactHeight) 2.dp else 8.dp
+                    )
+                    .widthIn(min = 260.dp, max = 312.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xB80E090B), Color(0xD9070406))
+                        ),
+                        RoundedCornerShape(10.dp)
+                    )
+                    .border(
+                        width = 0.8.dp,
+                        color = UiBorderGoldSoft.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .padding(
+                        horizontal = 16.dp,
+                        vertical = if (compactHeight) 12.dp else 16.dp
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 11.dp)
+            ) {
+                // 1. Primary HEAVEN CTA Button
+                HeavenPrimaryButton(
+                    label = stringResource(R.string.auth_heaven),
+                    onClick = { activeNotice = AuthFrontendNotice.HEAVEN_PREVIEW },
                     modifier = Modifier
-                        .widthIn(max = 860.dp)
-                        .fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("auth_heaven_button")
+                )
+
+                // 2. Side-by-side Equal-Sized Google & Guest Icon Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left Showcase Crest
-                    Column(
+                    val googleDesc = stringResource(R.string.auth_google_desc)
+                    AuthProviderIconButton(
+                        iconRes = R.drawable.ic_google_logo,
+                        contentDescriptionText = googleDesc,
+                        tint = null,
+                        onClick = { activeNotice = AuthFrontendNotice.GOOGLE_PREVIEW },
                         modifier = Modifier
-                            .weight(0.95f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        val emblemSize = if (compactHeight) 96.dp else 134.dp
-                        Box(
-                            modifier = Modifier
-                                .size(emblemSize)
-                                .border(1.5.dp, UiBorderGold, RectangleShape)
-                                .background(Color(0xFF070403), RectangleShape)
-                                .padding(4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_dragon_king_emblem),
-                                contentDescription = stringResource(R.string.dragon_king_emblem_desc),
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = stringResource(R.string.lobby_title),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontFamily = PixelFontFamily,
-                                fontSize = if (compactHeight) 17.sp else 21.sp,
-                                letterSpacing = 2.sp
-                            ),
-                            color = DragonGold,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = stringResource(R.string.startup_banner_subtitle),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
-                                letterSpacing = 1.6.sp
-                            ),
-                            color = UiTextSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("auth_google_button")
+                    )
 
-                    // Right Auth Panel
-                    AuthOptionsPanel(
-                        onContinueAsGuest = onContinueAsGuest,
-                        compact = compactHeight,
+                    val guestDesc = stringResource(R.string.auth_guest_desc)
+                    AuthProviderIconButton(
+                        iconRes = R.drawable.ic_guest_user,
+                        contentDescriptionText = guestDesc,
+                        tint = Color(0xFFEDE8E0),
+                        onClick = onContinueAsGuest,
                         modifier = Modifier
-                            .weight(1.05f)
-                            .widthIn(max = 420.dp)
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("auth_guest_button")
                     )
                 }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 440.dp)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AuthOptionsPanel(
-                        onContinueAsGuest = onContinueAsGuest,
-                        compact = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+
+                // 3. Terms of Service Checkbox (unchecked by default)
+                AuthPolicyCheckboxRow(
+                    checked = termsChecked,
+                    onCheckedChange = { termsChecked = it },
+                    prefixText = stringResource(R.string.auth_terms_prefix),
+                    linkText = stringResource(R.string.auth_terms_link),
+                    onLinkClick = { activeNotice = AuthFrontendNotice.TERMS_OF_SERVICE },
+                    rowTag = "auth_terms_row",
+                    checkboxTag = "auth_terms_checkbox",
+                    linkTag = "auth_terms_link"
+                )
+
+                // 4. Privacy Policy Checkbox (unchecked by default)
+                AuthPolicyCheckboxRow(
+                    checked = privacyChecked,
+                    onCheckedChange = { privacyChecked = it },
+                    prefixText = stringResource(R.string.auth_privacy_prefix),
+                    linkText = stringResource(R.string.auth_privacy_link),
+                    onLinkClick = { activeNotice = AuthFrontendNotice.PRIVACY_POLICY },
+                    rowTag = "auth_privacy_row",
+                    checkboxTag = "auth_privacy_checkbox",
+                    linkTag = "auth_privacy_link"
+                )
+
+                // 5. Minimal Help & Support Text Button
+                HelpSupportTextButton(
+                    label = stringResource(R.string.auth_help_support),
+                    onClick = { activeNotice = AuthFrontendNotice.HELP_SUPPORT },
+                    modifier = Modifier.testTag("auth_help_support_button")
+                )
             }
         }
-    }
-}
 
-@Composable
-private fun AuthOptionsPanel(
-    onContinueAsGuest: () -> Unit,
-    compact: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .dragonGlassPanel(
-                topColor = UiGlassTop,
-                bottomColor = UiGlassBottom,
-                borderColor = UiBorderGoldSoft,
-                borderWidth = 1.dp
-            )
-            .padding(horizontal = 20.dp, vertical = if (compact) 14.dp else 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(15.dp)
-                    .background(DragonGold)
-            )
-            Text(
-                text = stringResource(R.string.auth_title),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    letterSpacing = 1.2.sp
-                ),
-                color = DragonGold
+        activeNotice?.let { notice ->
+            AuthFrontendInfoDialog(
+                notice = notice,
+                onDismiss = { activeNotice = null }
             )
         }
+    }
+}
 
-        Text(
-            text = stringResource(R.string.auth_subtitle),
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 12.sp,
-                lineHeight = 16.sp
+@Composable
+private fun HeavenPrimaryButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.975f else 1f,
+        animationSpec = tween(durationMillis = 80),
+        label = "heaven_btn_scale"
+    )
+    val shape = RoundedCornerShape(6.dp)
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = if (pressed) {
+                        listOf(UiGoldMid, UiGoldDeep)
+                    } else {
+                        listOf(UiGoldLight, UiGoldMid, UiGoldDeep)
+                    }
+                ),
+                shape = shape
+            )
+            .border(1.dp, if (pressed) UiGoldLight else UiGoldBorder, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                role = Role.Button,
+                onClick = onClick
             ),
-            color = UiTextSecondary,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        DisabledAuthOptionCard(
-            label = stringResource(R.string.auth_continue_google),
-            badge = stringResource(R.string.auth_coming_soon_badge),
-            icon = PixelHudIconKind.CHARACTERS,
-            tag = "auth_google_button"
-        )
-
-        DisabledAuthOptionCard(
-            label = stringResource(R.string.auth_continue_email),
-            badge = stringResource(R.string.auth_coming_soon_badge),
-            icon = PixelHudIconKind.MAIL,
-            tag = "auth_email_button"
-        )
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        DragonGoldActionButton(
-            label = stringResource(R.string.auth_continue_guest),
-            icon = PixelHudIconKind.PLAY,
-            iconSize = 17.dp,
-            fontSize = 14.sp,
-            letterSpacing = 1.0.sp,
-            onClick = onContinueAsGuest,
-            tag = "auth_guest_button",
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-        )
-
+        contentAlignment = Alignment.Center
+    ) {
         Text(
-            text = stringResource(R.string.auth_offline_note),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                letterSpacing = 0.35.sp
+            text = label,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 15.sp,
+                letterSpacing = 2.4.sp
             ),
-            color = UiTextMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
+            color = UiTextOnGold,
+            maxLines = 1
         )
     }
 }
 
 @Composable
-private fun DisabledAuthOptionCard(
-    label: String,
-    badge: String,
-    icon: PixelHudIconKind,
-    tag: String
+private fun AuthProviderIconButton(
+    iconRes: Int,
+    contentDescriptionText: String,
+    tint: Color?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.965f else 1f,
+        animationSpec = tween(durationMillis = 80),
+        label = "provider_icon_btn_scale"
+    )
+    val shape = RoundedCornerShape(6.dp)
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(
+                color = if (pressed) Color(0xF0221B1F) else Color(0xE0141013),
+                shape = shape
+            )
+            .border(
+                width = 0.9.dp,
+                color = if (pressed) UiBorderGold else Color(0x668C7D6B),
+                shape = shape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = DragonGold),
+                role = Role.Button,
+                onClick = onClick
+            )
+            .semantics {
+                contentDescription = contentDescriptionText
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = iconRes),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            colorFilter = tint?.let { ColorFilter.tint(it) },
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+private fun AuthPolicyCheckboxRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    prefixText: String,
+    linkText: String,
+    onLinkClick: () -> Unit,
+    rowTag: String,
+    checkboxTag: String,
+    linkTag: String
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .alpha(0.62f)
-            .dragonGlassPanel(
-                topColor = Color(0xCC161B26),
-                bottomColor = Color(0xCC0D1119),
-                borderColor = UiBorderMuted,
-                borderWidth = 0.9.dp
-            )
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .testTag(tag)
-            .semantics {
-                disabled()
-                contentDescription = "$label — $badge"
-            },
+            .testTag(rowTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.Start
     ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = CheckboxDefaults.colors(
+                checkedColor = UiGoldMid,
+                uncheckedColor = UiTextSecondary,
+                checkmarkColor = UiTextOnGold
+            ),
+            modifier = Modifier.testTag(checkboxTag)
+        )
+        Spacer(modifier = Modifier.width(2.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f)
         ) {
-            PixelHudIcon(
-                kind = icon,
-                tint = UiTextMuted,
-                modifier = Modifier.size(17.dp)
-            )
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 12.5.sp,
-                    letterSpacing = 0.4.sp
+                text = prefixText,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontSize = 12.sp
                 ),
                 color = UiTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { onCheckedChange(!checked) }
+                )
+            )
+            Text(
+                text = linkText,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    textDecoration = TextDecoration.Underline
+                ),
+                color = DragonGold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(3.dp))
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onLinkClick
+                    )
+                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                    .testTag(linkTag)
             )
         }
+    }
+}
 
-        Box(
+@Composable
+private fun HelpSupportTextButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(6.dp)
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .clickable(
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.ic_help_support),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(UiTextSecondary),
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp,
+                letterSpacing = 0.3.sp
+            ),
+            color = UiTextSecondary
+        )
+    }
+}
+
+@Composable
+private fun AuthFrontendInfoDialog(
+    notice: AuthFrontendNotice,
+    onDismiss: () -> Unit
+) {
+    val (title, body) = when (notice) {
+        AuthFrontendNotice.HEAVEN_PREVIEW ->
+            stringResource(R.string.auth_heaven) to stringResource(R.string.auth_frontend_preview_notice)
+        AuthFrontendNotice.GOOGLE_PREVIEW ->
+            stringResource(R.string.auth_google_desc) to stringResource(R.string.auth_frontend_preview_notice)
+        AuthFrontendNotice.TERMS_OF_SERVICE ->
+            stringResource(R.string.auth_terms_link) to stringResource(R.string.auth_terms_preview_body)
+        AuthFrontendNotice.PRIVACY_POLICY ->
+            stringResource(R.string.auth_privacy_link) to stringResource(R.string.auth_privacy_preview_body)
+        AuthFrontendNotice.HELP_SUPPORT ->
+            stringResource(R.string.auth_help_support) to stringResource(R.string.auth_help_preview_body)
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
             modifier = Modifier
-                .background(Color(0x337E8AA3), RectangleShape)
-                .border(0.8.dp, UiBorderSubtle, RectangleShape)
-                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .widthIn(min = 260.dp, max = 380.dp)
+                .dragonGlassPanel(
+                    topColor = UiGlassTop,
+                    bottomColor = UiGlassBottom,
+                    borderColor = UiBorderGoldSoft,
+                    borderWidth = 1.dp
+                )
+                .padding(18.dp)
+                .testTag("auth_frontend_dialog"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = badge,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 9.5.sp,
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
                     letterSpacing = 0.6.sp
                 ),
-                color = UiTextMuted,
-                maxLines = 1,
-                softWrap = false
+                color = DragonGold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp
+                ),
+                color = UiTextPrimary,
+                textAlign = TextAlign.Center
+            )
+            DragonTacticalButton(
+                label = stringResource(R.string.action_close),
+                onClick = onDismiss,
+                tag = "auth_frontend_dialog_close",
+                modifier = Modifier
+                    .width(136.dp)
+                    .height(48.dp)
             )
         }
     }
@@ -364,10 +590,10 @@ fun GuestAccountCreationScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF09090D))
+            .background(Color(0xFF080303))
             .testTag("guest_account_creation_screen")
     ) {
-        AtmosphericEmberBackdrop(modifier = Modifier.fillMaxSize())
+        AuthDragonBackgroundLayer(modifier = Modifier.fillMaxSize())
 
         BoxWithConstraints(
             modifier = Modifier

@@ -845,7 +845,7 @@ private fun PlayingHudAndBannerLayer(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.boss_citadel_warden),
+                        text = hud.eliteTitle.ifBlank { stringResource(R.string.boss_citadel_warden) },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = HudBodyFontFamily,
                             fontWeight = FontWeight.Bold,

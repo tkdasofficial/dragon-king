@@ -6,6 +6,8 @@ import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyArchetype
 import com.dragonking.android.entities.enemies.basicenemy.EnemyConfig
 import com.dragonking.android.entities.enemies.basicenemy.EnemySpawnConfig
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemy
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemySpawnConfig
 import com.dragonking.android.world.AirPocketConfig
 import com.dragonking.android.world.CollapsingPlatformConfig
 import com.dragonking.android.world.CrusherConfig
@@ -25,7 +27,7 @@ import com.dragonking.android.world.WindZoneConfig
  * Multi-tier vertical & horizontal blueprint for Level 4 ("Shattered Abyss", 62 rows x 170 cols).
  * Integrates underwater basin + air pockets, updraft glide shaft, storm wind bridge,
  * destructible abyssal crystals, timed pressure-plate doors, crushers/blades/saws,
- * 3 Silver checkpoints, and VORAK guarding the Golden Gate (col 163).
+ * 3 Silver checkpoints, and 4 Red-Black Elite Enemies guarding the Golden Gate (col 163).
  */
 object Level4Layout {
     private const val ROWS = 62
@@ -101,7 +103,7 @@ object Level4Layout {
         grid[29][104] = '*'
         grid[29][108] = 'B'
 
-        // Zone 4: VORAK Boss Arena & Golden Gate (cols 115..169, floor row 30)
+        // Zone 4: Final Vanguard Encounter & Golden Gate (cols 115..169, floor row 30)
         fill(30, 115, 169, 'G')
         fill(31, 115, 169, 'S')
         fill(32, 115, 169, 'D')
@@ -112,10 +114,10 @@ object Level4Layout {
         fill(26, 150, 154, 'M')
         fill(25, 151, 153, '*')
 
-        grid[29][118] = 'P' // Silver Gate 3 right before boss arena
+        grid[29][118] = 'P' // Silver Gate 3 right before final encounter area
         grid[29][122] = 'B'
         grid[29][158] = 'B'
-        grid[29][163] = 'F' // Golden Gate (unlocks on VORAK defeat)
+        grid[29][163] = 'F' // Golden Gate (unlocks when all 4 Elite Enemies are defeated)
         grid[29][166] = 'B'
 
         // Solid back wall at far right edge of boss arena
@@ -147,6 +149,21 @@ object Level4Layout {
         EnemySpawnConfig(
             id = 4, col = 106, row = 29, patrolMinCol = 99, patrolMaxCol = 111, facingRight = false,
             config = EnemyConfig.forArchetype(BasicEnemyArchetype.BRUTE)
+        )
+    )
+
+    val eliteEnemySpawns: List<EliteEnemySpawnConfig> = listOf(
+        EliteEnemySpawnConfig(
+            id = 201, col = 127, row = 29, patrolMinCol = 124, patrolMaxCol = 132, facingRight = false
+        ),
+        EliteEnemySpawnConfig(
+            id = 202, col = 139, row = 29, patrolMinCol = 137, patrolMaxCol = 142, facingRight = false
+        ),
+        EliteEnemySpawnConfig(
+            id = 203, col = 145, row = 29, patrolMinCol = 142, patrolMaxCol = 147, facingRight = false
+        ),
+        EliteEnemySpawnConfig(
+            id = 204, col = 155, row = 29, patrolMinCol = 151, patrolMaxCol = 160, facingRight = false
         )
     )
 
@@ -256,6 +273,7 @@ object Level4Layout {
         config = Level4Config.config,
         rows = rows,
         enemySpawns = enemySpawns,
+        eliteEnemySpawns = eliteEnemySpawns,
         movingPlatforms = movingPlatforms,
         collapsingPlatforms = collapsingPlatforms,
         destructibles = destructibles,
@@ -271,4 +289,5 @@ object Level4Layout {
 
     fun createGrid(): Array<Array<TileType>> = LevelLayoutParser.parseGrid(rows)
     fun createEnemies(): MutableList<BasicEnemy> = LevelLayoutParser.createEnemies(enemySpawns)
+    fun createEliteEnemies(): MutableList<EliteEnemy> = LevelLayoutParser.createEliteEnemies(eliteEnemySpawns)
 }

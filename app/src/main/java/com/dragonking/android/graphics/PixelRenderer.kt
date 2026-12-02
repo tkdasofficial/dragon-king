@@ -32,6 +32,10 @@ import com.dragonking.android.entities.dragons.reddragon.VoxelDragonRasterizer
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.entities.enemies.basicenemy.EnemyLifecycleState
 import com.dragonking.android.entities.enemies.basicenemy.VoxelBasicEnemyRasterizer
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemy
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemyLifecycleState
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemyPose
+import com.dragonking.android.entities.enemies.eliteenemy.VoxelEliteEnemyRasterizer
 import com.dragonking.android.settings.AdvancedGraphicsSettings
 import com.dragonking.android.settings.AmbientOcclusionLevel
 import com.dragonking.android.settings.AnisotropicFilteringLevel
@@ -95,6 +99,7 @@ class PixelRenderer {
     private val dstRect by lazy { Rect() }
     private val dragonRasterizer = VoxelDragonRasterizer()
     private val basicEnemyRasterizer = VoxelBasicEnemyRasterizer()
+    private val eliteEnemyRasterizer = VoxelEliteEnemyRasterizer()
     private val vorakRasterizer = VoxelVorakRasterizer()
     private val mouthOffsetScratch = FloatArray(2)
 
@@ -153,6 +158,8 @@ class PixelRenderer {
     private val dragonUltraSrcRect = Rect(0, 0, VoxelDragonRasterizer.ULTRA_W, VoxelDragonRasterizer.ULTRA_H)
     private val enemyScratchSrcRect = Rect(0, 0, VoxelBasicEnemyRasterizer.SCRATCH_W, VoxelBasicEnemyRasterizer.SCRATCH_H)
     private val enemyHiSrcRect = Rect(0, 0, VoxelBasicEnemyRasterizer.HI_W, VoxelBasicEnemyRasterizer.HI_H)
+    private val eliteScratchSrcRect = Rect(0, 0, VoxelEliteEnemyRasterizer.SCRATCH_W, VoxelEliteEnemyRasterizer.SCRATCH_H)
+    private val eliteHiSrcRect = Rect(0, 0, VoxelEliteEnemyRasterizer.HI_W, VoxelEliteEnemyRasterizer.HI_H)
     private val vorakScratchSrcRect = Rect(0, 0, VoxelVorakRasterizer.SCRATCH_W, VoxelVorakRasterizer.SCRATCH_H)
     private val vorakHiSrcRect = Rect(0, 0, VoxelVorakRasterizer.HI_W, VoxelVorakRasterizer.HI_H)
     private val dstRectF = RectF()
@@ -221,6 +228,11 @@ class PixelRenderer {
     private val enemyPoolKeys = LongArray(ENEMY_POOL_SIZE) { Long.MIN_VALUE }
     private val enemyPoolIds = IntArray(ENEMY_POOL_SIZE) { -1 }
 
+    private val elitePoolBitmaps = arrayOfNulls<Bitmap>(ELITE_POOL_SIZE)
+    private val elitePoolIsHi = BooleanArray(ELITE_POOL_SIZE)
+    private val elitePoolKeys = LongArray(ELITE_POOL_SIZE) { Long.MIN_VALUE }
+    private val elitePoolIds = IntArray(ELITE_POOL_SIZE) { -1 }
+
     private var vorakScratchBitmap: Bitmap? = null
     private var vorakHiBitmap: Bitmap? = null
     private var lastVorakFrameKey = Long.MIN_VALUE
@@ -229,6 +241,7 @@ class PixelRenderer {
     companion object {
         private const val GLOW_MASK_SIZE = 64
         private const val ENEMY_POOL_SIZE = 20
+        private const val ELITE_POOL_SIZE = 8
         private val CLOUD_POSITIONS = floatArrayOf(22f, 134f, 250f, 358f)
         private val CLOUD_HEIGHTS = floatArrayOf(18f, 35f, 14f, 27f)
         private val CLOUD_WIDTHS = floatArrayOf(34f, 28f, 38f, 30f)
@@ -300,6 +313,11 @@ class PixelRenderer {
             facingRight = true,
             hitFlashAmount = 0f
         )
+        eliteEnemyRasterizer.rasterizeHighRes(
+            pose = EliteEnemyPose(),
+            facingRight = true,
+            hitFlashAmount = 0f
+        )
         runCatching { glowMaskBitmap }
     }
 
@@ -328,6 +346,14 @@ class PixelRenderer {
             enemyPoolKeys[i] = Long.MIN_VALUE
             enemyPoolIds[i] = -1
         }
+        for (i in elitePoolBitmaps.indices) {
+            elitePoolBitmaps[i]?.let { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            elitePoolBitmaps[i] = null
+            elitePoolKeys[i] = Long.MIN_VALUE
+            elitePoolIds[i] = -1
+        }
     }
 
     fun clearCaches() {
@@ -337,6 +363,7 @@ class PixelRenderer {
     fun trimMemory(level: Int) {
         dragonRasterizer.clearCaches()
         basicEnemyRasterizer.clearCaches()
+        eliteEnemyRasterizer.clearCaches()
         vorakRasterizer.clearCaches()
         lastUploadedDragonScratchVer = -1L
         lastUploadedDragonHiVer = -1L
@@ -778,8 +805,9 @@ class PixelRenderer {
         drawSwingingHazards25D(drawCanvas, engine, scaleX, scaleY, camX, camY)
         drawFallingRocks25D(drawCanvas, engine, scaleX, scaleY, camX, camY)
 
-        // 8. 3D Articulated Basic Enemy Warriors & VORAK Abyssal Boss
+        // 8. 3D Articulated Basic Enemy Warriors, Red-Black Elite Enemies & VORAK Boss
         drawBasicEnemies25D(drawCanvas, engine, scaleX, scaleY, camX, camY, adv.textureQuality, shadowTier)
+        drawEliteEnemies25D(drawCanvas, engine, scaleX, scaleY, camX, camY, adv.textureQuality, shadowTier)
         drawVorakBoss25D(drawCanvas, engine, scaleX, scaleY, camX, camY, adv.textureQuality, shadowTier)
 
         // 9. Articulated 3D Red Dragon + Dynamic Shadow + Motion Blur + Fire Glow
@@ -2594,6 +2622,125 @@ class PixelRenderer {
         }
     }
 
+    private fun drawEliteEnemies25D(
+        canvas: Canvas,
+        engine: GameEngine,
+        scaleX: Float,
+        scaleY: Float,
+        camX: Float,
+        camY: Float,
+        textureQuality: TextureQualityTier,
+        shadowTier: ShadowTier
+    ) {
+        if (engine.eliteEnemies.isEmpty()) return
+        val useHighResEntities = textureQuality >= TextureQualityTier.MEDIUM
+        val alpha = engine.renderAlpha
+        for (elite in engine.eliteEnemies) {
+            if (elite.lifecycleState == EliteEnemyLifecycleState.CLEANUP) continue
+            val eliteX = elite.renderPrevX + (elite.x - elite.renderPrevX) * alpha
+            val eliteY = elite.renderPrevY + (elite.y - elite.renderPrevY) * alpha
+            if (eliteX + 56f < camX || eliteX - 56f > camX + virtualWidth ||
+                eliteY + 56f < camY || eliteY - 56f > camY + virtualHeight
+            ) continue
+
+            val corpseFade = if (elite.lifecycleState == EliteEnemyLifecycleState.DEAD && elite.corpseLingerTimer < 0.30f) {
+                (elite.corpseLingerTimer / 0.30f).coerceIn(0f, 1f)
+            } else 1f
+
+            if (shadowTier != ShadowTier.NONE) {
+                val cx = (eliteX + elite.width * 0.5f - camX) * scaleX
+                val cy = (eliteY + elite.height - camY) * scaleY
+                val rx = (if (elite.alive) 11.5f else 14f) * scaleX
+                if (shadowTier >= ShadowTier.MEDIUM) {
+                    fillPaint.color = if (shadowTier == ShadowTier.ULTRA) 0x5212080E else 0x4212080E
+                    shadowRectF.set(cx - rx * 1.25f, cy - 2.2f * scaleY, cx + rx * 1.25f, cy + 3.0f * scaleY)
+                    canvas.drawOval(shadowRectF, fillPaint)
+                }
+                fillPaint.color = when (shadowTier) {
+                    ShadowTier.ULTRA -> 0x9212080E.toInt()
+                    ShadowTier.HIGH -> 0x8012080E.toInt()
+                    else -> 0x6812080E
+                }
+                shadowRectF.set(cx - rx, cy - 1.6f * scaleY, cx + rx, cy + 2.4f * scaleY)
+                canvas.drawOval(shadowRectF, fillPaint)
+            }
+
+            if (elite.lifecycleState == EliteEnemyLifecycleState.ALIVE) {
+                val auraCx = (eliteX + elite.width * 0.5f - camX) * scaleX
+                val auraCy = (eliteY + elite.height * 0.5f - camY) * scaleY
+                drawSoftGlow25D(canvas, auraCx, auraCy, 19f * scaleX, 0xFFD61C2E.toInt(), 92)
+            }
+
+            val hitFlash = (elite.hitFlashTimer / 0.16f).coerceIn(0f, 1f)
+            val vx = eliteX + elite.width * 0.5f - VoxelEliteEnemyRasterizer.ANCHOR_X
+            val vy = eliteY + elite.height - VoxelEliteEnemyRasterizer.ANCHOR_Y
+            dstRectF.set(
+                vx = vx,
+                vy = vy,
+                vw = VoxelEliteEnemyRasterizer.SCRATCH_W.toFloat(),
+                vh = VoxelEliteEnemyRasterizer.SCRATCH_H.toFloat(),
+                camX = camX,
+                camY = camY,
+                scaleX = scaleX,
+                scaleY = scaleY
+            )
+            val slot = (elite.id and 0x7FFFFFFF) % ELITE_POOL_SIZE
+            val poseKey = eliteEnemyRasterizer.computePoseKey(elite.animPlayer.pose, elite.facingRight, hitFlash)
+            val needW = if (useHighResEntities) VoxelEliteEnemyRasterizer.HI_W else VoxelEliteEnemyRasterizer.SCRATCH_W
+            val needH = if (useHighResEntities) VoxelEliteEnemyRasterizer.HI_H else VoxelEliteEnemyRasterizer.SCRATCH_H
+            var pooledBmp = elitePoolBitmaps[slot]
+            if (pooledBmp == null || pooledBmp.isRecycled || elitePoolIsHi[slot] != useHighResEntities) {
+                pooledBmp?.let { if (!it.isRecycled) it.recycle() }
+                pooledBmp = Bitmap.createBitmap(needW, needH, Bitmap.Config.ARGB_8888)
+                elitePoolBitmaps[slot] = pooledBmp
+                elitePoolIsHi[slot] = useHighResEntities
+                elitePoolIds[slot] = -1
+                elitePoolKeys[slot] = Long.MIN_VALUE
+            }
+            if (elitePoolIds[slot] != elite.id || elitePoolKeys[slot] != poseKey) {
+                val pixels = if (useHighResEntities) {
+                    eliteEnemyRasterizer.rasterizeHighRes(
+                        pose = elite.animPlayer.pose,
+                        facingRight = elite.facingRight,
+                        hitFlashAmount = hitFlash
+                    )
+                } else {
+                    eliteEnemyRasterizer.rasterizeToScratch(
+                        pose = elite.animPlayer.pose,
+                        facingRight = elite.facingRight,
+                        hitFlashAmount = hitFlash
+                    )
+                }
+                pooledBmp.setPixels(pixels, 0, needW, 0, 0, needW, needH)
+                elitePoolIds[slot] = elite.id
+                elitePoolKeys[slot] = poseKey
+            }
+            val prevAlpha = dragonBitmapPaint.alpha
+            if (corpseFade < 1f) {
+                dragonBitmapPaint.alpha = (corpseFade * 255f).roundToInt().coerceIn(0, 255)
+            }
+            canvas.drawBitmap(
+                pooledBmp,
+                if (useHighResEntities) eliteHiSrcRect else eliteScratchSrcRect,
+                dstRectF,
+                dragonBitmapPaint
+            )
+            dragonBitmapPaint.alpha = prevAlpha
+
+            if (elite.lifecycleState == EliteEnemyLifecycleState.ALIVE) {
+                val barW = 22f * scaleX
+                val barH = 2.6f * scaleY
+                val bx = (eliteX + elite.width * 0.5f - camX) * scaleX - barW * 0.5f
+                val by = (eliteY - 6.5f - camY) * scaleY
+                fillPaint.color = 0xCC11090E.toInt()
+                canvas.drawRect(bx - 0.8f * scaleX, by - 0.8f * scaleY, bx + barW + 0.8f * scaleX, by + barH + 0.8f * scaleY, fillPaint)
+                fillPaint.color = 0xFFE32638.toInt()
+                val fillW = barW * (elite.hp.toFloat() / elite.maxHp.toFloat()).coerceIn(0f, 1f)
+                canvas.drawRect(bx, by, bx + fillW, by + barH, fillPaint)
+            }
+        }
+    }
+
     private fun drawDragonKing25D(
         canvas: Canvas,
         engine: GameEngine,
@@ -4092,6 +4239,7 @@ class PixelRenderer {
         drawLevel4WorldSystemsToBuffer(engine, camX, camY)
         drawFinishLine(engine, camX, camY)
         drawBasicEnemies(engine, camX, camY)
+        drawEliteEnemies(engine, camX, camY)
         drawVorakToBuffer(engine, camX, camY)
         drawDragonKing(engine, camX, camY)
         drawWaterAndAtmosphereToBuffer(engine, camX, camY)
@@ -4564,6 +4712,33 @@ class PixelRenderer {
                 val cx = enemy.x.roundToInt() - camX + 4
                 val cy = enemy.y.roundToInt() - camY - 3
                 fillRect(cx, cy, 8, 2, PixelPalette.DRAGON_GOLD_LIGHT)
+            }
+        }
+    }
+
+    private fun drawEliteEnemies(engine: GameEngine, camX: Int, camY: Int) {
+        for (elite in engine.eliteEnemies) {
+            if (elite.lifecycleState == EliteEnemyLifecycleState.CLEANUP) continue
+            val hitFlash = (elite.hitFlashTimer / 0.16f).coerceIn(0f, 1f)
+            eliteEnemyRasterizer.renderEnemy(
+                pose = elite.animPlayer.pose,
+                facingRight = elite.facingRight,
+                hitFlashAmount = hitFlash,
+                hitboxScreenX = elite.x.roundToInt() - camX,
+                hitboxScreenY = elite.y.roundToInt() - camY,
+                hitboxWidth = EliteEnemy.WIDTH.roundToInt(),
+                hitboxHeight = EliteEnemy.HEIGHT.roundToInt(),
+                destBuffer = pixelBuffer,
+                destWidth = virtualWidth,
+                destHeight = virtualHeight
+            )
+            if (elite.lifecycleState == EliteEnemyLifecycleState.ALIVE) {
+                val barW = 16
+                val bx = elite.x.roundToInt() - camX + (EliteEnemy.WIDTH.roundToInt() - barW) / 2
+                val by = elite.y.roundToInt() - camY - 5
+                fillRect(bx, by, barW, 2, 0xFF1A0C12.toInt())
+                val fillW = ((barW * elite.hp) / elite.maxHp.coerceAtLeast(1)).coerceIn(0, barW)
+                fillRect(bx, by, fillW, 2, 0xFFE32638.toInt())
             }
         }
     }

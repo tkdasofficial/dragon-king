@@ -5,6 +5,8 @@ import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyArchetype
 import com.dragonking.android.entities.enemies.basicenemy.EnemyConfig
 import com.dragonking.android.entities.enemies.basicenemy.EnemySpawnConfig
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemy
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemySpawnConfig
 import com.dragonking.android.world.CollapsingPlatformConfig
 import com.dragonking.android.world.FallingRockConfig
 import com.dragonking.android.world.LevelBlueprint
@@ -18,7 +20,7 @@ import com.dragonking.android.world.SwitchConfig
  * Data-driven blueprint for Level 3 ("Forsaken Citadel", 12 rows x 160 cols).
  * Features cracked-stone walls, switches & locked gates, collapsing stone bridges,
  * swinging mace pendulums, falling rocks, Silver checkpoints (cols 46, 88, 126),
- * and an Elite Warden guarding the Golden Gate (col 153).
+ * and 2 Red-Black Elite Enemies guarding the Golden Gate (col 153).
  */
 object Level3Layout {
     private const val ROWS = 12
@@ -129,16 +131,15 @@ object Level3Layout {
         EnemySpawnConfig(
             id = 6, col = 121, row = 9, patrolMinCol = 117, patrolMaxCol = 124, facingRight = false,
             config = EnemyConfig.forArchetype(BasicEnemyArchetype.SKIRMISHER)
+        )
+    )
+
+    val eliteEnemySpawns: List<EliteEnemySpawnConfig> = listOf(
+        EliteEnemySpawnConfig(
+            id = 101, col = 136, row = 9, patrolMinCol = 131, patrolMaxCol = 141, facingRight = false
         ),
-        EnemySpawnConfig(
-            id = 7, col = 140, row = 9, patrolMinCol = 131, patrolMaxCol = 148, facingRight = false,
-            config = EnemyConfig.forArchetype(BasicEnemyArchetype.BRUTE).copy(
-                maxHp = 8,
-                patrolSpeed = 42f,
-                chaseSpeed = 96f,
-                lungeSpeed = 132f
-            ),
-            isElite = true
+        EliteEnemySpawnConfig(
+            id = 102, col = 146, row = 9, patrolMinCol = 141, patrolMaxCol = 150, facingRight = false
         )
     )
 
@@ -182,6 +183,7 @@ object Level3Layout {
         config = Level3Config.config,
         rows = rows,
         enemySpawns = enemySpawns,
+        eliteEnemySpawns = eliteEnemySpawns,
         movingPlatforms = movingPlatforms,
         collapsingPlatforms = collapsingPlatforms,
         swingingHazards = swingingHazards,
@@ -192,4 +194,5 @@ object Level3Layout {
 
     fun createGrid(): Array<Array<TileType>> = LevelLayoutParser.parseGrid(rows)
     fun createEnemies(): MutableList<BasicEnemy> = LevelLayoutParser.createEnemies(enemySpawns)
+    fun createEliteEnemies(): MutableList<EliteEnemy> = LevelLayoutParser.createEliteEnemies(eliteEnemySpawns)
 }

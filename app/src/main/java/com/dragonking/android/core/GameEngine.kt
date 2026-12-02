@@ -12,6 +12,7 @@ import com.dragonking.android.entities.bosses.vorak.VorakImpactEvent
 import com.dragonking.android.entities.dragons.DragonRegistry
 import com.dragonking.android.entities.dragons.reddragon.RedDragonModel
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemy
 import com.dragonking.android.settings.GraphicsQuality
 import com.dragonking.android.world.GameLevel
 import com.dragonking.android.world.LevelRegistry
@@ -115,6 +116,7 @@ class GameEngine(
     // Pooled entities (zero per-frame allocations)
     val particles = Array(GameConstants.MAX_PARTICLES) { FireParticle() }
     val enemies: MutableList<BasicEnemy> get() = mapManager.enemyController.enemies
+    val eliteEnemies: MutableList<EliteEnemy> get() = mapManager.eliteEnemyController.enemies
     val movingPlatforms: MutableList<MovingPlatform> get() = mapManager.movingPlatforms
     val collapsingPlatforms: MutableList<CollapsingPlatform> get() = mapManager.collapsingPlatforms
     val swingingHazards: MutableList<SwingingHazard> get() = mapManager.swingingHazards
@@ -140,7 +142,8 @@ class GameEngine(
 
     val isGoalLocked: Boolean
         get() = (currentLevel.config.requireEliteDefeat &&
-            enemies.any { it.isElite && !it.isPermanentlyDead }) ||
+            (eliteEnemies.any { !it.isPermanentlyDead } ||
+                enemies.any { it.isElite && !it.isPermanentlyDead })) ||
             (currentLevel.config.requireBossDefeat && vorakBoss?.isPermanentlyDefeated != true)
 
     private var accumulator: Double = 0.0
@@ -264,6 +267,7 @@ class GameEngine(
         mapManager.resetTransientMechanicsOnRespawn()
         vorakBoss?.resetEncounterPreservingPermanentDefeat()
         mapManager.enemyController.relocateAwayFromSpawn(sx, GameConstants.DRAGON_WIDTH)
+        mapManager.eliteEnemyController.relocateAwayFromSpawn(sx, GameConstants.DRAGON_WIDTH)
         sessionManager.emit(GameplayEvent.PlayerRespawned(sx, sy))
     }
 
@@ -307,6 +311,7 @@ class GameEngine(
             renderPrevCameraX = cameraX
             renderPrevCameraY = cameraY
             mapManager.enemyController.snapshotRenderPositions()
+            mapManager.eliteEnemyController.snapshotRenderPositions()
             mapManager.snapshotMovingPlatforms()
             mapManager.snapshotMechanicsRenderPositions()
             debrisPool.snapshotRenderPositions()
@@ -546,6 +551,34 @@ class GameEngine(
             onHitPlayer = { damageOrRespawn(fellInPit = false) },
             gridRevision = mapManager.combatManager.gridRevision,
             dragonAttacking = fireTimer > 0f
+        )
+
+        for (elite in eliteEnemies) {
+            mapManager.combatManager.resolveFlameHitsOnEliteEnemy(
+                enemy = elite,
+                particles = particles,
+                session = sessionManager,
+                onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) },
+                onSpawnBurst = { bx, by, kind, count -> spawnBurst(bx, by, kind, count) }
+            )
+        }
+        mapManager.eliteEnemyController.updateAll(
+            dt = dt,
+            grid = grid,
+            levelCols = levelCols,
+            levelRows = levelRows,
+            dragonX = dragonX,
+            dragonY = dragonY,
+            dragonOnGround = onGround,
+            dragonDead = isDead,
+            cameraX = cameraX,
+            cameraY = cameraY,
+            virtualWidth = virtualWidth,
+            virtualHeight = virtualHeight,
+            onHitPlayer = { dmg -> damageOrRespawn(fellInPit = false, damageAmount = dmg) },
+            gridRevision = mapManager.combatManager.gridRevision,
+            dragonAttacking = fireTimer > 0f,
+            destructibles = destructibles
         )
 
         // 11. VORAK Boss AI, Flame Hits & Environmental Impact Reactions
@@ -916,7 +949,20 @@ class GameEngine(
         } else {
             0
         }
-        val eliteEnemy = enemies.firstOrNull { it.isElite && !it.isPermanentlyDead }
+        val aliveElites = eliteEnemies.filter { !it.isPermanentlyDead }
+        val legacyEliteEnemy = enemies.firstOrNull { it.isElite && !it.isPermanentlyDead }
+        val eliteTotal = eliteEnemies.size
+        val eliteActive = aliveElites.isNotEmpty() || legacyEliteEnemy != null
+        val eliteHpSum = if (aliveElites.isNotEmpty()) aliveElites.sumOf { it.hp } else (legacyEliteEnemy?.hp ?: 0)
+        val eliteMaxHpSum = if (aliveElites.isNotEmpty()) eliteEnemies.sumOf { it.maxHp } else (legacyEliteEnemy?.maxHp ?: 0)
+        val eliteHudTitle = when {
+            !eliteActive -> ""
+            currentLevel.config.id == "level-2" -> "OBSIDIAN CHAMPION"
+            currentLevel.config.id == "level-3" -> if (eliteTotal > 1) "CITADEL WARDENS (${aliveElites.size}/$eliteTotal)" else "CITADEL WARDEN"
+            currentLevel.config.id == "level-4" -> "ABYSSAL VANGUARD (${aliveElites.size}/$eliteTotal)"
+            eliteTotal > 1 -> "ELITE GUARD (${aliveElites.size}/$eliteTotal)"
+            else -> "CITADEL WARDEN"
+        }
         val boss = vorakBoss
         return HudSnapshot(
             hp = hp,
@@ -934,9 +980,12 @@ class GameEngine(
             hasCheckpoint = hasActiveCheckpoint,
             checkpointActivatedRecently = checkpointBannerTimer > 0f,
             goalLocked = isGoalLocked,
-            eliteActive = eliteEnemy != null,
-            eliteHp = eliteEnemy?.hp ?: 0,
-            eliteMaxHp = eliteEnemy?.maxHp ?: 0,
+            eliteActive = eliteActive,
+            eliteTitle = eliteHudTitle,
+            eliteRemainingCount = aliveElites.size,
+            eliteTotalCount = eliteTotal,
+            eliteHp = eliteHpSum,
+            eliteMaxHp = eliteMaxHpSum,
             bossActive = boss != null && boss.hasAwakened && !boss.isPermanentlyDefeated,
             bossName = boss?.config?.displayName ?: "",
             bossTitle = boss?.phaseTitle ?: "",

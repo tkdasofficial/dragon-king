@@ -2,6 +2,8 @@ package com.dragonking.android.core
 
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyAi
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemy
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemyAi
 import kotlin.math.min
 
 /**
@@ -124,6 +126,49 @@ class CombatDamageManager {
                         if (enemy.isElite) {
                             session.emit(GameplayEvent.EliteDefeated(enemy.id))
                         }
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    fun resolveFlameHitsOnEliteEnemy(
+        enemy: EliteEnemy,
+        particles: Array<FireParticle>,
+        session: LevelSessionManager,
+        onShake: (Float) -> Unit,
+        onSpawnBurst: (Float, Float, ParticleKind, Int) -> Unit
+    ) {
+        if (enemy.isPermanentlyDead) return
+
+        for (p in particles) {
+            if (!p.active || !p.deadlyToEnemies) continue
+            if (p.x + p.size >= enemy.x && p.x <= enemy.x + enemy.width &&
+                p.y + p.size >= enemy.y && p.y <= enemy.y + enemy.height
+            ) {
+                val knockDir = if (p.vx >= 0f) 1f else -1f
+                val wasInvuln = enemy.hitInvulnTimer > 0f
+                val killed = EliteEnemyAi.applyDamage(enemy, amount = 1, knockbackDir = knockDir)
+
+                p.kind = ParticleKind.SMOKE
+                p.deadlyToEnemies = false
+                p.vx *= 0.15f
+                p.vy = -22f
+                p.maxLife = min(p.maxLife, p.life + 0.14f)
+
+                if (!wasInvuln) {
+                    onShake(if (killed) 0.13f else 0.06f)
+                    onSpawnBurst(
+                        enemy.x + enemy.width * 0.5f,
+                        enemy.y + enemy.height * 0.45f,
+                        ParticleKind.SPARK,
+                        if (killed) 16 else 7
+                    )
+                    if (killed) {
+                        enemiesDefeated++
+                        session.emit(GameplayEvent.EnemyDefeated(enemy.id))
+                        session.emit(GameplayEvent.EliteDefeated(enemy.id))
                     }
                     break
                 }

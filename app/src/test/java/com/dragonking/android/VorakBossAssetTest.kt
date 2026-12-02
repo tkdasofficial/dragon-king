@@ -206,17 +206,42 @@ class VorakBossAssetTest {
             override fun clearCache() { loaded = false }
         }
 
-        // Verify existing levels 1..3 remain untouched without VORAK, while Level 4 initializes VORAK dormant
+        // Verify Levels 1..4 no longer spawn VORAK, while the reusable VORAK boss system still initializes on any future boss level
         val engine = GameEngine()
         for (level in LevelRegistry.all) {
             engine.loadLevel(level)
-            if (level.config.id == "level-4") {
-                assertNotNull(engine.vorakBoss)
-                assertEquals(VorakBossState.DORMANT, engine.vorakBoss!!.state)
-            } else {
-                assertNull("Level ${level.config.id} must not spawn VORAK", engine.vorakBoss)
+            assertNull("Level ${level.config.id} must not spawn VORAK", engine.vorakBoss)
+        }
+
+        val futureBossRows = List(12) { r ->
+            when (r) {
+                10 -> "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGG"
+                11 -> "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+                else -> ".............................."
             }
         }
+        val futureBossLevel = com.dragonking.android.world.BlueprintGameLevel(
+            com.dragonking.android.world.LevelBlueprint(
+                config = LevelRegistry.defaultLevel.config.copy(
+                    id = "future-vorak-level",
+                    cols = 30,
+                    rows = 12,
+                    requireBossDefeat = true,
+                    bossId = "VORAK",
+                    bossSpawnCol = 20f,
+                    bossSpawnRow = 9f,
+                    bossTriggerCol = 10f,
+                    bossArenaMinCol = 8f,
+                    bossArenaMaxCol = 28f,
+                    bossPursuitMinCol = 6f
+                ),
+                rows = futureBossRows,
+                enemySpawns = emptyList()
+            )
+        )
+        engine.loadLevel(futureBossLevel)
+        assertNotNull("Reusable VORAK boss system must remain functional for future levels", engine.vorakBoss)
+        assertEquals(VorakBossState.DORMANT, engine.vorakBoss!!.state)
         assertNotNull(dummyLoader)
         assertNotNull(VorakModelData.createRigSpec())
     }

@@ -46,12 +46,13 @@ class Level2Test {
     }
 
     @Test
-    fun `level 2 places 7 enemies, 3 safe silver gates, golden gate, and 4 moving platforms`() {
+    fun `level 2 places 6 basic enemies, 1 elite enemy, 3 safe silver gates, golden gate, and 4 moving platforms`() {
         val engine = GameEngine(Level2)
         val ts = GameConstants.TILE_SIZE.toFloat()
 
-        // 7 Basic Enemy warriors including elevated bridge sentinel
-        assertEquals(7, engine.enemies.size)
+        // 6 Basic Enemy warriors (including elevated bridge sentinel) + 1 final Elite Enemy
+        assertEquals(6, engine.enemies.size)
+        assertEquals(1, engine.eliteEnemies.size)
         assertTrue("Elevated stone bridge enemy should exist around row 5", engine.enemies.any { it.y < 6f * ts })
 
         // 3 Silver Checkpoint Gates with clean approach & solid safe landing
@@ -80,6 +81,12 @@ class Level2Test {
                 assertTrue(
                     "Enemy ${enemy.id} idle patrol must stay clear of Silver Gate $cpCol",
                     enemy.patrolMaxX <= cpX || enemy.patrolMinX >= cpX + ts
+                )
+            }
+            for (elite in engine.eliteEnemies) {
+                assertTrue(
+                    "Elite Enemy ${elite.id} idle patrol must stay clear of Silver Gate $cpCol",
+                    elite.patrolMaxX <= cpX || elite.patrolMinX >= cpX + ts
                 )
             }
         }
@@ -185,7 +192,8 @@ class Level2Test {
         vm.playNextLevel()
         assertEquals("level-2", vm.engine.currentLevel.config.id)
         assertEquals(4, vm.engine.movingPlatforms.size)
-        assertEquals(7, vm.engine.enemies.size)
+        assertEquals(6, vm.engine.enemies.size)
+        assertEquals(1, vm.engine.eliteEnemies.size)
 
         // Verify distinct biome colors and software rendering on Level 2
         val l1Stone = MinecraftBlockTextures.faceColorsFor(TileType.STONE, LevelBiome.EMERALD_FOOTHILLS)

@@ -239,21 +239,12 @@
     <string name="mail_delete_confirm_unclaimed_body">\"%1$s\" still has unclaimed rewards. Deleting it will discard those attachments.</string>
 
     <!-- Startup & Loading Experience -->
-    <string name="heaven_logo_desc">HEAVEN Studio</string>
+    <string name="heaven_logo_desc">HEAVEN</string>
     <string name="dragon_king_emblem_desc">Dragon King Emblem</string>
-    <string name="startup_banner_subtitle">REALM OF THE EMBER CROWN</string>
-    <string name="startup_banner_initializing">INITIALIZING CORE SYSTEMS...</string>
     <string name="startup_banner_error_title">INITIALIZATION FAILED</string>
-    <string name="loading_main_title">PREPARING DRAGON REALM</string>
     <string name="loading_error_title">LOADING INTERRUPTED</string>
     <string name="loading_retry">RETRY</string>
     <string name="loading_back_lobby">RETURN TO LOBBY</string>
-    <string name="loading_step_catalog">Validating game registry and dragon catalog...</string>
-    <string name="loading_step_sprites">Compiling character and world sprite atlas...</string>
-    <string name="loading_step_textures">Baking procedural 2.5D terrain and biome textures...</string>
-    <string name="loading_step_renderer">Warming voxel models and 2.5D renderer...</string>
-    <string name="loading_step_audio">Synthesizing sound effects and adventure soundtrack...</string>
-    <string name="loading_step_world">Finalizing realm state and lobby showcase...</string>
     <string name="loading_step_ready">Realm ready.</string>
 
     <!-- Level Loading -->
@@ -265,14 +256,19 @@
     <string name="level_loading_step_entities">Spawning warriors, patrols, platforms, and gates...</string>
     <string name="level_loading_step_audio">Initializing stage audio and battle readiness...</string>
 
-    <!-- Authentication Selection -->
-    <string name="auth_title">ADVENTURER ACCESS</string>
-    <string name="auth_subtitle">Choose how you would like to enter Dragon King. Offline Guest saves directly on this device.</string>
-    <string name="auth_continue_google">Continue with Google</string>
-    <string name="auth_continue_email">Continue with Email</string>
-    <string name="auth_continue_guest">Continue as Guest</string>
-    <string name="auth_coming_soon_badge">COMING SOON</string>
-    <string name="auth_offline_note">Offline mode active • Account linking ready for future updates</string>
+    <!-- Authentication Selection (Frontend UI) -->
+    <string name="auth_heaven">HEAVEN</string>
+    <string name="auth_google_desc">Google</string>
+    <string name="auth_guest_desc">Guest</string>
+    <string name="auth_terms_prefix">I agree to the </string>
+    <string name="auth_terms_link">Terms of Service</string>
+    <string name="auth_privacy_prefix">I acknowledge the </string>
+    <string name="auth_privacy_link">Privacy Policy</string>
+    <string name="auth_help_support">Help &amp; Support</string>
+    <string name="auth_frontend_preview_notice">This option is a visual preview only. Guest sign-in is active offline.</string>
+    <string name="auth_terms_preview_body">Terms of Service preview for Dragon King. Full online account policies will be published in a future update.</string>
+    <string name="auth_privacy_preview_body">Privacy Policy preview for Dragon King. Offline guest profiles remain stored locally on this device.</string>
+    <string name="auth_help_preview_body">Offline Guest Mode is currently available. Cloud account recovery and support tickets will arrive in a future update.</string>
 
     <!-- Guest Account Creation -->
     <string name="guest_create_title">Create Your Account</string>
@@ -288,7 +284,7 @@
 
     <!-- Level 3: The Forsaken Citadel -->
     <string name="boss_citadel_warden">CITADEL WARDEN</string>
-    <string name="goal_locked_elite_hint">DEFEAT CITADEL WARDEN TO UNLOCK GOLDEN GATE</string>
+    <string name="goal_locked_elite_hint">DEFEAT ALL ELITE ENEMIES TO UNLOCK GOLDEN GATE</string>
 
     <!-- Level 4: The Shattered Abyss & VORAK -->
     <string name="boss_vorak_name">VORAK</string>

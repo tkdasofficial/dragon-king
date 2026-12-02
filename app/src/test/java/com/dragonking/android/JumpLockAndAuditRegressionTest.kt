@@ -10,7 +10,6 @@ import com.dragonking.android.core.InputState
 import com.dragonking.android.core.PlayerMovementState
 import com.dragonking.android.core.TileType
 import com.dragonking.android.core.WaterZone
-import com.dragonking.android.entities.bosses.vorak.VorakBossState
 import com.dragonking.android.settings.TargetFps
 import com.dragonking.android.settings.ViewDistance
 import com.dragonking.android.ui.GameViewModel
@@ -21,7 +20,7 @@ import com.dragonking.android.world.level3.Level3
 import com.dragonking.android.world.level4.Level4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -385,11 +384,12 @@ class JumpLockAndAuditRegressionTest {
     }
 
     @Test
-    fun `Level 3 switch unlocks gate and elite warden defeat unlocks Golden Gate`() {
+    fun `Level 3 switch unlocks gate and 2 elite enemies defeat unlocks Golden Gate`() {
         val engine = GameEngine(Level3)
         val ts = GameConstants.TILE_SIZE.toFloat()
 
-        assertTrue("Level 3 Golden Gate must start locked behind Elite Warden", engine.isGoalLocked)
+        assertEquals(2, engine.eliteEnemies.size)
+        assertTrue("Level 3 Golden Gate must start locked behind 2 Elite Enemies", engine.isGoalLocked)
         val gate = engine.lockedGates.first()
         assertFalse("Level 3 switch gate starts closed", gate.isOpen)
 
@@ -406,45 +406,48 @@ class JumpLockAndAuditRegressionTest {
         repeat(4) {
             engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = 192)
         }
-        assertFalse("Golden Gate must stay locked while Elite Warden lives", engine.levelCleared)
+        assertFalse("Golden Gate must stay locked while Elite Enemies live", engine.levelCleared)
 
-        // Defeat Elite Warden with real flame breath and verify Golden Gate unlocks & clears
-        val elite = engine.enemies.first { it.isElite }
-        var steps = 0
-        while (!elite.isPermanentlyDead && steps < 400) {
-            if (engine.isDead) engine.respawnAtCheckpoint()
-            if (steps % 4 == 0) {
-                engine.playerController.respawnAt(
-                    elite.x - GameConstants.DRAGON_WIDTH - 10f,
-                    elite.y + elite.height - GameConstants.DRAGON_HEIGHT
+        // Defeat both Level 3 Elite Enemies with real flame breath and verify Golden Gate unlocks & clears
+        for ((index, elite) in engine.eliteEnemies.withIndex()) {
+            var steps = 0
+            while (!elite.isPermanentlyDead && steps < 500) {
+                if (engine.isDead) engine.respawnAtCheckpoint()
+                if (steps % 4 == 0) {
+                    engine.playerController.respawnAt(
+                        elite.x - GameConstants.DRAGON_WIDTH - 10f,
+                        elite.y + elite.height - GameConstants.DRAGON_HEIGHT
+                    )
+                }
+                engine.stepFrame(
+                    GameConstants.FIXED_DT,
+                    InputState(moveRight = true, fireHeld = true, fireJustPressed = steps % 4 == 0),
+                    virtualWidth = 320,
+                    virtualHeight = 192
                 )
+                steps++
             }
-            engine.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(moveRight = true, fireHeld = true, fireJustPressed = steps % 4 == 0),
-                virtualWidth = 320,
-                virtualHeight = 192
-            )
-            steps++
+            assertTrue("Level 3 Elite ${elite.id} must be permanently defeated", elite.isPermanentlyDead)
+            if (index == 0) {
+                assertTrue("Golden Gate must remain locked while 1 Elite Enemy still lives", engine.isGoalLocked)
+            }
         }
-        assertTrue("Elite Warden must be permanently defeated", elite.isPermanentlyDead)
-        assertFalse("Golden Gate must unlock after Elite Warden is permanently defeated", engine.isGoalLocked)
+        assertFalse("Golden Gate must unlock after all Level 3 Elite Enemies are defeated", engine.isGoalLocked)
 
         engine.playerController.respawnAt(152.5f * ts, 9f * ts - 2f)
         repeat(24) {
             engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), virtualWidth = 320, virtualHeight = 192)
         }
-        assertTrue("Reaching Golden Gate after Elite defeat must clear Level 3", engine.levelCleared)
+        assertTrue("Reaching Golden Gate after defeating both Elite Enemies must clear Level 3", engine.levelCleared)
     }
 
     @Test
-    fun `Level 4 underwater air pocket, updraft glide, pressure plate, respawn reset, and VORAK defeat unlock Golden Gate`() {
+    fun `Level 4 underwater air pocket, updraft glide, pressure plate, respawn reset, and 4 elite enemies unlock Golden Gate`() {
         val engine = GameEngine(Level4)
         val ts = GameConstants.TILE_SIZE.toFloat()
-        val boss = engine.vorakBoss
-        assertNotNull("Level 4 must initialize VORAK boss", boss)
-        assertEquals(VorakBossState.DORMANT, boss!!.state)
-        assertTrue("Level 4 Golden Gate must start locked behind VORAK", engine.isGoalLocked)
+        assertNull("Level 4 must NOT spawn VORAK boss", engine.vorakBoss)
+        assertEquals("Level 4 must spawn 4 Elite Enemies in the final encounter", 4, engine.eliteEnemies.size)
+        assertTrue("Level 4 Golden Gate must start locked behind the 4 Elite Enemies", engine.isGoalLocked)
 
         // 1. Sunken water basin + air pocket oxygen recharge (col 25.5, row 58.2)
         engine.playerController.respawnAt(25.2f * ts, 58f * ts)
@@ -462,7 +465,6 @@ class JumpLockAndAuditRegressionTest {
             engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), virtualWidth = 320, virtualHeight = 192)
         }
         assertTrue("Holding Jump inside Level 4 glide shaft activates gliding", engine.playerController.isGliding)
-        // Net glide acceleration in updraft shaft (~33 px/s^2) slows descent dramatically vs normal gravity (~880 px/s^2 -> ~49px drop in 20 frames)
         assertTrue(
             "Updraft WindZone + GlideZone must strongly cushion descent (drop=${engine.dragonY - startGlideY}px)",
             engine.dragonY - startGlideY < 10f
@@ -483,56 +485,44 @@ class JumpLockAndAuditRegressionTest {
         assertFalse("TimedDoor must reset on pit respawn", door.isOpen)
         assertFalse("Player stays alive with remaining HP after pit respawn", engine.isDead)
 
-        // 4. Enter VORAK arena (triggerCol = 128), phase transition, defeat, and Golden Gate clear
-        engine.playerController.respawnAt(130f * ts, 28.5f * ts)
-        repeat(5) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = 192)
-        }
-        assertTrue("VORAK must awaken when player enters arena", boss.hasAwakened)
-        repeat(105) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = 192)
-        }
-        assertEquals(VorakBossState.COMBAT, boss.state)
-
-        // Burn VORAK down through phases to defeat using real flame particles
+        // 4. Burn all 4 Level 4 Elite Enemies to unlock Golden Gate
         val events = mutableListOf<GameplayEvent>()
-        var safetySteps = 0
-        while (!boss.isPermanentlyDefeated && safetySteps < 1600) {
-            if (engine.isDead) {
-                engine.respawnAtCheckpoint()
+        engine.drainEvents(events)
+        events.clear()
+        for ((index, elite) in engine.eliteEnemies.withIndex()) {
+            var safetySteps = 0
+            while (!elite.isPermanentlyDead && safetySteps < 550) {
+                if (engine.isDead) engine.respawnAtCheckpoint()
+                val standX = (elite.x - GameConstants.DRAGON_WIDTH - 10f).coerceAtLeast(116f * ts)
+                val standY = elite.y + elite.height - GameConstants.DRAGON_HEIGHT
+                if (safetySteps % 4 == 0) {
+                    engine.playerController.respawnAt(standX, standY)
+                }
+                engine.stepFrame(
+                    GameConstants.FIXED_DT,
+                    InputState(
+                        moveRight = true,
+                        fireHeld = true,
+                        fireJustPressed = safetySteps % 4 == 0
+                    ),
+                    virtualWidth = 320,
+                    virtualHeight = 192
+                )
+                engine.drainEvents(events)
+                safetySteps++
             }
-            val attackFromRight = boss.isDefending && !boss.facingRight
-            val standX = if (attackFromRight) {
-                boss.x + boss.width + 12f
-            } else {
-                boss.x - GameConstants.DRAGON_WIDTH - 12f
+            assertTrue("Level 4 Elite ${elite.id} must be permanently defeated", elite.isPermanentlyDead)
+            if (index < 3) {
+                assertTrue("Golden Gate must stay locked until all 4 Elites fall", engine.isGoalLocked)
             }
-            val standY = boss.y + boss.height - GameConstants.DRAGON_HEIGHT
-            if (safetySteps % 4 == 0 && !boss.isTransitionImmune && boss.state == VorakBossState.COMBAT) {
-                engine.playerController.respawnAt(standX, standY)
-            }
-            engine.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(
-                    moveLeft = attackFromRight,
-                    moveRight = !attackFromRight,
-                    fireHeld = true,
-                    fireJustPressed = safetySteps % 4 == 0
-                ),
-                virtualWidth = 320,
-                virtualHeight = 192
-            )
-            engine.drainEvents(events)
-            safetySteps++
         }
-        assertTrue("VORAK must transition through phases and become permanently defeated", boss.isPermanentlyDefeated)
-        assertTrue("BossDefeated event must fire", events.any { it is GameplayEvent.BossDefeated })
-        assertFalse("Golden Gate must unlock once VORAK is defeated", engine.isGoalLocked)
+        assertEquals(4, events.filterIsInstance<GameplayEvent.EliteDefeated>().size)
+        assertFalse("Golden Gate must unlock once all 4 Elite Enemies are defeated", engine.isGoalLocked)
 
         engine.playerController.respawnAt(162.5f * ts, 29f * ts - 2f)
         repeat(24) {
             engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), virtualWidth = 320, virtualHeight = 192)
         }
-        assertTrue("Reaching Golden Gate after VORAK defeat must clear Level 4", engine.levelCleared)
+        assertTrue("Reaching Golden Gate after defeating all 4 Elite Enemies must clear Level 4", engine.levelCleared)
     }
 }

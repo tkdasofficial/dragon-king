@@ -1,6 +1,7 @@
 package com.dragonking.android.core
 
 import com.dragonking.android.entities.enemies.basicenemy.EnemyController
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemyController
 import com.dragonking.android.world.GameLevel
 import kotlin.math.cos
 import kotlin.math.max
@@ -19,6 +20,7 @@ class MapGameplayManager {
     val gateManager = GateCheckpointManager()
     val combatManager = CombatDamageManager()
     val enemyController = EnemyController()
+    val eliteEnemyController = EliteEnemyController()
     val movingPlatforms = mutableListOf<MovingPlatform>()
     val collapsingPlatforms = mutableListOf<CollapsingPlatform>()
     val swingingHazards = mutableListOf<SwingingHazard>()
@@ -42,6 +44,7 @@ class MapGameplayManager {
     fun loadLevel(level: GameLevel) {
         grid = level.createGrid()
         enemyController.load(level.createEnemies())
+        eliteEnemyController.load(level.createEliteEnemies())
 
         movingPlatforms.clear()
         movingPlatforms.addAll(level.createMovingPlatforms())

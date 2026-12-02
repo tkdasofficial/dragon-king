@@ -19,13 +19,8 @@ object Level4Config {
         defaultDragonId = "red-dragon",
         parTimeSeconds = 180,
         biome = LevelBiome.SHATTERED_ABYSS,
-        requireBossDefeat = true,
-        bossId = "VORAK",
-        bossSpawnCol = 146f,
-        bossSpawnRow = 29f,
-        bossTriggerCol = 128f,
-        bossArenaMinCol = 118f,
-        bossArenaMaxCol = 160f,
-        bossPursuitMinCol = 112f
+        requireEliteDefeat = true,
+        requireBossDefeat = false,
+        bossId = null
     )
 }

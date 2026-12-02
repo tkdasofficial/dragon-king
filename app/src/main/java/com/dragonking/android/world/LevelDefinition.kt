@@ -23,6 +23,8 @@ import com.dragonking.android.core.WindZone
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
 import com.dragonking.android.entities.enemies.basicenemy.EnemyConfig
 import com.dragonking.android.entities.enemies.basicenemy.EnemySpawnConfig
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemy
+import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemySpawnConfig
 import com.dragonking.android.world.level1.Level1
 import com.dragonking.android.world.level2.Level2
 import com.dragonking.android.world.level3.Level3
@@ -245,6 +247,7 @@ data class LevelBlueprint(
     val config: LevelConfig,
     val rows: List<String>,
     val enemySpawns: List<EnemySpawnConfig>,
+    val eliteEnemySpawns: List<EliteEnemySpawnConfig> = emptyList(),
     val movingPlatforms: List<MovingPlatformConfig> = emptyList(),
     val collapsingPlatforms: List<CollapsingPlatformConfig> = emptyList(),
     val swingingHazards: List<SwingingHazardConfig> = emptyList(),
@@ -310,6 +313,29 @@ object LevelLayoutParser {
                 maxHp = cfg.maxHp,
                 config = if (cfg == EnemyConfig() && defaultConfig != EnemyConfig()) defaultConfig else cfg,
                 isElite = spawn.isElite
+            )
+        }.toMutableList()
+    }
+
+    fun createEliteEnemies(
+        spawns: List<EliteEnemySpawnConfig>
+    ): MutableList<EliteEnemy> {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        return spawns.map { spawn ->
+            val cfg = spawn.config
+            val sx = spawn.col * ts
+            val sy = (spawn.row + 1) * ts - EliteEnemy.HEIGHT
+            EliteEnemy(
+                id = spawn.id,
+                x = sx,
+                y = sy,
+                startX = sx,
+                patrolMinX = spawn.patrolMinCol * ts + 2f,
+                patrolMaxX = (spawn.patrolMaxCol + 1) * ts - EliteEnemy.WIDTH - 2f,
+                facingRight = spawn.facingRight,
+                hp = cfg.maxHp,
+                maxHp = cfg.maxHp,
+                config = cfg
             )
         }.toMutableList()
     }
@@ -567,6 +593,7 @@ interface GameLevel {
 
     fun createGrid(): Array<Array<TileType>>
     fun createEnemies(): MutableList<BasicEnemy>
+    fun createEliteEnemies(): MutableList<EliteEnemy> = mutableListOf()
     fun createMovingPlatforms(): MutableList<MovingPlatform> = mutableListOf()
     fun createCollapsingPlatforms(): MutableList<CollapsingPlatform> = mutableListOf()
     fun createSwingingHazards(): MutableList<SwingingHazard> = mutableListOf()
@@ -594,6 +621,9 @@ open class BlueprintGameLevel(
 
     override fun createEnemies(): MutableList<BasicEnemy> =
         LevelLayoutParser.createEnemies(blueprint.enemySpawns, blueprint.defaultEnemyConfig)
+
+    override fun createEliteEnemies(): MutableList<EliteEnemy> =
+        LevelLayoutParser.createEliteEnemies(blueprint.eliteEnemySpawns)
 
     override fun createMovingPlatforms(): MutableList<MovingPlatform> =
         LevelLayoutParser.createMovingPlatforms(blueprint.movingPlatforms)

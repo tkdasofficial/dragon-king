@@ -122,12 +122,32 @@ class StartupAndGuestAuthTest {
         assertTrue(v31Text.contains("windowSplashScreenBackground"))
         assertTrue(v31Text.contains("@android:color/black"))
 
+        val googleXml = File(resRoot, "drawable/ic_google_logo.xml")
+        val guestXml = File(resRoot, "drawable/ic_guest_user.xml")
+        val helpXml = File(resRoot, "drawable/ic_help_support.xml")
+        assertTrue(googleXml.exists())
+        assertTrue(guestXml.exists())
+        assertTrue(helpXml.exists())
+        assertEquals("vector", dbf.newDocumentBuilder().parse(googleXml).documentElement.tagName)
+        assertEquals("vector", dbf.newDocumentBuilder().parse(guestXml).documentElement.tagName)
+        assertEquals("vector", dbf.newDocumentBuilder().parse(helpXml).documentElement.tagName)
+        val googleText = googleXml.readText()
+        assertTrue(googleText.contains("#4285F4"))
+        assertTrue(googleText.contains("#34A853"))
+        assertTrue(googleText.contains("#FBBC05"))
+        assertTrue(googleText.contains("#EA4335"))
+
         val stringsText = stringsXml.readText()
-        assertTrue(stringsText.contains("Continue with Google"))
-        assertTrue(stringsText.contains("Continue with Email"))
-        assertTrue(stringsText.contains("Continue as Guest"))
-        assertTrue(stringsText.contains("COMING SOON"))
+        assertTrue(stringsText.contains("HEAVEN"))
+        assertTrue(stringsText.contains("Terms of Service"))
+        assertTrue(stringsText.contains("Privacy Policy"))
+        assertTrue(stringsText.contains("Help &amp; Support"))
         assertTrue(stringsText.contains("Create Your Account"))
+
+        val loadingDragonFile = File(resRoot, "drawable-nodpi/loading_dragon.png")
+        val authBgFile = File(resRoot, "drawable-nodpi/dragon_king_auth_background.png")
+        assertTrue(loadingDragonFile.exists() && loadingDragonFile.length() > 10_000L)
+        assertTrue(authBgFile.exists() && authBgFile.length() > 10_000L)
     }
 
     @Test
