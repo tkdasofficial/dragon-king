@@ -683,6 +683,16 @@ class GameViewModel(
         }
     }
 
+    fun onWindowFocusLost() {
+        clearHeldInputs()
+    }
+
+    fun release() {
+        clearHeldInputs()
+        soundPlayer.release()
+        renderer.releaseOffscreenResources()
+    }
+
     fun openSettings(initialCategory: SettingsCategory = SettingsCategory.CONTROLS) {
         clearHeldInputs()
         _activeSettingsCategory.value = initialCategory

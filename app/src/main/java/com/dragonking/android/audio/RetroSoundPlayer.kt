@@ -5,7 +5,9 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import com.dragonking.android.settings.SoundChannelId
 import com.dragonking.android.settings.SoundSettingsState
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -53,11 +55,24 @@ class RetroSoundPlayer {
     private var musicThread: Thread? = null
     private val musicLock = Any()
 
-    private val executor by lazy { Executors.newSingleThreadExecutor() }
+    private val sfxThreadCounter = AtomicInteger(0)
+    private val activeSfxCount = AtomicInteger(0)
+    private val lastCuePlayMs = ConcurrentHashMap<SoundCue, Long>()
+    @Volatile
+    private var released: Boolean = false
+
+    private val executor by lazy {
+        Executors.newFixedThreadPool(4) { runnable ->
+            Thread(runnable, "DragonKingSfx-${sfxThreadCounter.incrementAndGet()}").apply {
+                isDaemon = true
+            }
+        }
+    }
     private val clips: Map<SoundCue, ShortArray> by lazy { buildClips() }
     private val musicLoopSamples: ShortArray by lazy { buildMusicLoop() }
 
     fun applySettings(settings: SoundSettingsState, allowMusicPlayback: Boolean) {
+        if (released) return
         soundSettings = settings
         enabled = settings.masterEnabled
         val targetMusicGain = if (allowMusicPlayback) {
@@ -79,6 +94,12 @@ class RetroSoundPlayer {
         musicShouldPlay = false
     }
 
+    fun release() {
+        released = true
+        musicShouldPlay = false
+        runCatching { executor.shutdownNow() }
+    }
+
     fun warmUpAudio(): Int {
         // Materializes synthesized chiptune PCM clips and the background music buffer up front
         val clipCount = clips.size
@@ -87,13 +108,24 @@ class RetroSoundPlayer {
     }
 
     fun play(cue: SoundCue) {
-        if (!enabled) return
+        if (released || !enabled) return
         val gain = soundSettings.effectiveGain(cue.channel)
         if (gain <= 0.01f) return
+        val nowMs = System.currentTimeMillis()
+        val prevMs = lastCuePlayMs[cue] ?: 0L
+        if (nowMs - prevMs < 24L) return
+        if (activeSfxCount.get() >= MAX_CONCURRENT_SFX) return
+        lastCuePlayMs[cue] = nowMs
         runCatching {
             val samples = clips[cue] ?: return
             executor.execute {
-                playSamples(samples, gain)
+                if (released) return@execute
+                activeSfxCount.incrementAndGet()
+                try {
+                    playSamples(samples, gain)
+                } finally {
+                    activeSfxCount.decrementAndGet()
+                }
             }
         }
     }
@@ -310,5 +342,9 @@ class RetroSoundPlayer {
             out[i] = (sample * 32767f).toInt().toShort()
         }
         return out
+    }
+
+    companion object {
+        private const val MAX_CONCURRENT_SFX = 6
     }
 }

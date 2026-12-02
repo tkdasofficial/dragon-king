@@ -641,8 +641,8 @@ class PixelRenderer {
             renderH = targetHeight
         }
 
-        // Combine Controls viewDistance & Advanced View Distance cleanly
-        val targetVH = maxOf(viewDistance.virtualHeight, adv.viewDistance.virtualHeight)
+        // Honor Controls ViewDistance framing height directly; adv.viewDistance.lodMarginTiles controls LOD culling
+        val targetVH = viewDistance.virtualHeight
         val scaleY = renderH.toFloat() / targetVH.toFloat()
         val scaleX = scaleY // Exact 1:1 square pixels, zero aspect stretching
         virtualHeight = targetVH

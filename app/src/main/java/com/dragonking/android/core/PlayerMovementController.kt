@@ -58,6 +58,7 @@ class PlayerMovementController {
     var currentWindForceY: Float = 0f
     var currentWindWarning: Float = 0f
     private var oxygenDrainDamageTimer: Float = 0f
+    private var waterExitJumping: Boolean = false
     private var firstJumpElapsed: Float = 99f
     private var firstJumpUncutVy: Float = 0f
 
@@ -84,6 +85,7 @@ class PlayerMovementController {
         activeWaterZoneId = -1
         oxygenSeconds = MAX_OXYGEN_SEC
         oxygenDrainDamageTimer = 0f
+        waterExitJumping = false
         isGliding = false
         isFreefalling = false
         currentWindForceX = 0f
@@ -113,6 +115,7 @@ class PlayerMovementController {
         activeWaterZoneId = -1
         oxygenSeconds = MAX_OXYGEN_SEC
         oxygenDrainDamageTimer = 0f
+        waterExitJumping = false
         isGliding = false
         isFreefalling = false
         currentWindForceX = 0f
@@ -139,6 +142,7 @@ class PlayerMovementController {
         ridingPlatformId = -1
         standingCollapsingPlatformId = -1
         isUnderwater = false
+        waterExitJumping = false
         isGliding = false
         isFreefalling = false
         onGround = false
@@ -246,15 +250,24 @@ class PlayerMovementController {
             }
             vx = (vx + waterZone.currentVx * dt * 2.2f).coerceIn(-96f, 96f)
 
-            if (input.jumpJustPressed || input.jumpHeld) {
-                if (nearSurface && input.jumpJustPressed) {
-                    vy = GameConstants.JUMP_VELOCITY * 0.84f
-                    isUnderwater = false
-                    jumpsRemaining = GameConstants.MAX_JUMPS - 1
-                } else {
-                    vy = max(-86f, vy - 260f * dt)
-                }
+            val shallowSurfaceFloor = onGround && (centerY - waterZone.surfaceY) <= 18f
+            if ((nearSurface || shallowSurfaceFloor) && input.jumpJustPressed) {
+                vy = GameConstants.JUMP_VELOCITY * 0.84f
+                waterExitJumping = true
+                isUnderwater = false
+                onGround = false
+                coyoteTimer = 0f
+                jumpBufferTimer = 0f
+                jumpsRemaining = GameConstants.MAX_JUMPS - 1
+                session.emit(GameplayEvent.PlayerJumped(jumpNumber = 1))
+            } else if (waterExitJumping && vy < 0f) {
+                // Preserve surface launch velocity until exiting water instead of clamping to -86f
+                vy = min(GameConstants.MAX_FALL_SPEED, vy + GameConstants.GRAVITY_UP * 0.85f * dt)
+            } else if (input.jumpJustPressed || input.jumpHeld) {
+                waterExitJumping = false
+                vy = max(-86f, vy - 260f * dt)
             } else {
+                waterExitJumping = false
                 vy = min(56f, vy + (34f + waterZone.currentVy) * dt)
             }
 
@@ -269,12 +282,19 @@ class PlayerMovementController {
                 grid, levelRows, levelCols, movingPlatforms, collapsingPlatforms, lockedGates, destructibles, timedDoors
             )
             onGround = landedWater
-            jumpsRemaining = GameConstants.MAX_JUMPS
-            coyoteTimer = GameConstants.COYOTE_TIME
-            movementState = PlayerMovementState.SWIMMING
+            if (landedWater) {
+                waterExitJumping = false
+                jumpsRemaining = GameConstants.MAX_JUMPS
+                coyoteTimer = GameConstants.COYOTE_TIME
+            } else if (!waterExitJumping) {
+                jumpsRemaining = GameConstants.MAX_JUMPS
+                coyoteTimer = GameConstants.COYOTE_TIME
+            }
+            movementState = if (waterExitJumping) PlayerMovementState.JUMPING else PlayerMovementState.SWIMMING
             return
         } else {
             isUnderwater = false
+            waterExitJumping = false
             activeWaterZoneId = -1
             oxygenSeconds = min(MAX_OXYGEN_SEC, oxygenSeconds + dt * 5.0f)
             oxygenDrainDamageTimer = 0f
@@ -337,18 +357,32 @@ class PlayerMovementController {
 
         var jumpedThisStep = false
         if (jumpBufferTimer > 0f && coyoteTimer > 0f) {
-            vy = GameConstants.JUMP_VELOCITY
-            onGround = false
-            isGliding = false
-            coyoteTimer = 0f
-            jumpBufferTimer = 0f
-            ridingPlatformId = -1
-            jumpsRemaining = GameConstants.MAX_JUMPS - 1
-            firstJumpElapsed = 0f
-            firstJumpUncutVy = GameConstants.JUMP_VELOCITY
-            movementState = PlayerMovementState.JUMPING
-            jumpedThisStep = true
-            session.emit(GameplayEvent.PlayerJumped(jumpNumber = 1))
+            val headroom = computeAvailableHeadroomPx(
+                grid = grid,
+                levelRows = levelRows,
+                levelCols = levelCols,
+                movingPlatforms = movingPlatforms,
+                lockedGates = lockedGates,
+                destructibles = destructibles,
+                timedDoors = timedDoors
+            )
+            if (headroom >= 2.0f) {
+                vy = GameConstants.JUMP_VELOCITY
+                onGround = false
+                isGliding = false
+                coyoteTimer = 0f
+                jumpBufferTimer = 0f
+                ridingPlatformId = -1
+                jumpsRemaining = GameConstants.MAX_JUMPS - 1
+                firstJumpElapsed = 0f
+                firstJumpUncutVy = GameConstants.JUMP_VELOCITY
+                movementState = PlayerMovementState.JUMPING
+                jumpedThisStep = true
+                session.emit(GameplayEvent.PlayerJumped(jumpNumber = 1))
+            } else {
+                // Ceiling directly overhead: consume buffer cleanly without a 1px micro-hop or camera twitch
+                jumpBufferTimer = 0f
+            }
         } else if ((input.jumpJustPressed || holdMidAirDoubleJump) && !onGround && jumpsRemaining > 0) {
             val remainingUpVy = if (firstJumpElapsed <= 0.22f) {
                 min(vy, firstJumpUncutVy)
@@ -760,6 +794,78 @@ class PlayerMovementController {
         }
 
         return false
+    }
+
+    /**
+     * Measures vertical headroom in virtual pixels above the player's top edge against any solid
+     * overhead tile, gate, closed timed door, moving platform, or destructible obstacle.
+     */
+    private fun computeAvailableHeadroomPx(
+        grid: Array<Array<TileType>>,
+        levelRows: Int,
+        levelCols: Int,
+        movingPlatforms: List<MovingPlatform>,
+        lockedGates: List<LockedGate>,
+        destructibles: List<DestructibleObject>,
+        timedDoors: List<TimedDoor>
+    ): Float {
+        val ts = GameConstants.TILE_SIZE
+        val spanLeft = x + 0.25f
+        val spanRight = x + GameConstants.DRAGON_WIDTH - 0.25f
+        val leftCol = (spanLeft / ts).toInt().coerceIn(0, levelCols - 1)
+        val rightCol = (spanRight / ts).toInt().coerceIn(0, levelCols - 1)
+        val topCheckRow = (y / ts).toInt().coerceIn(0, levelRows - 1)
+        val minRow = ((y - ts) / ts).toInt().coerceIn(0, topCheckRow)
+
+        var minHeadroom = ts.toFloat()
+
+        for (r in minRow..topCheckRow) {
+            val tileBottom = (r + 1) * ts.toFloat()
+            if (tileBottom <= y + 0.5f) {
+                for (c in leftCol..rightCol) {
+                    if (grid[r][c].solid) {
+                        minHeadroom = min(minHeadroom, max(0f, y - tileBottom))
+                    }
+                }
+            }
+        }
+
+        for (gate in lockedGates) {
+            if (gate.isOpen) continue
+            val gxLeft = gate.col * ts.toFloat()
+            val gxRight = (gate.col + 1) * ts.toFloat()
+            val gyBottom = (gate.bottomRow + 1) * ts.toFloat()
+            if (spanRight > gxLeft && spanLeft < gxRight && gyBottom <= y + 0.5f) {
+                minHeadroom = min(minHeadroom, max(0f, y - gyBottom))
+            }
+        }
+
+        for (door in timedDoors) {
+            if (door.isOpen || door.openProgress > 0.65f) continue
+            val dxLeft = door.col * ts.toFloat()
+            val dxRight = (door.col + 1) * ts.toFloat()
+            val dyBottom = (door.bottomRow + 1) * ts.toFloat()
+            if (spanRight > dxLeft && spanLeft < dxRight && dyBottom <= y + 0.5f) {
+                minHeadroom = min(minHeadroom, max(0f, y - dyBottom))
+            }
+        }
+
+        for (mp in movingPlatforms) {
+            val mpBottom = mp.y + mp.height
+            if (spanRight > mp.x + 0.25f && spanLeft < mp.x + mp.width - 0.25f && mpBottom <= y + 0.5f) {
+                minHeadroom = min(minHeadroom, max(0f, y - mpBottom))
+            }
+        }
+
+        for (obj in destructibles) {
+            if (!obj.isSolid) continue
+            val objBottom = obj.y + obj.height
+            if (spanRight > obj.x + 0.25f && spanLeft < obj.x + obj.width - 0.25f && objBottom <= y + 0.5f) {
+                minHeadroom = min(minHeadroom, max(0f, y - objBottom))
+            }
+        }
+
+        return minHeadroom
     }
 
     companion object {

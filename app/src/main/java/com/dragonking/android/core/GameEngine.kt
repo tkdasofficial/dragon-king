@@ -506,7 +506,16 @@ class GameEngine(
         } else if (virtualHeight < worldHeight) {
             val targetCamY = (dragonY + GameConstants.DRAGON_HEIGHT * 0.5f - virtualHeight * 0.58f)
                 .coerceIn(0f, (worldHeight - virtualHeight).coerceAtLeast(0f))
-            cameraY + (targetCamY - cameraY) * min(1f, dt * 7.5f)
+            val camDeltaY = targetCamY - cameraY
+            val stableOnFlatGround = onGround &&
+                playerController.ridingPlatformId < 0 &&
+                !playerController.isUnderwater &&
+                abs(dragonY - playerController.prevY) < 1.5f
+            if (stableOnFlatGround && abs(camDeltaY) <= 3.5f) {
+                cameraY
+            } else {
+                cameraY + camDeltaY * min(1f, dt * 7.5f)
+            }
         } else {
             (worldHeight - virtualHeight) * 0.72f
         }

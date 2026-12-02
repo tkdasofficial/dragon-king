@@ -73,7 +73,14 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemBars()
+        } else {
+            gameViewModel.onWindowFocusLost()
         }
+    }
+
+    override fun onDestroy() {
+        gameViewModel.release()
+        super.onDestroy()
     }
 
     override fun onTrimMemory(level: Int) {

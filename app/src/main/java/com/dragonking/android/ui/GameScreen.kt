@@ -124,6 +124,12 @@ fun GameScreen(
         }
     }
 
+    LaunchedEffect(settings, screenMode, settingsOpen) {
+        if (screenMode == GameScreenMode.PLAYING || screenMode == GameScreenMode.HOME) {
+            frameTickState.longValue = System.nanoTime()
+        }
+    }
+
     if (screenMode == GameScreenMode.PLAYING && !settingsOpen && !hudEditorOpen) {
         PlayingBackHandler(gameViewModel = gameViewModel)
     }
@@ -237,7 +243,15 @@ fun GameScreen(
                             GameScreenMode.EVENTS,
                             GameScreenMode.MAIL -> Unit
                         }
-                        frameTickState.longValue = frameNanos
+                        val shouldAdvanceFrameTick = when (screenMode) {
+                            GameScreenMode.PLAYING -> !(gameViewModel.isPaused.value ||
+                                gameViewModel.settingsOpen.value ||
+                                gameViewModel.hudEditorOpen.value)
+                            else -> true
+                        }
+                        if (shouldAdvanceFrameTick) {
+                            frameTickState.longValue = frameNanos
+                        }
                     }
                 }
             }
@@ -1103,12 +1117,14 @@ private fun PerformanceOverlayAndNoticeLayer(
     if (!activeScreen) return
     val graphicsRollbackNotice by gameViewModel.graphicsRollbackNotice.collectAsState()
     if (!showPerformanceOverlay && graphicsRollbackNotice == null) {
-        val telemetry by gameViewModel.performanceTelemetry.collectAsState()
-        val fallback = telemetry.fallbackNotification
+        val fallbackFlow = remember(gameViewModel) {
+            gameViewModel.performanceTelemetry.map { it.fallbackNotification }.distinctUntilChanged()
+        }
+        val fallback by fallbackFlow.collectAsState(initial = null)
         if (fallback != null) {
             Box(modifier = Modifier.fillMaxSize()) {
                 GraphicsNoticeBanner(
-                    message = fallback,
+                    message = fallback!!,
                     isError = false,
                     onDismiss = { gameViewModel.dismissPerformanceFallbackNotice() },
                     modifier = Modifier

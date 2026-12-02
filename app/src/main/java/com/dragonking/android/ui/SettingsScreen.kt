@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -484,8 +485,18 @@ private fun GraphicsSettingsPage(
     onQuickFpsPreview: (TargetFps) -> Unit,
     onQuickShadowsPreview: (Boolean) -> Unit
 ) {
-    var draft by remember(state) { mutableStateOf(state) }
+    var draft by remember { mutableStateOf(state) }
+    var expectedPreviewState by remember { mutableStateOf<GraphicsSettingsState?>(null) }
     var advancedExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state) {
+        if (state == expectedPreviewState) {
+            expectedPreviewState = null
+        } else {
+            draft = state
+            expectedPreviewState = null
+        }
+    }
 
     val draftCompat = remember(draft, deviceCapabilities) {
         onEvaluateCompatibility(draft)
@@ -587,8 +598,10 @@ private fun GraphicsSettingsPage(
                     options = GraphicsQuality.entries,
                     selected = draft.quality,
                     onSelect = { preset ->
-                        draft = draft.withPreset(preset)
-                        if (!onEvaluateCompatibility(draft).requiresConfirmationWarning) {
+                        val nextDraft = draft.withPreset(preset)
+                        draft = nextDraft
+                        if (!onEvaluateCompatibility(nextDraft).requiresConfirmationWarning) {
+                            expectedPreviewState = state.withPreset(preset)
                             onQuickQualityPreview(preset)
                         }
                     }
@@ -613,6 +626,7 @@ private fun GraphicsSettingsPage(
                     tagOf = { "gfx_fps_${it.fps}" },
                     onSelect = { fps ->
                         draft = draft.copy(targetFps = fps)
+                        expectedPreviewState = state.copy(targetFps = fps)
                         onQuickFpsPreview(fps)
                     }
                 )
@@ -625,6 +639,7 @@ private fun GraphicsSettingsPage(
                     checked = draft.shadowsEnabled,
                     onCheckedChange = { enabled ->
                         draft = draft.withShadowsToggle(enabled)
+                        expectedPreviewState = state.withShadowsToggle(enabled)
                         onQuickShadowsPreview(enabled)
                     },
                     tagPrefix = "gfx_shadows"

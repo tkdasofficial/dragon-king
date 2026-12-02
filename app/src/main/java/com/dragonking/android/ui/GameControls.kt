@@ -3,8 +3,6 @@ package com.dragonking.android.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +31,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -309,21 +310,14 @@ private fun TacticalJoystickControl(
                 }
             }
             .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (!currentEnabled) return@awaitEachGesture
-                    val cxDefault = size.width / 2f
-                    val cyDefault = size.height / 2f
-                    val activeMode = currentMode
-                    val originX = if (activeMode == JoystickMode.DYNAMIC) down.position.x else cxDefault
-                    val originY = if (activeMode == JoystickMode.DYNAMIC) down.position.y else cyDefault
-
-                    anchorX = originX - cxDefault
-                    anchorY = originY - cyDefault
-                    active = true
+                awaitPointerEventScope {
+                    var activePointerId: PointerId? = null
+                    var originX = 0f
+                    var originY = 0f
 
                     fun updateVector(px: Float, py: Float, isPressed: Boolean) {
                         if (!isPressed || !currentEnabled) {
+                            activePointerId = null
                             releaseJoystick()
                             return
                         }
@@ -354,21 +348,46 @@ private fun TacticalJoystickControl(
                         }
                     }
 
-                    updateVector(down.position.x, down.position.y, true)
-                    down.consume()
-
                     try {
-                        while (currentEnabled) {
+                        while (true) {
                             val event = awaitPointerEvent()
-                            val tracked = event.changes.firstOrNull { it.id == down.id }
-                            if (tracked == null || !tracked.pressed) {
-                                updateVector(0f, 0f, false)
-                                break
+                            if (!currentEnabled) {
+                                activePointerId = null
+                                releaseJoystick()
+                                continue
                             }
-                            updateVector(tracked.position.x, tracked.position.y, true)
-                            tracked.consume()
+                            if (activePointerId == null) {
+                                val down = event.changes.firstOrNull { change ->
+                                    change.pressed &&
+                                        change.changedToDownIgnoreConsumed() &&
+                                        change.position.x in 0f..size.width.toFloat() &&
+                                        change.position.y in 0f..size.height.toFloat()
+                                }
+                                if (down != null) {
+                                    activePointerId = down.id
+                                    val cxDefault = size.width / 2f
+                                    val cyDefault = size.height / 2f
+                                    val activeMode = currentMode
+                                    originX = if (activeMode == JoystickMode.DYNAMIC) down.position.x else cxDefault
+                                    originY = if (activeMode == JoystickMode.DYNAMIC) down.position.y else cyDefault
+                                    anchorX = originX - cxDefault
+                                    anchorY = originY - cyDefault
+                                    active = true
+                                    updateVector(down.position.x, down.position.y, true)
+                                    down.consume()
+                                }
+                            } else {
+                                val tracked = event.changes.firstOrNull { it.id == activePointerId }
+                                if (tracked == null || !tracked.pressed) {
+                                    updateVector(0f, 0f, false)
+                                } else {
+                                    updateVector(tracked.position.x, tracked.position.y, true)
+                                    tracked.consume()
+                                }
+                            }
                         }
                     } finally {
+                        activePointerId = null
                         releaseJoystick()
                     }
                 }
@@ -518,15 +537,16 @@ private fun HorizontalDPad(
             .testTag("dpad_pad")
             .semantics { contentDescription = "Move Left and Right Pad" }
             .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (!currentEnabled) return@awaitEachGesture
-                    val halfWidth = size.width / 2f
-
-                    fun updateDir(x: Float, active: Boolean) {
-                        val isActive = active && currentEnabled
-                        val isLeft = isActive && x < halfWidth
-                        val isRight = isActive && x >= halfWidth
+                awaitPointerEventScope {
+                    val activePointers = mutableMapOf<PointerId, Float>()
+                    fun syncDirections() {
+                        if (!currentEnabled || activePointers.isEmpty()) {
+                            releasePad()
+                            return
+                        }
+                        val halfWidth = size.width / 2f
+                        val isLeft = activePointers.values.any { it < halfWidth }
+                        val isRight = activePointers.values.any { it >= halfWidth }
                         if (isLeft != leftActive) {
                             leftActive = isLeft
                             currentOnLeftChanged(isLeft)
@@ -537,21 +557,34 @@ private fun HorizontalDPad(
                         }
                     }
 
-                    updateDir(down.position.x, true)
-                    down.consume()
-
                     try {
-                        while (currentEnabled) {
+                        while (true) {
                             val event = awaitPointerEvent()
-                            val tracked = event.changes.firstOrNull { it.id == down.id }
-                            if (tracked == null || !tracked.pressed) {
-                                updateDir(0f, false)
-                                break
+                            if (!currentEnabled) {
+                                activePointers.clear()
+                                releasePad()
+                                continue
                             }
-                            updateDir(tracked.position.x, true)
-                            tracked.consume()
+                            for (change in event.changes) {
+                                if (change.pressed) {
+                                    val inside = change.position.x in 0f..size.width.toFloat() &&
+                                        change.position.y in 0f..size.height.toFloat()
+                                    if (change.id in activePointers ||
+                                        (inside && (change.changedToDownIgnoreConsumed() || event.type == PointerEventType.Press))
+                                    ) {
+                                        activePointers[change.id] = change.position.x
+                                        change.consume()
+                                    }
+                                } else {
+                                    if (activePointers.remove(change.id) != null) {
+                                        change.consume()
+                                    }
+                                }
+                            }
+                            syncDirections()
                         }
                     } finally {
+                        activePointers.clear()
                         releasePad()
                     }
                 }
@@ -658,23 +691,40 @@ private fun PixelActionButton(
             .testTag(tag)
             .semantics { contentDescription = contentDesc }
             .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (!currentEnabled) return@awaitEachGesture
-                    pressed = true
-                    currentOnPressedChange(true)
-                    down.consume()
+                awaitPointerEventScope {
+                    val activePointers = mutableSetOf<PointerId>()
                     try {
-                        while (currentEnabled) {
+                        while (true) {
                             val event = awaitPointerEvent()
-                            val tracked = event.changes.firstOrNull { it.id == down.id }
-                            if (tracked == null || !tracked.pressed) {
+                            if (!currentEnabled) {
+                                activePointers.clear()
                                 releaseButton()
-                                break
+                                continue
                             }
-                            tracked.consume()
+                            for (change in event.changes) {
+                                if (change.pressed) {
+                                    val inside = change.position.x in 0f..size.width.toFloat() &&
+                                        change.position.y in 0f..size.height.toFloat()
+                                    if (change.id in activePointers ||
+                                        (inside && (change.changedToDownIgnoreConsumed() || event.type == PointerEventType.Press))
+                                    ) {
+                                        activePointers.add(change.id)
+                                        change.consume()
+                                    }
+                                } else {
+                                    if (activePointers.remove(change.id)) {
+                                        change.consume()
+                                    }
+                                }
+                            }
+                            val shouldBePressed = activePointers.isNotEmpty()
+                            if (shouldBePressed != pressed) {
+                                pressed = shouldBePressed
+                                currentOnPressedChange(shouldBePressed)
+                            }
                         }
                     } finally {
+                        activePointers.clear()
                         releaseButton()
                     }
                 }
