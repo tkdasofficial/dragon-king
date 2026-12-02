@@ -1579,7 +1579,7 @@ class GameViewModel(
         // Route only after 100% completion: returning account/session -> Lobby; first-time user -> Auth Selection
         if (_guestAccount.value.hasValidAccount || session.isSignedIn) {
             _screenMode.value = GameScreenMode.HOME
-            if (SupabaseConfig.current().isConfigured && session.isSignedIn) {
+            if (SupabaseConfig.current().isConfigured && appContextOrNull != null && session.isSignedIn) {
                 vmScope.launch {
                     val validated = backendSyncCoordinator.client.validateOrRefreshSession()
                     if (validated is BackendResult.Success) {
@@ -1692,7 +1692,7 @@ class GameViewModel(
             _guestFormState.value = _guestFormState.value.copy(isSubmitting = false)
             _screenMode.value = GameScreenMode.HOME
             triggerUiFeedback()
-            if (SupabaseConfig.current().isConfigured) {
+            if (SupabaseConfig.current().isConfigured && appContextOrNull != null) {
                 val anonRes = backendSyncCoordinator.client.signInAnonymouslyAsGuest(
                     username = newAccount.username,
                     age = newAccount.age
@@ -1938,7 +1938,7 @@ class GameViewModel(
     }
 
     private fun scheduleSettingsCloudSync(settings: GameSettings) {
-        if (!SupabaseConfig.current().isConfigured && appContextOrNull == null) return
+        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
         settingsSyncJob?.cancel()
         settingsSyncJob = vmScope.launch {
             delay(450L)
@@ -1952,7 +1952,7 @@ class GameViewModel(
         equippedCharacterId: String? = null,
         toggleEquipItemId: String? = null
     ) {
-        if (!SupabaseConfig.current().isConfigured) return
+        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
         vmScope.launch {
             backendSyncCoordinator.syncEquipmentOrStage(
                 selectedLevelId = selectedLevelId,
@@ -1974,7 +1974,7 @@ class GameViewModel(
         braziersLit: Int,
         runDurationSeconds: Float
     ) {
-        if (!SupabaseConfig.current().isConfigured) return
+        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
         vmScope.launch {
             val res = backendSyncCoordinator.syncLevelCompletion(
                 levelId = levelId,
@@ -1995,7 +1995,7 @@ class GameViewModel(
     }
 
     private fun dispatchClaimRewardAsync(source: String, targetId: String) {
-        if (!SupabaseConfig.current().isConfigured) return
+        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
         vmScope.launch {
             val body = JSONObject()
                 .put("reward_source", source)
@@ -2010,7 +2010,7 @@ class GameViewModel(
     }
 
     private fun dispatchMailClaimAsync(mailId: String) {
-        if (!SupabaseConfig.current().isConfigured) return
+        if (!SupabaseConfig.current().isConfigured || appContextOrNull == null) return
         vmScope.launch {
             val body = JSONObject()
                 .put("mail_id", mailId)
@@ -2068,7 +2068,7 @@ class GameViewModel(
                 isConfigured = false,
                 isSyncing = false,
                 pendingQueueCount = 0,
-                lastSyncMessage = "Offline mode (add SUPABASE_URL & SUPABASE_ANON_KEY in Secrets)"
+                lastSyncMessage = "Offline mode (configure SUPABASE_URL & SUPABASE_ANON_KEY in supabase/config/config.kt)"
             )
             return
         }
@@ -2129,7 +2129,7 @@ class GameViewModel(
             return
         }
         if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase credentials not configured yet in AI Studio Secrets."
+            _authActionError.value = "Supabase credentials not configured in supabase/config/config.kt."
             return
         }
         clearAuthFeedback()
@@ -2168,7 +2168,7 @@ class GameViewModel(
             return
         }
         if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase credentials not configured yet in AI Studio Secrets."
+            _authActionError.value = "Supabase credentials not configured in supabase/config/config.kt."
             return
         }
         clearAuthFeedback()
@@ -2201,7 +2201,7 @@ class GameViewModel(
             return
         }
         if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase credentials not configured yet in AI Studio Secrets."
+            _authActionError.value = "Supabase credentials not configured in supabase/config/config.kt."
             return
         }
         clearAuthFeedback()
@@ -2221,7 +2221,7 @@ class GameViewModel(
             return
         }
         if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase credentials not configured yet in AI Studio Secrets."
+            _authActionError.value = "Supabase credentials not configured in supabase/config/config.kt."
             return
         }
         clearAuthFeedback()
@@ -2238,7 +2238,7 @@ class GameViewModel(
     fun signInWithGoogle(activityContext: Context) {
         if (_authActionBusy.value) return
         if (!SupabaseConfig.current().isConfigured) {
-            _authActionError.value = "Supabase URL & Anon Key must be configured in AI Studio Secrets first."
+            _authActionError.value = "Supabase URL & Anon Key must be configured in supabase/config/config.kt first."
             return
         }
         clearAuthFeedback()
@@ -2246,7 +2246,7 @@ class GameViewModel(
         vmScope.launch {
             when (val cred = GoogleCredentialHelper.requestGoogleIdToken(activityContext)) {
                 is GoogleSignInCredentialResult.Success -> {
-                    when (val res = backendSyncCoordinator.client.signInWithGoogleIdToken(cred.idToken)) {
+                    when (val res = backendSyncCoordinator.client.signInWithGoogleIdToken(cred.idToken, cred.rawNonce)) {
                         is BackendResult.Success -> {
                             val name = cred.displayName?.filter { it.isLetterOrDigit() }?.take(16)
                                 ?.takeIf { it.length >= 3 }

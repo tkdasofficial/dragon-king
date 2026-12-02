@@ -65,6 +65,13 @@ class SupabaseBackendIntegrationTest {
     }
 
     @Test
+    fun `supabase config links directly via supabase config kt without env`() {
+        val cfg = SupabaseConfig.current()
+        assertTrue(cfg.isConfigured)
+        assertEquals("https://lchinvushgmccsvuvggo.supabase.co", cfg.url)
+    }
+
+    @Test
     fun `xp calculator follows 100 plus 20 step formula across levels 1 to 100`() {
         assertEquals(100, PlayerXpCalculator.requiredXpForLevel(1))
         assertEquals(120, PlayerXpCalculator.requiredXpForLevel(2))
@@ -274,6 +281,7 @@ class SupabaseBackendIntegrationTest {
 
     @Test
     fun `viewmodel offline liveops store royale dragon pass achievements support and account switch work cleanly`() {
+        SupabaseConfig.setOverrideForTests(SupabaseRuntimeConfig())
         val context = ApplicationProvider.getApplicationContext<Context>()
         val vm = GameViewModel(
             appContext = context,

@@ -1,6 +1,6 @@
 package com.dragonking.android.backend
 
-import com.dragonking.android.BuildConfig
+import com.dragonking.supabase.config.SupabaseBackendConfig
 
 data class SupabaseRuntimeConfig(
     val url: String = "",
@@ -31,9 +31,9 @@ object SupabaseConfig {
     fun current(): SupabaseRuntimeConfig {
         overrideConfig?.let { return it }
         return SupabaseRuntimeConfig(
-            url = BuildConfig.SUPABASE_URL.trim(),
-            anonKey = BuildConfig.SUPABASE_ANON_KEY.trim(),
-            googleWebClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
+            url = SupabaseBackendConfig.SUPABASE_URL.trim(),
+            anonKey = SupabaseBackendConfig.SUPABASE_ANON_KEY.trim(),
+            googleWebClientId = SupabaseBackendConfig.GOOGLE_WEB_CLIENT_ID.trim()
         )
     }
 

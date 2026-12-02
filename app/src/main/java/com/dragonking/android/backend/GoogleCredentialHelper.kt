@@ -10,7 +10,12 @@ import java.security.MessageDigest
 import java.util.UUID
 
 sealed interface GoogleSignInCredentialResult {
-    data class Success(val idToken: String, val email: String?, val displayName: String?) : GoogleSignInCredentialResult
+    data class Success(
+        val idToken: String,
+        val email: String?,
+        val displayName: String?,
+        val rawNonce: String? = null
+    ) : GoogleSignInCredentialResult
     data class Cancelled(val reason: String) : GoogleSignInCredentialResult
     data class NotConfigured(val message: String) : GoogleSignInCredentialResult
     data class Failed(val message: String) : GoogleSignInCredentialResult
@@ -26,7 +31,7 @@ object GoogleCredentialHelper {
         val cfg = SupabaseConfig.current()
         if (!cfg.isGoogleSignInConfigured) {
             return GoogleSignInCredentialResult.NotConfigured(
-                "Google Sign-In requires GOOGLE_WEB_CLIENT_ID in AI Studio Secrets."
+                "Google Sign-In requires GOOGLE_WEB_CLIENT_ID in supabase/config/config.kt."
             )
         }
         return runCatching {
@@ -59,7 +64,8 @@ object GoogleCredentialHelper {
                 GoogleSignInCredentialResult.Success(
                     idToken = googleCred.idToken,
                     email = googleCred.id,
-                    displayName = googleCred.displayName
+                    displayName = googleCred.displayName,
+                    rawNonce = rawNonce
                 )
             } else {
                 GoogleSignInCredentialResult.Failed("Unsupported credential type returned.")

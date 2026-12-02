@@ -76,10 +76,16 @@ class SupabaseClient(
         }
     }
 
-    suspend fun signInWithGoogleIdToken(idToken: String): BackendResult<AuthSessionState> {
+    suspend fun signInWithGoogleIdToken(
+        idToken: String,
+        rawNonce: String? = null
+    ): BackendResult<AuthSessionState> {
         val body = JSONObject().apply {
             put("provider", "google")
             put("id_token", idToken)
+            if (!rawNonce.isNullOrBlank()) {
+                put("nonce", rawNonce)
+            }
         }
         return executeAuthPost("token?grant_type=id_token", body, expectedAccountType = "GOOGLE")
     }

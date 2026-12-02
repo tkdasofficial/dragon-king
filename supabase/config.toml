@@ -28,13 +28,13 @@ enable_signup = true
 enable_anonymous_sign_ins = true
 
 [auth.email]
-enable_signup = true
+enabled = true
 double_confirm_changes = true
 enable_confirmations = true
 
 [auth.external.google]
-enabled = true
-# Configure GOOGLE_WEB_CLIENT_ID and GOOGLE_CLIENT_SECRET in Supabase Dashboard / Secrets
+# Enable in Supabase Dashboard (or provide client_id & secret via env()) when configuring Google Sign-In
+enabled = false
 
 [functions.get-player-bootstrap]
 verify_jwt = true

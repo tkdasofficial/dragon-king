@@ -445,7 +445,7 @@ object GraphicsBenchmarkRunner {
         }
 
         val sorted = frameSamplesMs.sortedArray()
-        val avgMs = frameSamplesMs.average().toFloat().coerceAtLeast(0.5f)
+        val avgMs = frameSamplesMs.average().toFloat().coerceAtLeast(0.25f)
         val p95Index = ((sorted.size - 1) * 0.95f).roundToInt().coerceIn(0, sorted.lastIndex)
         val p95Ms = sorted[p95Index]
 
