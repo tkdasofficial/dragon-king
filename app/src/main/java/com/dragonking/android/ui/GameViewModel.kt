@@ -38,10 +38,17 @@ import com.dragonking.android.backend.OtherPlayerProfileDetails
 import com.dragonking.android.backend.OutgoingFriendRequestItem
 import com.dragonking.android.backend.PlayerTeamState
 import com.dragonking.android.backend.PlayerXpCalculator
+import com.dragonking.android.backend.ActivityXpGrantResult
+import com.dragonking.android.backend.PvpMatchHistoryEntry
+import com.dragonking.android.backend.PvpMatchStatus
+import com.dragonking.android.backend.PvpMatchmakingStateSnapshot
+import com.dragonking.android.backend.PvpQueueStatus
 import com.dragonking.android.backend.RemoteServerCatalogSnapshot
 import com.dragonking.android.backend.RoyalePrizeModel
 import com.dragonking.android.backend.RoyaleSpinOutcome
 import com.dragonking.android.backend.SocialPlayerSummary
+import com.dragonking.android.backend.Stage5ModeKind
+import com.dragonking.android.backend.Stage5ProgressionConfig
 import com.dragonking.android.backend.SupabaseConfig
 import com.dragonking.android.backend.SupportTicketViewModel
 import com.dragonking.android.backend.TeamVoiceManager
@@ -52,6 +59,7 @@ import com.dragonking.android.backend.VoiceRoomSnapshot
 import com.dragonking.android.backend.VoiceTransport
 import com.dragonking.android.backend.WorldRequestItem
 import com.dragonking.android.backend.WorldRequestsSnapshot
+import com.dragonking.android.core.ActivityContributionTracker
 import com.dragonking.android.core.DefaultLoadingExecutionHooks
 import com.dragonking.android.core.GameEngine
 import com.dragonking.android.core.GameplayEvent
@@ -420,6 +428,39 @@ class GameViewModel(
     val voiceAudioRoute: StateFlow<VoiceAudioRoute> = teamVoiceManager.audioRoute
     val voiceSpeakingUserIds: StateFlow<Set<String>> = teamVoiceManager.activeSpeakingUserIds
     val voiceErrorMessage: StateFlow<String?> = teamVoiceManager.voiceErrorMessage
+
+    // Stage 5: PvP Matchmaking, Activity XP & Anti-AFK (Features 40-47)
+    val activityTracker = ActivityContributionTracker()
+    private val _stage5Config = MutableStateFlow(Stage5ProgressionConfig())
+    private val _afkWarningActive = MutableStateFlow(false)
+    val afkWarningActive: StateFlow<Boolean> = _afkWarningActive.asStateFlow()
+
+    private val _afkCountdownSeconds = MutableStateFlow(0)
+    val afkCountdownSeconds: StateFlow<Int> = _afkCountdownSeconds.asStateFlow()
+
+    private val _lastActivityXpResult = MutableStateFlow<ActivityXpGrantResult?>(null)
+    val lastActivityXpResult: StateFlow<ActivityXpGrantResult?> = _lastActivityXpResult.asStateFlow()
+
+    private val _pvpState = MutableStateFlow(PvpMatchmakingStateSnapshot())
+    val pvpState: StateFlow<PvpMatchmakingStateSnapshot> = _pvpState.asStateFlow()
+
+    private val _pvpBusy = MutableStateFlow(false)
+    val pvpBusy: StateFlow<Boolean> = _pvpBusy.asStateFlow()
+
+    private val _pvpFeedback = MutableStateFlow<String?>(null)
+    val pvpFeedback: StateFlow<String?> = _pvpFeedback.asStateFlow()
+
+    private val _pvpMatchHistory = MutableStateFlow<List<PvpMatchHistoryEntry>>(emptyList())
+    val pvpMatchHistory: StateFlow<List<PvpMatchHistoryEntry>> = _pvpMatchHistory.asStateFlow()
+
+    private val _pvpResultsOverlayOpen = MutableStateFlow(false)
+    val pvpResultsOverlayOpen: StateFlow<Boolean> = _pvpResultsOverlayOpen.asStateFlow()
+
+    private val _pvpHistorySheetOpen = MutableStateFlow(false)
+    val pvpHistorySheetOpen: StateFlow<Boolean> = _pvpHistorySheetOpen.asStateFlow()
+
+    private var pvpPollingJob: Job? = null
+    private var activitySyncAccumSeconds: Float = 0f
 
     private val _unlockedLevelIds = MutableStateFlow(setOf(LevelRegistry.defaultLevel.config.id))
     val unlockedLevelIds: StateFlow<Set<String>> = _unlockedLevelIds.asStateFlow()
@@ -793,6 +834,18 @@ class GameViewModel(
             _multiplayerClientTick.value = _multiplayerClientTick.value + 1L
         }
 
+        val hasActiveInput = input.moveLeft || input.moveRight || input.jumpHeld || input.jumpJustPressed ||
+            input.fireHeld || input.fireJustPressed || input.abilityHeldMask != 0 || input.abilityJustPressedMask != 0
+        val dominantInputTag = when {
+            input.jumpJustPressed || input.jumpHeld -> "JUMP"
+            input.fireJustPressed || input.fireHeld -> "FIRE"
+            input.abilityJustPressedMask != 0 -> "AB_${input.abilityJustPressedMask}"
+            input.abilityHeldMask != 0 -> "ABH_${input.abilityHeldMask}"
+            input.moveLeft -> "LEFT"
+            input.moveRight -> "RIGHT"
+            else -> null
+        }
+
         val holdToJump = currentSettings.controls.jumpInputMode == JumpInputMode.HOLD
         if (multiplayerActive && _isSpectating.value && _roundResult.value == null) {
             syncSpectatorTargetTracking(deltaSeconds)
@@ -805,8 +858,26 @@ class GameViewModel(
             holdToJump = holdToJump
         )
 
+        activityTracker.recordFrameStep(
+            dtSeconds = deltaSeconds,
+            playerX = engine.dragonX,
+            isPaused = personalOverlayBlocking,
+            isSpectating = _isSpectating.value || engine.isSpectatingMode,
+            hasMovementOrActionInput = hasActiveInput,
+            inputKindTag = dominantInputTag
+        )
+        if (_afkWarningActive.value != activityTracker.afkWarningActive) {
+            _afkWarningActive.value = activityTracker.afkWarningActive
+        }
+        if (_afkCountdownSeconds.value != activityTracker.afkWarningRemainingSeconds) {
+            _afkCountdownSeconds.value = activityTracker.afkWarningRemainingSeconds
+        }
+
         stepEvents.clear()
         engine.drainEvents(stepEvents)
+        for (i in stepEvents.indices) {
+            activityTracker.recordGameplayEvent(stepEvents[i])
+        }
 
         var coinsDelta = 0
         var enemiesDelta = 0
@@ -976,6 +1047,17 @@ class GameViewModel(
             persistCurrentBundle()
         }
 
+        if (dtPlay > 0f && activityTracker.hasPendingContributionData()) {
+            activitySyncAccumSeconds += dtPlay
+            if (activitySyncAccumSeconds >= 15f) {
+                activitySyncAccumSeconds = 0f
+                submitCurrentActivityContributionAsync()
+            }
+        }
+        if (hadDefeat) {
+            submitCurrentActivityContributionAsync()
+        }
+
         val latest = engine.getHudSnapshot()
         if (latest != _hudState.value) {
             _hudState.value = latest
@@ -989,16 +1071,10 @@ class GameViewModel(
             val prevBest = currentMap[levelId] ?: 0
             val firstClear = prevBest == 0
             val activeCoopMatch = _coopCampaignState.value.activeMatch
-            val useRemoteCoopCompletion = activeCoopMatch != null &&
-                strictOnlineMode &&
-                SupabaseConfig.current().isConfigured &&
+            val useRemoteServerXp = SupabaseConfig.current().isConfigured &&
                 backendSyncCoordinator.sessionManager.current.isSignedIn
-            val eligibleForProgressionUpdate = if (useRemoteCoopCompletion) {
-                // In Stage 3 co-op, never grant client-side optimistic unlocks; server snapshot decides!
-                false
-            } else {
-                true
-            }
+            val useRemoteCoopCompletion = activeCoopMatch != null && strictOnlineMode && useRemoteServerXp
+            val eligibleForProgressionUpdate = !useRemoteCoopCompletion
 
             if (cleared.stars > prevBest && (!useRemoteCoopCompletion || (activeCoopMatch?.mySnapshot?.eligibleForUnlock == true))) {
                 _bestStarsByLevel.value = currentMap + (levelId to max(prevBest, cleared.stars))
@@ -1006,14 +1082,19 @@ class GameViewModel(
             if (eligibleForProgressionUpdate && nextLevelId != null && nextLevelId !in _unlockedLevelIds.value) {
                 _unlockedLevelIds.value = _unlockedLevelIds.value + nextLevelId
             }
-            val stageXp = PlayerXpCalculator.computeStageClearXp(
-                firstClear = firstClear,
-                starsEarned = cleared.stars,
-                bossDefeated = (levelId == "level-4" || levelId == "level-5"),
-                coinsCollected = cleared.coins,
-                serverRules = _remoteCatalogSnapshot.value.xpRules
-            )
-            grantLocalAccountXp(stageXp)
+            // Server-authoritative XP (Feature 40 & 41): never grant client-side XP when server backend is active
+            if (useRemoteServerXp) {
+                submitCurrentActivityContributionAsync()
+            } else if (!strictOnlineMode) {
+                val stageXp = PlayerXpCalculator.computeStageClearXp(
+                    firstClear = firstClear,
+                    starsEarned = cleared.stars,
+                    bossDefeated = (levelId == "level-4" || levelId == "level-5"),
+                    coinsCollected = cleared.coins,
+                    serverRules = _remoteCatalogSnapshot.value.xpRules
+                )
+                grantLocalAccountXp(stageXp)
+            }
             grantLocalPassXp(if (firstClear) 75 else 35)
             userModifiedStarsOrLevels = true
             persistCurrentBundle()
@@ -1083,6 +1164,7 @@ class GameViewModel(
     fun release() {
         clearHeldInputs()
         onCleanupMatchVoiceSession()
+        pvpPollingJob?.cancel()
         connectivityChecker.stopMonitoring()
         networkObserverJob?.cancel()
         otpCooldownJob?.cancel()
@@ -1443,8 +1525,11 @@ class GameViewModel(
         clearHeldInputs()
         _isPaused.value = false
         _teamPanelExpanded.value = false
+        _pvpFeedback.value = null
         _screenMode.value = GameScreenMode.RANDOM_PLAY_ENTRY
         triggerUiFeedback()
+        refreshPvpMatchmakingState()
+        refreshPvpMatchHistory()
     }
 
     fun closeRandomPlayEntry() {
@@ -1882,6 +1967,10 @@ class GameViewModel(
     }
 
     fun isTeamVoiceEligibleForCurrentMode(): Boolean {
+        val activePvp = _pvpState.value.activeMatch
+        if (activePvp != null && (activePvp.status == PvpMatchStatus.ACTIVE || activePvp.status == PvpMatchStatus.CONFIRMING)) {
+            return activePvp.teamMode == TeamMode.DUO || activePvp.teamMode == TeamMode.SQUAD
+        }
         val activeMatchMode = _coopCampaignState.value.activeMatch?.teamMode
             ?: _matchLifecycleState.value?.teamMode
         val effective = activeMatchMode?.trim()?.uppercase()
@@ -1891,11 +1980,15 @@ class GameViewModel(
     }
 
     fun syncTeamVoiceRoomIfEligible() {
+        val activePvp = _pvpState.value.activeMatch
+            ?.takeIf { it.status == PvpMatchStatus.ACTIVE || it.status == PvpMatchStatus.CONFIRMING }
         val activeMatch = _coopCampaignState.value.activeMatch
         val lifecycle = _matchLifecycleState.value
         val matchId = activeMatch?.matchId ?: lifecycle?.matchId
+        val pvpMatchId = activePvp?.matchId
         val teamId = _teamState.value.teamId ?: activeMatch?.teamId ?: lifecycle?.teamId
-        val mode = activeMatch?.teamMode
+        val mode = activePvp?.teamMode?.name
+            ?: activeMatch?.teamMode
             ?: lifecycle?.teamMode
             ?: _teamState.value.teamMode.takeIf { !teamId.isNullOrBlank() }
             ?: _teamMode.value.name
@@ -1904,7 +1997,7 @@ class GameViewModel(
             onCleanupMatchVoiceSession()
             return
         }
-        if (teamId.isNullOrBlank() && matchId.isNullOrBlank()) return
+        if (teamId.isNullOrBlank() && matchId.isNullOrBlank() && pvpMatchId.isNullOrBlank()) return
         if (!backendSyncCoordinator.sessionManager.current.isSignedIn) return
 
         val myUserId = currentLocalMatchUserId()
@@ -1912,12 +2005,230 @@ class GameViewModel(
         vmScope.launch {
             teamVoiceManager.joinOrSyncVoiceRoom(
                 teamMode = cleanMode,
-                matchId = matchId,
-                teamId = teamId,
+                matchId = if (pvpMatchId != null) null else matchId,
+                teamId = if (pvpMatchId != null) null else teamId,
                 myUserId = myUserId,
                 preferredMicEnabled = _voicePreferredMicEnabled.value,
-                hasRecordPermission = hasMicPerm
+                hasRecordPermission = hasMicPerm,
+                pvpMatchId = pvpMatchId
             )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 5: Activity XP & PvP Matchmaking Actions (Features 40-47)
+    // -------------------------------------------------------------------------
+
+    fun submitCurrentActivityContributionAsync(isLosingTeam: Boolean = false) {
+        if (activityTracker.sessionKey.isBlank()) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        if (strictOnlineMode && !connectivityChecker.isNetworkAvailableNow()) return
+
+        val payload = activityTracker.buildPayload(
+            isSpectator = _isSpectating.value || engine.isSpectatingMode,
+            isLosingTeam = isLosingTeam
+        )
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.submitGameplayContribution(payload)) {
+                is BackendResult.Success -> {
+                    _lastActivityXpResult.value = res.data
+                    val xp = res.data.playerXp
+                    val cur = _profileStats.value
+                    val curTotal = PlayerXpCalculator.cumulativeXpToReachLevel(cur.accountLevel) + cur.currentXp
+                    if (xp.totalXp >= curTotal) {
+                        _profileStats.value = cur.copy(
+                            accountLevel = xp.accountLevel,
+                            currentXp = xp.currentLevelXp,
+                            nextLevelXp = xp.xpToNextLevel.coerceAtLeast(1)
+                        )
+                        persistCurrentBundle()
+                    }
+                    if (res.data.isAfkIneligible) {
+                        _pvpFeedback.value = "Inactivity detected: session XP/rewards withheld."
+                    }
+                }
+                is BackendResult.Error -> Unit
+            }
+        }
+    }
+
+    fun refreshPvpMatchmakingState() {
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        if (strictOnlineMode && !connectivityChecker.isNetworkAvailableNow()) return
+        vmScope.launch {
+            when (val cfgRes = backendSyncCoordinator.fetchProgressionSummary()) {
+                is BackendResult.Success -> {
+                    _stage5Config.value = cfgRes.data
+                    activityTracker.updateThresholds(cfgRes.data.afkWarningSeconds, cfgRes.data.afkThresholdSeconds)
+                }
+                is BackendResult.Error -> Unit
+            }
+            when (val res = backendSyncCoordinator.fetchPvpState()) {
+                is BackendResult.Success -> applyPvpStateSnapshot(res.data)
+                is BackendResult.Error -> Unit
+            }
+        }
+    }
+
+    fun enterPvpQueue(modeOverride: TeamMode? = null) {
+        if (!requireStrictOnlineForGameplayAction("enter PvP matchmaking queue")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            _pvpFeedback.value = "Sign in to play Random Play PvP."
+            return
+        }
+        val targetMode = modeOverride ?: _teamMode.value
+        val curTeam = _teamState.value
+        if (!curTeam.teamId.isNullOrBlank()) {
+            if (targetMode == TeamMode.SOLO && curTeam.members.size > 1) {
+                _pvpFeedback.value = "Leave or reduce your party to queue 1v1 SOLO PvP."
+                return
+            }
+            if (curTeam.members.size > 1 && !isCurrentPlayerTeamLeader()) {
+                _pvpFeedback.value = "Only the Team Leader can queue the party."
+                return
+            }
+            if (curTeam.members.size > targetMode.maxCapacity) {
+                _pvpFeedback.value = "Party exceeds ${targetMode.label} PvP limit (${targetMode.maxCapacity})."
+                return
+            }
+        }
+        _pvpBusy.value = true
+        _pvpFeedback.value = null
+        // Use real measured ping when available; pass null cleanly if gameplay server endpoint is not active
+        val realMeasuredLatency = networkConnectionManager.state.value.latencyMs
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.enterPvpQueue(targetMode, realMeasuredLatency)) {
+                is BackendResult.Success -> {
+                    applyPvpStateSnapshot(res.data)
+                    startPvpPollingIfNeeded(targetMode)
+                }
+                is BackendResult.Error -> {
+                    _pvpFeedback.value = res.message
+                }
+            }
+            _pvpBusy.value = false
+        }
+    }
+
+    fun cancelPvpQueue() {
+        if (_pvpBusy.value) return
+        pvpPollingJob?.cancel()
+        _pvpBusy.value = true
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.cancelPvpQueue()) {
+                is BackendResult.Success -> {
+                    applyPvpStateSnapshot(res.data)
+                    _pvpFeedback.value = "Matchmaking queue cancelled."
+                }
+                is BackendResult.Error -> {
+                    _pvpFeedback.value = res.message
+                }
+            }
+            _pvpBusy.value = false
+        }
+    }
+
+    fun confirmPvpMatch(matchId: String) {
+        respondPvpConfirmation(matchId, accept = true)
+    }
+
+    fun declinePvpMatch(matchId: String) {
+        respondPvpConfirmation(matchId, accept = false)
+    }
+
+    private fun respondPvpConfirmation(matchId: String, accept: Boolean) {
+        if (_pvpBusy.value) return
+        _pvpBusy.value = true
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.respondPvpMatchConfirmation(matchId, accept)) {
+                is BackendResult.Success -> {
+                    applyPvpStateSnapshot(res.data)
+                    if (!accept) {
+                        _pvpFeedback.value = "Match confirmation declined."
+                    }
+                }
+                is BackendResult.Error -> {
+                    _pvpFeedback.value = res.message
+                }
+            }
+            _pvpBusy.value = false
+        }
+    }
+
+    fun refreshPvpMatchHistory() {
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.fetchPvpMatchHistory()) {
+                is BackendResult.Success -> _pvpMatchHistory.value = res.data
+                is BackendResult.Error -> Unit
+            }
+        }
+    }
+
+    fun openPvpHistorySheet() {
+        _pvpHistorySheetOpen.value = true
+        refreshPvpMatchHistory()
+    }
+
+    fun closePvpHistorySheet() {
+        _pvpHistorySheetOpen.value = false
+    }
+
+    fun openPvpResultsOverlay() {
+        _pvpResultsOverlayOpen.value = true
+    }
+
+    fun closePvpResultsOverlay() {
+        _pvpResultsOverlayOpen.value = false
+    }
+
+    fun clearPvpFeedback() {
+        _pvpFeedback.value = null
+    }
+
+    private fun applyPvpStateSnapshot(snap: PvpMatchmakingStateSnapshot) {
+        _pvpState.value = snap
+        val active = snap.activeMatch
+        if (active != null) {
+            if (active.status == PvpMatchStatus.ACTIVE) {
+                pvpPollingJob?.cancel()
+                if (active.teamMode == TeamMode.DUO || active.teamMode == TeamMode.SQUAD) {
+                    syncTeamVoiceRoomIfEligible()
+                }
+                val endpoint = MultiplayerEndpointConfig.current()
+                if (endpoint == null || !endpoint.isValidWebSocketUrl) {
+                    _pvpFeedback.value =
+                        "PvP match ${active.matchId.take(8)} (${active.teamMode.label}) confirmed! " +
+                            "Dedicated authoritative PvP game server is not connected yet to launch live PvP combat."
+                }
+            } else if (active.status == PvpMatchStatus.COMPLETED) {
+                pvpPollingJob?.cancel()
+                _pvpResultsOverlayOpen.value = true
+                refreshPvpMatchHistory()
+            } else if (active.status == PvpMatchStatus.CANCELLED) {
+                _pvpFeedback.value = "Match cancelled before start."
+            }
+        } else if (snap.queueTicket?.status == PvpQueueStatus.EXPIRED ||
+            snap.queueTicket?.status == PvpQueueStatus.CANCELLED
+        ) {
+            pvpPollingJob?.cancel()
+        }
+    }
+
+    private fun startPvpPollingIfNeeded(mode: TeamMode) {
+        pvpPollingJob?.cancel()
+        pvpPollingJob = vmScope.launch {
+            while (true) {
+                val cur = _pvpState.value
+                val stillWaiting = cur.isQueued || cur.isConfirmingMatch
+                if (!stillWaiting) break
+                delay(2000L)
+                if (!backendSyncCoordinator.sessionManager.current.isSignedIn) break
+                when (val res = backendSyncCoordinator.pollPvpMatchmaking(mode)) {
+                    is BackendResult.Success -> applyPvpStateSnapshot(res.data)
+                    is BackendResult.Error -> break
+                }
+            }
         }
     }
 
@@ -1949,22 +2260,31 @@ class GameViewModel(
         _voicePermissionFeedback.value = null
         _voicePreferredMicEnabled.value = targetOn
         val activeRoom = teamVoiceManager.roomSnapshot.value
+        val activePvp = _pvpState.value.activeMatch
+            ?.takeIf { it.status == PvpMatchStatus.ACTIVE || it.status == PvpMatchStatus.CONFIRMING }
         val activeMatch = _coopCampaignState.value.activeMatch
         val lifecycle = _matchLifecycleState.value
         val matchId = activeMatch?.matchId ?: lifecycle?.matchId
+        val pvpMatchId = activePvp?.matchId
         val teamId = _teamState.value.teamId ?: activeMatch?.teamId ?: lifecycle?.teamId
         vmScope.launch {
-            if (activeRoom == null && (!matchId.isNullOrBlank() || !teamId.isNullOrBlank()) &&
+            if (activeRoom == null &&
+                (!matchId.isNullOrBlank() || !teamId.isNullOrBlank() || !pvpMatchId.isNullOrBlank()) &&
                 backendSyncCoordinator.sessionManager.current.isSignedIn
             ) {
-                val mode = activeMatch?.teamMode ?: lifecycle?.teamMode ?: _teamMode.value.name
+                val mode = activePvp?.teamMode?.name
+                    ?: activeMatch?.teamMode
+                    ?: lifecycle?.teamMode
+                    ?: _teamState.value.teamMode.takeIf { !teamId.isNullOrBlank() }
+                    ?: _teamMode.value.name
                 teamVoiceManager.joinOrSyncVoiceRoom(
                     teamMode = mode,
-                    matchId = matchId,
-                    teamId = teamId,
+                    matchId = if (pvpMatchId != null) null else matchId,
+                    teamId = if (pvpMatchId != null) null else teamId,
                     myUserId = currentLocalMatchUserId(),
                     preferredMicEnabled = targetOn,
-                    hasRecordPermission = hasRecordPermission
+                    hasRecordPermission = hasRecordPermission,
+                    pvpMatchId = pvpMatchId
                 )
             } else {
                 teamVoiceManager.updateMicState(
@@ -3945,6 +4265,32 @@ class GameViewModel(
         if (_isMultiplayerMatchActive.value) {
             engine.configureMaxHearts(computeServerValidatedMaxHearts())
         }
+        val activeCoopId = _coopCampaignState.value.activeMatch?.matchId
+        val activePvpId = _pvpState.value.activeMatch
+            ?.takeIf { it.status == PvpMatchStatus.ACTIVE }
+            ?.matchId
+        val stage5Mode = when {
+            activePvpId != null -> Stage5ModeKind.PVP
+            activeCoopId != null -> Stage5ModeKind.COOP
+            else -> Stage5ModeKind.CAMPAIGN
+        }
+        val cfg = _stage5Config.value
+        activitySyncAccumSeconds = 0f
+        activityTracker.beginSession(
+            sessionKey = activePvpId?.let { "pvp_$it" }
+                ?: activeCoopId?.let { "coop_$it" }
+                ?: "run_${UUID.randomUUID()}",
+            modeKind = stage5Mode,
+            levelId = engine.currentLevel.config.id,
+            pvpMatchId = activePvpId,
+            campaignMatchId = activeCoopId,
+            spawnX = engine.spawnX,
+            warningSeconds = cfg.afkWarningSeconds,
+            thresholdSeconds = cfg.afkThresholdSeconds
+        )
+        _afkWarningActive.value = false
+        _afkCountdownSeconds.value = 0
+
         _isPaused.value = false
         _settingsOpen.value = false
         _hudEditorOpen.value = false
@@ -4011,6 +4357,12 @@ class GameViewModel(
 
     fun goHome(clearRecoveryRecord: Boolean = true) {
         levelLoadJob?.cancel()
+        if (activityTracker.hasPendingContributionData()) {
+            submitCurrentActivityContributionAsync()
+        }
+        activityTracker.clear()
+        _afkWarningActive.value = false
+        _afkCountdownSeconds.value = 0
         networkConnectionManager.onGameplaySessionEnded()
         if (clearRecoveryRecord) {
             activeMatchRecoveryStore.markExplicitLeaveAndClear()
@@ -4068,6 +4420,18 @@ class GameViewModel(
         if (_isMultiplayerMatchActive.value) return
         engine.resetLevel()
         runHadDeath = false
+        val cfg = _stage5Config.value
+        activitySyncAccumSeconds = 0f
+        activityTracker.beginSession(
+            sessionKey = "run_${UUID.randomUUID()}",
+            modeKind = Stage5ModeKind.CAMPAIGN,
+            levelId = engine.currentLevel.config.id,
+            spawnX = engine.spawnX,
+            warningSeconds = cfg.afkWarningSeconds,
+            thresholdSeconds = cfg.afkThresholdSeconds
+        )
+        _afkWarningActive.value = false
+        _afkCountdownSeconds.value = 0
         clearHeldInputs()
         _isPaused.value = false
         _settingsOpen.value = false

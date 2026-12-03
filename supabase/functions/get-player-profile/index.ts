@@ -102,15 +102,16 @@ async function buildOtherPlayerProfileResponse(
   const low = viewerUserId < targetUserId ? viewerUserId : targetUserId;
   const high = viewerUserId < targetUserId ? targetUserId : viewerUserId;
 
-  const [profileRes, xpRes, progRes, equipRes, friendshipRes, pendingRes, likedRes] = await Promise.all([
+  const [profileRes, xpRes, progRes, levelStarsRes, equipRes, friendshipRes, pendingRes, likedRes] = await Promise.all([
     service
       .from("profiles")
       .select("id, player_uid, username, avatar_id, frame_id, title_id, bio, likes_count, is_banned")
       .eq("id", targetUserId)
       .maybeSingle(),
-    service.from("player_xp").select("current_level, total_xp").eq("user_id", targetUserId).maybeSingle(),
-    service.from("player_progress").select("total_level_clears, highest_unlocked_level, total_stars").eq("user_id", targetUserId).maybeSingle(),
-    service.from("player_equipment").select("equipped_character_id, equipped_cosmetic_id").eq("user_id", targetUserId).maybeSingle(),
+    service.from("player_xp").select("account_level, total_xp").eq("user_id", targetUserId).maybeSingle(),
+    service.from("player_progress").select("total_clears, highest_unlocked_level").eq("user_id", targetUserId).maybeSingle(),
+    service.from("player_level_progress").select("best_stars").eq("user_id", targetUserId),
+    service.from("player_equipment").select("equipped_character_id, equipped_cosmetic_ids").eq("user_id", targetUserId).maybeSingle(),
     service.from("friendships").select("id").eq("user_low_id", low).eq("user_high_id", high).maybeSingle(),
     service
       .from("friend_requests")
@@ -126,6 +127,15 @@ async function buildOtherPlayerProfileResponse(
   }
 
   const p = profileRes.data;
+  const totalStars = (levelStarsRes.data ?? []).reduce(
+    (acc, row) => acc + Number((row as { best_stars?: number | null }).best_stars ?? 0),
+    0,
+  );
+  const cosmeticIds = equipRes.data?.equipped_cosmetic_ids;
+  const equippedCosmeticId = Array.isArray(cosmeticIds) && cosmeticIds.length > 0
+    ? String(cosmeticIds[0])
+    : null;
+
   return jsonResponse({
     player_profile: {
       user_id: String(p.id),
@@ -135,13 +145,13 @@ async function buildOtherPlayerProfileResponse(
       frame_id: String(p.frame_id ?? "frame_obsidian_gold"),
       title_id: String(p.title_id ?? "title_ember_hatchling"),
       bio: String(p.bio ?? ""),
-      account_level: Number(xpRes.data?.current_level ?? 1),
+      account_level: Number(xpRes.data?.account_level ?? 1),
       total_xp: Number(xpRes.data?.total_xp ?? 0),
-      total_level_clears: Number(progRes.data?.total_level_clears ?? 0),
+      total_level_clears: Number(progRes.data?.total_clears ?? 0),
       highest_unlocked_level: Number(progRes.data?.highest_unlocked_level ?? 1),
-      total_stars: Number(progRes.data?.total_stars ?? 0),
+      total_stars: totalStars,
       equipped_character_id: String(equipRes.data?.equipped_character_id ?? "char_red_dragon"),
-      equipped_cosmetic_id: equipRes.data?.equipped_cosmetic_id ?? null,
+      equipped_cosmetic_id: equippedCosmeticId,
       likes_count: Number(p.likes_count ?? 0),
       liked_by_me: Boolean(likedRes.data),
       is_friend: Boolean(friendshipRes.data),

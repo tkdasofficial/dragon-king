@@ -101,3 +101,9 @@ verify_jwt = true
 
 [functions.voice-signaling]
 verify_jwt = true
+
+[functions.activity-progression]
+verify_jwt = true
+
+[functions.pvp-matchmaking]
+verify_jwt = true

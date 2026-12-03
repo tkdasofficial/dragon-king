@@ -164,7 +164,7 @@ async function loadCoopState(
         memberIds.length > 0
           ? service
               .from("player_xp")
-              .select("user_id, current_level")
+              .select("user_id, account_level")
               .in("user_id", memberIds)
           : Promise.resolve({ data: [] }),
         fetchHighestUnlockedMap(service, memberIds),
@@ -173,7 +173,7 @@ async function loadCoopState(
       const profMap = new Map<string, Record<string, unknown>>();
       for (const p of profilesRes.data ?? []) profMap.set(String(p.id), p);
       const xpMap = new Map<string, number>();
-      for (const x of xpRes.data ?? []) xpMap.set(String(x.user_id), Number(x.current_level ?? 1));
+      for (const x of xpRes.data ?? []) xpMap.set(String(x.user_id), Number(x.account_level ?? 1));
 
       const members = (membersRes.data ?? []).map((m) => {
         const uid = String(m.user_id);

@@ -35,13 +35,13 @@ async function fetchProfileMap(
       .in("id", uniqueIds),
     service
       .from("player_xp")
-      .select("user_id, current_level")
+      .select("user_id, account_level")
       .in("user_id", uniqueIds),
   ]);
 
   const lvlMap = new Map<string, number>();
   for (const row of xpRes.data ?? []) {
-    lvlMap.set(String(row.user_id), Number(row.current_level ?? 1));
+    lvlMap.set(String(row.user_id), Number(row.account_level ?? 1));
   }
 
   for (const p of profilesRes.data ?? []) {

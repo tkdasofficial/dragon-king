@@ -160,6 +160,9 @@ Deno.serve(async (req) => {
   }
 
   if (action === "ENSURE_VOICE_ROOM") {
+    const pvpMatchId = typeof body.pvp_match_id === "string" && UUID_REGEX.test(body.pvp_match_id.trim())
+      ? body.pvp_match_id.trim()
+      : null;
     const matchId = typeof body.match_id === "string" && UUID_REGEX.test(body.match_id.trim())
       ? body.match_id.trim()
       : null;
@@ -168,12 +171,18 @@ Deno.serve(async (req) => {
       : null;
     const micEnabled = Boolean(body.mic_enabled ?? false);
 
-    const { data: rpcRes, error: rpcErr } = await service.rpc("fn_voice_ensure_room", {
-      p_user_id: user.id,
-      p_match_id: matchId,
-      p_team_id: teamId,
-      p_mic_enabled: micEnabled,
-    });
+    const { data: rpcRes, error: rpcErr } = pvpMatchId
+      ? await service.rpc("fn_voice_ensure_pvp_room", {
+          p_user_id: user.id,
+          p_pvp_match_id: pvpMatchId,
+          p_mic_enabled: micEnabled,
+        })
+      : await service.rpc("fn_voice_ensure_room", {
+          p_user_id: user.id,
+          p_match_id: matchId,
+          p_team_id: teamId,
+          p_mic_enabled: micEnabled,
+        });
     if (rpcErr) return errorResponse("VOICE_ERROR", rpcErr.message, 500);
     if (!rpcRes?.ok) {
       const code = String(rpcRes?.code ?? "VOICE_ROOM_FAILED");

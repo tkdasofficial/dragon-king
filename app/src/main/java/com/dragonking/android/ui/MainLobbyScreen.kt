@@ -115,6 +115,7 @@ fun MainLobbyOverlay(
     soundEnabled: Boolean,
     playerName: String = "",
     accountLevel: Int = 1,
+    accountXpProgress: Float = 0f,
     walletCoins: Int = 0,
     walletGems: Int = 0,
     unreadMailCount: Int = 0,
@@ -292,6 +293,7 @@ fun MainLobbyOverlay(
                 barHeight = topBarHeight,
                 playerName = playerName,
                 accountLevel = accountLevel,
+                accountXpProgress = accountXpProgress,
                 walletCoins = walletCoins,
                 walletGems = walletGems,
                 unreadMailCount = unreadMailCount,
@@ -784,6 +786,7 @@ private fun LobbyTopBar(
     barHeight: Dp,
     playerName: String,
     accountLevel: Int,
+    accountXpProgress: Float,
     walletCoins: Int,
     walletGems: Int,
     unreadMailCount: Int,
@@ -811,6 +814,7 @@ private fun LobbyTopBar(
             LobbyProfilePanel(
                 playerName = playerName,
                 accountLevel = accountLevel,
+                accountXpProgress = accountXpProgress,
                 onClick = onProfileClick
             )
 
@@ -866,6 +870,7 @@ private fun LobbyTopBar(
 private fun LobbyProfilePanel(
     playerName: String,
     accountLevel: Int,
+    accountXpProgress: Float,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -965,6 +970,13 @@ private fun LobbyProfilePanel(
                         softWrap = false
                     )
                 }
+                MinecraftXpBar(
+                    progress = accountXpProgress,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .testTag("lobby_account_xp_bar")
+                )
             }
         }
     }

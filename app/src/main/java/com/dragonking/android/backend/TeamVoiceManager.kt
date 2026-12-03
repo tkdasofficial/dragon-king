@@ -540,7 +540,8 @@ class TeamVoiceManager(
         teamId: String?,
         myUserId: String,
         preferredMicEnabled: Boolean,
-        hasRecordPermission: Boolean
+        hasRecordPermission: Boolean,
+        pvpMatchId: String? = null
     ): Boolean {
         val cleanMode = teamMode.trim().uppercase()
         if (cleanMode != "DUO" && cleanMode != "SQUAD") {
@@ -554,7 +555,8 @@ class TeamVoiceManager(
         val res = backendSyncCoordinator.ensureVoiceRoom(
             matchId = matchId,
             teamId = teamId,
-            micEnabled = effectiveMic
+            micEnabled = effectiveMic,
+            pvpMatchId = pvpMatchId
         )
         return when (res) {
             is BackendResult.Success -> {

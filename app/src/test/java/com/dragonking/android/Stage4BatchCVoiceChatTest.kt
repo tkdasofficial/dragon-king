@@ -259,7 +259,7 @@ class Stage4BatchCVoiceChatTest {
             val action = body.optString("action")
             return when (fnName) {
                 "voice-signaling" -> handleVoice(action, body, callerId)
-                "team-world-requests" -> handleWorldRequests(action)
+                "team-world-requests" -> handleWorldRequests(action, body)
                 "match-lifecycle" -> when (action) {
                     "EXPLICIT_LEAVE", "LEAVE_MATCH" -> {
                         leaveMatchCalls++
@@ -275,7 +275,13 @@ class Stage4BatchCVoiceChatTest {
             }
         }
 
-        private fun handleWorldRequests(action: String): Pair<Int, JSONObject> {
+        private fun handleWorldRequests(action: String, body: JSONObject): Pair<Int, JSONObject> {
+            if (action == "SET_TEAM_MODE") {
+                val requested = body.optString("team_mode", roomScope).trim().uppercase()
+                if (requested in listOf("SOLO", "DUO", "SQUAD")) {
+                    roomScope = requested
+                }
+            }
             val emptyTeam = JSONObject()
                 .put("team_id", JSONObject.NULL)
                 .put("team_mode", "SOLO")
@@ -618,40 +624,43 @@ class Stage4BatchCVoiceChatTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val server = FakeBatchCVoiceServer().apply { roomScope = "SOLO" }
         val (vm, _, transport) = createViewModel(dispatcher, server)
+        try {
+            // Default mode is SOLO -> voice is excluded
+            assertFalse(vm.isTeamVoiceEligibleForCurrentMode())
+            vm.toggleTeamVoiceMic(hasRecordPermission = true)
+            runCurrent()
+            assertFalse(vm.voicePreferredMicEnabled.value)
+            assertNull(vm.voiceRoomSnapshot.value)
+            assertEquals(0, server.ensureRoomCalls)
 
-        // Default mode is SOLO -> voice is excluded
-        assertFalse(vm.isTeamVoiceEligibleForCurrentMode())
-        vm.toggleTeamVoiceMic(hasRecordPermission = true)
-        runCurrent()
-        assertFalse(vm.voicePreferredMicEnabled.value)
-        assertNull(vm.voiceRoomSnapshot.value)
-        assertEquals(0, server.ensureRoomCalls)
+            // Switching to DUO and forming a Duo team enables Lobby/Match voice; switching back to SOLO cleans up cleanly
+            server.roomScope = "DUO"
+            vm.selectTeamMode(TeamMode.DUO)
+            vm.createWorldRequest()
+            runCurrent()
+            assertTrue(vm.isTeamVoiceEligibleForCurrentMode())
+            vm.toggleTeamVoiceMic(hasRecordPermission = true)
+            runCurrent()
+            assertTrue(vm.voicePreferredMicEnabled.value)
+            assertNotNull(vm.voiceRoomSnapshot.value)
+            assertTrue(transport.initialized)
 
-        // Switching to DUO and forming a Duo team enables Lobby/Match voice; switching back to SOLO cleans up cleanly
-        server.roomScope = "DUO"
-        vm.selectTeamMode(TeamMode.DUO)
-        vm.createWorldRequest()
-        runCurrent()
-        assertTrue(vm.isTeamVoiceEligibleForCurrentMode())
-        vm.toggleTeamVoiceMic(hasRecordPermission = true)
-        runCurrent()
-        assertTrue(vm.voicePreferredMicEnabled.value)
-        assertNotNull(vm.voiceRoomSnapshot.value)
-        assertTrue(transport.initialized)
+            vm.selectTeamMode(TeamMode.SOLO)
+            runCurrent()
+            assertFalse(vm.isTeamVoiceEligibleForCurrentMode())
+            assertNull(vm.voiceRoomSnapshot.value)
+            assertEquals(VoiceConnectionStatus.DISCONNECTED, vm.voiceConnectionStatus.value)
+            assertTrue(transport.shutdownCount >= 1)
 
-        vm.selectTeamMode(TeamMode.SOLO)
-        runCurrent()
-        assertFalse(vm.isTeamVoiceEligibleForCurrentMode())
-        assertNull(vm.voiceRoomSnapshot.value)
-        assertEquals(VoiceConnectionStatus.DISCONNECTED, vm.voiceConnectionStatus.value)
-        assertTrue(transport.shutdownCount >= 1)
-
-        // Non-team outsider is strictly rejected with VOICE_TEAM_ISOLATION_VIOLATION
-        val outsiderCoord = createCoordinator(server, dispatcher, OUTSIDER_UID)
-        val outsiderRes = outsiderCoord.ensureVoiceRoom(MATCH_ID, TEAM_ID, micEnabled = true)
-        assertTrue(outsiderRes is BackendResult.Error)
-        assertEquals("VOICE_TEAM_ISOLATION_VIOLATION", (outsiderRes as BackendResult.Error).code)
-        vm.release()
+            // Non-team outsider is strictly rejected with VOICE_TEAM_ISOLATION_VIOLATION on an active DUO room
+            server.roomScope = "DUO"
+            val outsiderCoord = createCoordinator(server, dispatcher, OUTSIDER_UID)
+            val outsiderRes = outsiderCoord.ensureVoiceRoom(MATCH_ID, TEAM_ID, micEnabled = true)
+            assertTrue(outsiderRes is BackendResult.Error)
+            assertEquals("VOICE_TEAM_ISOLATION_VIOLATION", (outsiderRes as BackendResult.Error).code)
+        } finally {
+            vm.release()
+        }
     }
 
     @Test

@@ -149,6 +149,8 @@ FUNCTIONS=(
   "campaign-coop"
   "match-lifecycle"
   "voice-signaling"
+  "activity-progression"
+  "pvp-matchmaking"
 )
 
 for fn in "${FUNCTIONS[@]}"; do

@@ -17,6 +17,7 @@ import com.dragonking.android.progression.localdb.PlayerLocalDao
 import com.dragonking.android.settings.GameSettings
 import com.dragonking.android.settings.HudElementId
 import com.dragonking.android.ui.PlayerProfileStats
+import com.dragonking.android.ui.TeamMode
 import com.dragonking.android.world.LevelRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -806,7 +807,8 @@ class BackendSyncCoordinator(
     suspend fun ensureVoiceRoom(
         matchId: String? = null,
         teamId: String? = null,
-        micEnabled: Boolean = false
+        micEnabled: Boolean = false,
+        pvpMatchId: String? = null
     ): BackendResult<VoiceRoomSnapshot> {
         val body = JSONObject()
             .put("action", "ENSURE_VOICE_ROOM")
@@ -814,6 +816,7 @@ class BackendSyncCoordinator(
             .apply {
                 if (!matchId.isNullOrBlank()) put("match_id", matchId.trim())
                 if (!teamId.isNullOrBlank()) put("team_id", teamId.trim())
+                if (!pvpMatchId.isNullOrBlank()) put("pvp_match_id", pvpMatchId.trim())
             }
         return when (val res = client.invokeFunction("voice-signaling", body)) {
             is BackendResult.Success -> {
@@ -922,6 +925,112 @@ class BackendSyncCoordinator(
             .put("room_id", roomId.trim())
         return when (val res = client.invokeFunction("voice-signaling", body)) {
             is BackendResult.Success -> BackendResult.Success(res.data.optBoolean("ok", true))
+            is BackendResult.Error -> res
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 5: PvP Matchmaking & Activity-Based Progression (Features 40-47)
+    // -------------------------------------------------------------------------
+
+    suspend fun fetchProgressionSummary(): BackendResult<Stage5ProgressionConfig> {
+        val body = JSONObject().put("action", "FETCH_PROGRESSION_SUMMARY")
+        return when (val res = client.invokeFunction("activity-progression", body)) {
+            is BackendResult.Success -> BackendResult.Success(
+                Stage5BackendParsers.parseProgressionConfig(res.data.optJSONObject("progression_config"))
+            )
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun submitGameplayContribution(
+        payload: ActivityContributionPayload
+    ): BackendResult<ActivityXpGrantResult> {
+        val body = payload.toJson().put("action", "SUBMIT_GAMEPLAY_CONTRIBUTION")
+        return when (val res = client.invokeFunction("activity-progression", body)) {
+            is BackendResult.Success -> {
+                val parsed = Stage5BackendParsers.parseActivityXpGrantResult(res.data)
+                if (parsed != null) BackendResult.Success(parsed)
+                else BackendResult.Error("INVALID_ACTIVITY_XP", "Malformed activity XP payload", 502)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun fetchPvpState(): BackendResult<PvpMatchmakingStateSnapshot> {
+        val body = JSONObject().put("action", "FETCH_PVP_STATE")
+        return when (val res = client.invokeFunction("pvp-matchmaking", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage5BackendParsers.parsePvpMatchmakingState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun enterPvpQueue(
+        teamMode: TeamMode,
+        measuredLatencyMs: Long?
+    ): BackendResult<PvpMatchmakingStateSnapshot> {
+        val body = JSONObject()
+            .put("action", "ENTER_QUEUE")
+            .put("team_mode", teamMode.name)
+            .apply {
+                if (measuredLatencyMs != null && measuredLatencyMs >= 0L) {
+                    put("measured_latency_ms", measuredLatencyMs.toInt())
+                }
+            }
+        return when (val res = client.invokeFunction("pvp-matchmaking", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage5BackendParsers.parsePvpMatchmakingState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun pollPvpMatchmaking(
+        teamMode: TeamMode
+    ): BackendResult<PvpMatchmakingStateSnapshot> {
+        val body = JSONObject()
+            .put("action", "POLL_QUEUE_AND_MATCH")
+            .put("team_mode", teamMode.name)
+        return when (val res = client.invokeFunction("pvp-matchmaking", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage5BackendParsers.parsePvpMatchmakingState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun cancelPvpQueue(): BackendResult<PvpMatchmakingStateSnapshot> {
+        val body = JSONObject().put("action", "CANCEL_QUEUE")
+        return when (val res = client.invokeFunction("pvp-matchmaking", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage5BackendParsers.parsePvpMatchmakingState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun respondPvpMatchConfirmation(
+        matchId: String,
+        accept: Boolean
+    ): BackendResult<PvpMatchmakingStateSnapshot> {
+        val body = JSONObject()
+            .put("action", if (accept) "CONFIRM_MATCH" else "DECLINE_MATCH")
+            .put("match_id", matchId.trim())
+            .put("accept", accept)
+        return when (val res = client.invokeFunction("pvp-matchmaking", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage5BackendParsers.parsePvpMatchmakingState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun attemptPvpLateJoin(matchId: String): BackendResult<Boolean> {
+        val body = JSONObject()
+            .put("action", "ATTEMPT_LATE_JOIN")
+            .put("match_id", matchId.trim())
+        return when (val res = client.invokeFunction("pvp-matchmaking", body)) {
+            is BackendResult.Success -> BackendResult.Success(false)
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun fetchPvpMatchHistory(): BackendResult<List<PvpMatchHistoryEntry>> {
+        val body = JSONObject().put("action", "FETCH_MATCH_HISTORY")
+        return when (val res = client.invokeFunction("pvp-matchmaking", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage5BackendParsers.parsePvpHistory(res.data))
             is BackendResult.Error -> res
         }
     }

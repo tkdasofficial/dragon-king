@@ -159,6 +159,16 @@ fun GameScreen(
     val voiceConnectionStatus by gameViewModel.voiceConnectionStatus.collectAsState()
     val voiceSpeakingUserIds by gameViewModel.voiceSpeakingUserIds.collectAsState()
     val voicePermissionFeedback by gameViewModel.voicePermissionFeedback.collectAsState()
+    val networkState by gameViewModel.networkState.collectAsState()
+    val pvpState by gameViewModel.pvpState.collectAsState()
+    val pvpBusy by gameViewModel.pvpBusy.collectAsState()
+    val pvpFeedback by gameViewModel.pvpFeedback.collectAsState()
+    val pvpMatchHistory by gameViewModel.pvpMatchHistory.collectAsState()
+    val pvpResultsOverlayOpen by gameViewModel.pvpResultsOverlayOpen.collectAsState()
+    val pvpHistorySheetOpen by gameViewModel.pvpHistorySheetOpen.collectAsState()
+    val activePvpConfirmation = pvpState.activeMatch?.takeIf {
+        it.status == com.dragonking.android.backend.PvpMatchStatus.CONFIRMING
+    }
     val requestToggleVoiceMic = rememberVoiceMicPermissionRequester { granted ->
         gameViewModel.toggleTeamVoiceMic(granted)
     }
@@ -487,6 +497,7 @@ fun GameScreen(
                     soundEnabled = soundEnabled,
                     playerName = guestAccount.username,
                     accountLevel = profileStats.accountLevel,
+                    accountXpProgress = profileStats.xpProgress,
                     walletCoins = progressionState.wallet.coins,
                     walletGems = progressionState.wallet.gems,
                     unreadMailCount = gameViewModel.unreadMailCount(progressionState),
@@ -674,6 +685,21 @@ fun GameScreen(
             )
             GameScreenMode.RANDOM_PLAY_ENTRY -> RandomPlayEntryPage(
                 teamMode = teamMode,
+                teamState = teamState,
+                pvpState = pvpState,
+                pvpBusy = pvpBusy,
+                pvpFeedback = pvpFeedback,
+                measuredLatencyMs = networkState.latencyMs,
+                accountLevel = profileStats.accountLevel,
+                accountXpProgress = profileStats.xpProgress,
+                voiceMicEnabled = voicePreferredMicEnabled,
+                voiceConnectionStatus = voiceConnectionStatus,
+                onSelectMode = { gameViewModel.selectTeamMode(it) },
+                onEnterQueue = { gameViewModel.enterPvpQueue() },
+                onCancelQueue = { gameViewModel.cancelPvpQueue() },
+                onToggleVoiceMic = requestToggleVoiceMic,
+                onOpenHistory = { gameViewModel.openPvpHistorySheet() },
+                onClearFeedback = { gameViewModel.clearPvpFeedback() },
                 onClose = { gameViewModel.closeRandomPlayEntry() }
             )
             GameScreenMode.PLAYING -> {
@@ -686,7 +712,13 @@ fun GameScreen(
                 PlayingTouchControlsLayer(
                     gameViewModel = gameViewModel,
                     controlsSettings = settings.controls,
-                    blockedByModal = settingsOpen || hudEditorOpen || connectionLostState != null || voiceTeamAudioPanelOpen
+                    blockedByModal = settingsOpen ||
+                        hudEditorOpen ||
+                        connectionLostState != null ||
+                        voiceTeamAudioPanelOpen ||
+                        activePvpConfirmation != null ||
+                        pvpResultsOverlayOpen ||
+                        pvpHistorySheetOpen
                 )
                 PlayingStateOverlaysLayer(
                     gameViewModel = gameViewModel,
@@ -838,6 +870,33 @@ fun GameScreen(
                 onDeleteFriend = { gameViewModel.deleteFriend(it) },
                 onLikePlayer = { gameViewModel.likeInspectedPlayer(it) },
                 onDismiss = { gameViewModel.dismissPlayerProfile() }
+            )
+        }
+
+        activePvpConfirmation?.let { confirmingMatch ->
+            PvpMatchConfirmationOverlay(
+                match = confirmingMatch,
+                currentUserId = authSessionState.userId,
+                busy = pvpBusy,
+                onConfirm = { matchId -> gameViewModel.confirmPvpMatch(matchId) },
+                onDecline = { matchId -> gameViewModel.declinePvpMatch(matchId) }
+            )
+        }
+
+        if (pvpResultsOverlayOpen) {
+            pvpState.activeMatch?.takeIf { it.result != null }?.let { finishedMatch ->
+                PvpResultsOverlay(
+                    match = finishedMatch,
+                    currentUserId = authSessionState.userId,
+                    onClose = { gameViewModel.closePvpResultsOverlay() }
+                )
+            }
+        }
+
+        if (pvpHistorySheetOpen) {
+            PvpMatchHistoryDialog(
+                entries = pvpMatchHistory,
+                onClose = { gameViewModel.closePvpHistorySheet() }
             )
         }
 
@@ -1007,6 +1066,8 @@ private fun PlayingHudAndBannerLayer(
     val voiceConnectionStatus by gameViewModel.voiceConnectionStatus.collectAsState()
     val voiceSpeakingUserIds by gameViewModel.voiceSpeakingUserIds.collectAsState()
     val voiceTeamAudioPanelOpen by gameViewModel.voiceTeamAudioPanelOpen.collectAsState()
+    val afkWarningActive by gameViewModel.afkWarningActive.collectAsState()
+    val afkCountdownSeconds by gameViewModel.afkCountdownSeconds.collectAsState()
     val showVoiceHudControls = remember(isMultiplayer, teamMode, teamState, coopCampaignState, roundResult, hud.levelCleared) {
         isMultiplayer &&
             roundResult == null &&
@@ -1044,6 +1105,15 @@ private fun PlayingHudAndBannerLayer(
             onToggleTeamAudioPanel = { gameViewModel.toggleTeamAudioPanel() },
             modifier = Modifier.align(Alignment.TopCenter)
         )
+
+        if (afkWarningActive && !hud.levelCleared && roundResult == null) {
+            AfkWarningHudBanner(
+                remainingSeconds = afkCountdownSeconds,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 82.dp)
+            )
+        }
 
         if ((autoReconnectBusy || disconnectProtectionActive) && !hud.levelCleared) {
             Row(

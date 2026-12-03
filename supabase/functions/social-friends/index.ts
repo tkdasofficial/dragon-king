@@ -38,21 +38,21 @@ async function fetchPlayerSummaries(
       .in("id", uniqueIds),
     service
       .from("player_xp")
-      .select("user_id, current_level")
+      .select("user_id, account_level")
       .in("user_id", uniqueIds),
     service
       .from("player_progress")
-      .select("user_id, total_level_clears")
+      .select("user_id, total_clears")
       .in("user_id", uniqueIds),
   ]);
 
   const xpMap = new Map<string, number>();
   for (const row of xpRes.data ?? []) {
-    xpMap.set(String(row.user_id), Number(row.current_level ?? 1));
+    xpMap.set(String(row.user_id), Number(row.account_level ?? 1));
   }
   const progMap = new Map<string, number>();
   for (const row of progressRes.data ?? []) {
-    progMap.set(String(row.user_id), Number(row.total_level_clears ?? 0));
+    progMap.set(String(row.user_id), Number(row.total_clears ?? 0));
   }
 
   for (const p of profilesRes.data ?? []) {
@@ -192,7 +192,7 @@ Deno.serve(async (req) => {
   if (rateErr) return rateErr;
 
   if (action === "SEARCH_PLAYERS") {
-    const rawQuery = String(body.query ?? "").trim().replace(/[%_,()]/g, "");
+    const rawQuery = String(body.query ?? "").trim().replace(/[^A-Za-z0-9_ -]/g, "");
     const { data: rows } = rawQuery.length >= 1
       ? await service
           .from("profiles")

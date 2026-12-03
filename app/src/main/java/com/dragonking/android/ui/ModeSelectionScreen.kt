@@ -372,6 +372,21 @@ private fun ModeSelectionSquareCard(
 @Composable
 fun RandomPlayEntryPage(
     teamMode: TeamMode,
+    teamState: com.dragonking.android.backend.PlayerTeamState = com.dragonking.android.backend.PlayerTeamState(),
+    pvpState: com.dragonking.android.backend.PvpMatchmakingStateSnapshot = com.dragonking.android.backend.PvpMatchmakingStateSnapshot(),
+    pvpBusy: Boolean = false,
+    pvpFeedback: String? = null,
+    measuredLatencyMs: Long? = null,
+    accountLevel: Int = 1,
+    accountXpProgress: Float = 0f,
+    voiceMicEnabled: Boolean = false,
+    voiceConnectionStatus: com.dragonking.android.backend.VoiceConnectionStatus = com.dragonking.android.backend.VoiceConnectionStatus.DISCONNECTED,
+    onSelectMode: (TeamMode) -> Unit = {},
+    onEnterQueue: () -> Unit = {},
+    onCancelQueue: () -> Unit = {},
+    onToggleVoiceMic: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
+    onClearFeedback: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -422,79 +437,24 @@ fun RandomPlayEntryPage(
                     )
                 }
 
-                Column(
-                    modifier = Modifier
-                        .widthIn(min = 320.dp, max = 460.dp)
-                        .dragonGlassPanel(
-                            cornerRadius = 0.dp,
-                            topColor = UiGlassTop,
-                            bottomColor = UiGlassBottom,
-                            borderColor = UiCrimsonLight,
-                            borderWidth = 1.3.dp
-                        )
-                        .padding(horizontal = 24.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .background(UiCrimsonLight.copy(alpha = 0.15f))
-                            .border(1.dp, UiCrimsonLight.copy(alpha = 0.65f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        PixelHudIcon(
-                            kind = PixelHudIconKind.MODE_PVP,
-                            tint = UiCrimsonLight,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-
-                    Text(
-                        text = stringResource(R.string.random_play_subtitle),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            letterSpacing = 0.9.sp,
-                            shadow = null
-                        ),
-                        color = DragonGold
-                    )
-
-                    Text(
-                        text = "TEAM FORMAT: ${teamMode.label}",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            letterSpacing = 0.7.sp,
-                            shadow = null
-                        ),
-                        color = UiTextPrimary
-                    )
-
-                    Text(
-                        text = stringResource(R.string.random_play_notice),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            shadow = null
-                        ),
-                        color = UiTextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-
-                    DragonTacticalButton(
-                        label = stringResource(R.string.action_close),
-                        onClick = onClose,
-                        tag = "random_play_return_button",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                    )
-                }
+                PvpMatchmakingHubContent(
+                    selectedTeamMode = teamMode,
+                    teamState = teamState,
+                    pvpState = pvpState,
+                    pvpBusy = pvpBusy,
+                    pvpFeedback = pvpFeedback,
+                    measuredLatencyMs = measuredLatencyMs,
+                    accountLevel = accountLevel,
+                    accountXpProgress = accountXpProgress,
+                    voiceMicEnabled = voiceMicEnabled,
+                    voiceConnectionStatus = voiceConnectionStatus,
+                    onSelectMode = onSelectMode,
+                    onEnterQueue = onEnterQueue,
+                    onCancelQueue = onCancelQueue,
+                    onToggleVoiceMic = onToggleVoiceMic,
+                    onOpenHistory = onOpenHistory,
+                    onClearFeedback = onClearFeedback
+                )
 
                 Spacer(modifier = Modifier.height(6.dp))
             }

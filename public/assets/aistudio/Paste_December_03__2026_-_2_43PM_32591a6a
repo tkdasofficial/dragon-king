@@ -1,0 +1,966 @@
+DRAGON KING — FINAL VALIDATION, INTEGRATION AUDIT, FIXES & PRODUCTION DEPLOYMENT
+
+Complete Audit of All 47 Features Across Stages 1–5
+
+You are now performing the FINAL VALIDATION of the Dragon King project.
+
+All five development stages have been implemented or attempted, covering 47 features in total.
+
+Your responsibility is to conduct a complete, evidence-based technical audit of all 47 features, verify their actual implementation across Android frontend and backend, verify every required integration and data flow, identify and fix incomplete or broken implementations, deploy all required backend changes, and perform automated code-level and integration validation again after fixes.
+
+This is not a request to create a new implementation from scratch.
+
+The existing Dragon King project must be inspected and validated. Reuse the existing architecture, code, database schema, migrations, Edge Functions, networking infrastructure, authentication, and UI components wherever possible.
+
+Do not unnecessarily rewrite working systems.
+
+---
+
+1. NON-NEGOTIABLE PROJECT RULES
+
+1. Preserve the existing Android application architecture:
+   
+   - Kotlin
+   - Jetpack Compose
+   - Existing custom PixelRenderer
+   - Existing gameplay and rendering systems
+   - Existing Android package: "com.heaven.dragonking"
+
+2. Do not replace or rewrite PixelRenderer.
+
+3. Do not modify unrelated gameplay systems, existing levels, character assets, graphics, or previously implemented features unless a change is strictly necessary to fix a verified integration issue.
+
+4. All characters, enemies, bosses, creatures, and character assets must remain full 3D blocky/voxel-inspired assets. Do not introduce 2.5D character designs.
+
+5. Maintain the existing dark fantasy red/black visual direction.
+
+6. Maintain strict online-only behavior. Do not introduce offline lobby, offline gameplay, or offline progression bypasses.
+
+7. Do not replace real backend functionality with:
+   
+   - Mock data
+   - Fake API responses
+   - Local-only simulations
+   - Hardcoded success states
+   - Placeholder matchmaking
+   - Fake multiplayer synchronization
+   - Client-side-only progression
+
+8. Never report a feature as completed merely because its UI exists. Its actual functionality, backend integration, and data flow must be verified.
+
+9. Do not remove existing functionality to make tests pass.
+
+10. Preserve existing Supabase project configuration and use the existing project.
+
+Supabase project reference:
+"lchinvushgmccsvuvggo"
+
+The existing Google AI Studio secret for Supabase administration is:
+
+"SB_PAT"
+
+Use the existing secret securely when required. Never print, expose, hardcode, or place its value in client-side code, logs, reports, or source files.
+
+---
+
+2. UNDERSTAND THE GAME'S MULTIPLAYER ARCHITECTURE
+
+Dragon King is NOT a cloud gaming platform.
+
+The complete game runs locally on each player's Android device.
+
+Each device handles:
+
+- Game rendering
+- PixelRenderer
+- Local game visuals
+- Character animations
+- Controls and input
+- Local presentation of received game state
+- Gameplay UI
+
+The multiplayer backend/networking infrastructure handles:
+
+- Player connections
+- Multiplayer action messages
+- Action validation
+- Authoritative match state
+- State synchronization
+- Broadcasting relevant updates to connected players
+- Match lifecycle and disconnection handling
+- Server-side match validation
+
+Example:
+
+Player A performs a movement or attack action.
+
+1. Android Device A processes the local input.
+2. The application sends the required action/message to the multiplayer networking service.
+3. The server validates the action and updates the authoritative match state.
+4. The server sends the relevant update to Devices B, C, and D.
+5. Each Android application processes the received update and presents it through its existing local game logic and PixelRenderer.
+
+The reverse direction must work identically.
+
+The server must not:
+
+- Run the Android game.
+- Load the APK.
+- Render game graphics.
+- Stream gameplay video.
+- Load the complete game world or assets.
+- Replace local Android gameplay.
+
+Do not build a cloud gaming system.
+
+A lightweight dedicated multiplayer networking service may be necessary for persistent connections, real-time messages, authoritative game-state handling, and low-latency synchronization.
+
+Inspect the existing Stage 2 Network Connection Manager, MultiplayerEndpointConfig, transport abstractions, Supabase Realtime integration, and current PvP networking implementation before deciding what is missing.
+
+Do not assume Supabase Edge Functions alone are suitable for a continuous real-time gameplay loop.
+
+If the existing architecture already provides the required capabilities, reuse it.
+
+If a separate persistent multiplayer service is genuinely necessary, determine whether it can be implemented and deployed using the available infrastructure.
+
+Do not create an unnecessary external dependency.
+
+If deployment requires an external hosting account, secret, server endpoint, or credential that is not available, document the exact dependency. Do not fabricate a deployment or pretend that it is connected.
+
+---
+
+3. COMPLETE 47-FEATURE VALIDATION CHECKLIST
+
+Validate every feature individually.
+
+A feature is only VERIFIED when:
+
+- Its Android frontend implementation exists.
+- Its backend implementation exists wherever required.
+- Its frontend-backend integration works at code level.
+- Its data flow and authorization are correct.
+- Relevant automated tests pass.
+- Required backend components are deployed.
+- No placeholder or simulated functionality is being mistaken for production functionality.
+
+STAGE 1 — LOBBY, FRIENDS & WORLD REQUESTS
+
+Batch A — Mode Selection and Lobby Navigation
+
+Feature 1 — Mode Selection Screen
+
+- Verify the two main mode cards.
+- Verify LEVEL MODE and RANDOM PLAY navigation.
+- Verify correct UI state and navigation.
+
+Feature 2 — Level Mode Navigation
+
+- Verify navigation to the existing campaign level selection screen.
+- Verify existing level unlock and lock states.
+
+Feature 3 — Random Play Navigation
+
+- Verify navigation to the PvP matchmaking entry point.
+- Verify that this does not falsely start a match.
+
+Feature 4 — Team Mode Button
+
+- Verify the Team Mode icon button in the Lobby.
+- Verify its actual click behavior.
+
+Feature 5 — Expandable/Collapsible Team Panel
+
+- Verify panel expansion and collapse.
+- Verify correct positioning and dimensions.
+- Verify repeated taps do not create duplicate panels or inconsistent UI state.
+
+Feature 6 — SOLO, DUO, SQUAD Selection
+
+- Verify all three modes.
+- Verify selection state and integration with the relevant team and matchmaking systems.
+
+Feature 7 — Horizontal Hexagon Level Selection
+
+- Verify the horizontal hexagon layout.
+- Verify scrolling, level ordering, locked/unlocked states, and backend progression synchronization.
+
+Batch B — Friends System
+
+Feature 8 — Friends Panel
+
+- Verify friend list retrieval and display.
+- Verify correct backend integration.
+
+Feature 9 — Incoming Friend Requests Panel
+
+- Verify incoming requests are retrieved and displayed correctly.
+
+Feature 10 — Send Friend Request
+
+- Verify actual request creation through the backend.
+- Prevent duplicate requests.
+
+Feature 11 — Accept/Reject Friend Request
+
+- Verify accept and reject operations.
+- Verify correct updates on both users' sides.
+
+Feature 12 — View Friend Profile
+
+- Verify correct profile data retrieval and display.
+
+Feature 13 — Delete Friend
+
+- Verify bilateral friendship deletion.
+- Verify that duplicate or inconsistent friendship records cannot remain.
+
+Batch C — World Requests
+
+Feature 14 — World Requests Button and Carousel
+
+- Verify the button and carousel.
+- Verify real backend request retrieval.
+
+Feature 15 — Create World Request
+
+- Verify request creation, validation, and persistence.
+
+Feature 16 — Solo Creator Automatically Switches to Squad
+
+- Verify automatic mode conversion before publishing a World Request.
+
+Feature 17 — Instant Join Without Approval
+
+- Verify instant joining without leader approval.
+- Verify no unnecessary confirmation screen.
+- Verify the joining player's actual team state is updated.
+
+Feature 18 — Team Capacity and Eligibility Checks
+
+- Verify capacity, duplicate join prevention, active match restrictions, and other eligibility checks.
+- Verify all critical checks are server-side.
+
+---
+
+STAGE 2 — REAL-TIME NETWORK FOUNDATION
+
+Feature 19 — Live Ping Indicator
+
+Verify:
+
+- Actual latency measurement against the intended multiplayer endpoint.
+- Correct numeric latency display.
+- Green/yellow/red quality states.
+- Timeout and connection-loss handling.
+- Recovery after reconnection.
+- No fake or hardcoded ping values.
+- No unnecessary repeated Supabase database requests for ping measurement.
+
+Also inspect:
+
+- Network Connection Manager.
+- Transport abstraction.
+- Heartbeat mechanism.
+- Network event handling.
+- Connection lifecycle.
+- Multiplayer endpoint configuration.
+- Integration with later campaign co-op and PvP systems.
+
+Confirm that the networking abstraction is actually used by the frontend features that depend on it.
+
+If a dedicated real-time endpoint is missing, document the exact dependency.
+
+---
+
+STAGE 3 — CAMPAIGN CO-OP
+
+Feature 20 — SOLO/DUO/SQUAD Campaign
+
+- Verify mode selection and team-size restrictions.
+- Verify actual campaign match integration.
+
+Feature 21 — Team Leader Level Selection and Match Creation
+
+- Verify leader-only level selection.
+- Verify match creation.
+- Verify unique match IDs.
+- Verify team membership, capacity, connection, and eligibility validation.
+
+Feature 22 — Individual Progression Snapshot, Eligibility and Level Unlock Rules
+
+Verify:
+
+- Each player's campaign progression is independent.
+- The leader's selected level is validated.
+- Player progression is snapshotted at match start.
+- Only eligible players unlock the next level.
+- Lower-progression or higher-progression teammates cannot improperly advance or modify their campaign progression.
+- Rewards and campaign progression remain separate.
+- Completion is server-authoritative and idempotent.
+
+Test the following example:
+
+Leader: Level 5
+Player A: Level 5
+Player B: Level 3
+Player C: Higher than Level 5
+
+After successfully completing Level 5:
+
+- Player A may unlock Level 6.
+- Player B must not receive an invalid campaign progression unlock.
+- Player C's campaign progression must not be improperly changed.
+
+---
+
+STAGE 4 — MATCH LIFECYCLE, HEARTS, SPECTATOR AND VOICE CHAT
+
+Batch A — Match Lifecycle
+
+Feature 23 — Personal Pause Overlay
+
+- Verify local-only pause behavior.
+- Verify multiplayer world simulation continues.
+- Verify the player remains vulnerable.
+- Verify local input is disabled while the overlay is active.
+
+Feature 24 — Leave Match with Confirmation
+
+- Verify confirmation and cancellation.
+- Verify explicit leave handling.
+- Verify leaving cannot accidentally resume or duplicate a match.
+
+Feature 25 — Automatic Reconnection
+
+- Verify reconnection after app backgrounding, disconnection, or process interruption where supported.
+- Verify reconnection to the same active match.
+- Verify no duplicate match creation.
+- Verify configurable grace-period behavior.
+
+Feature 26 — Restore Previous Match State
+
+- Verify restoration of player and match identifiers.
+- Verify position, checkpoint, hearts, items, missions, enemy/world state, and alive/dead/spectator state wherever applicable.
+- Verify the server remains the source of truth.
+- Verify completed matches are not incorrectly restored as active.
+
+Feature 27 — Disconnected Player Protection and Explicit-Leave Handling
+
+- Verify temporary disconnect protection.
+- Verify explicit leave is distinguishable from an unexpected disconnect.
+- Verify grace-period expiry behavior.
+- Do not introduce AI-controlled replacement players.
+
+Batch B — Hearts and Spectator
+
+Feature 28 — Individual Hearts/Lives
+
+- Verify default three hearts.
+- Verify valid upgrades to four or five hearts.
+- Verify individual player state and server-side validation.
+
+Feature 29 — Elimination at Zero Hearts
+
+- Verify correct elimination and spectator transition.
+
+Feature 30 — Round Ends When Last Active Teammate Dies
+
+- Verify correct team lifecycle and round-end conditions.
+
+Feature 31 — Spectator View and POV Switching
+
+- Verify active teammate POV selection.
+- Verify switching between available teammates.
+- Verify automatic fallback when the followed teammate dies or disconnects.
+
+Feature 32 — Spectator Gameplay Restrictions
+
+- Verify spectators cannot move, jump, attack, use abilities, collect items, or interact.
+- Verify backend/server-side rejection of prohibited actions.
+
+Feature 33 — Spectator Player Details and Like/Report Panel
+
+- Verify username, User ID, Like, and Report.
+- Verify reuse of the existing Like system.
+- Verify duplicate Like prevention.
+- Verify Report data handling.
+- Do not claim automated punishment functionality unless it genuinely exists.
+
+Batch C — Team Voice Chat
+
+Feature 34 — Team-Only WebRTC Voice
+
+- Verify DUO/SQUAD support.
+- Verify SOLO exclusion.
+- Verify team membership validation.
+- Verify signaling and connection cleanup.
+- Verify unauthorized users cannot join another team's voice room.
+
+Feature 35 — Lobby Microphone Toggle
+
+- Verify microphone permission handling.
+- Verify ON/OFF state.
+- Verify saved preference behavior.
+
+Feature 36 — Gameplay Own-Mic Toggle
+
+- Verify microphone control during gameplay.
+- Verify actual audio-track state.
+
+Feature 37 — Individual Team Audio Control Panel
+
+- Verify teammate list and individual audio controls.
+- Verify actual connection status.
+
+Feature 38 — Pairwise Bidirectional Mute
+
+- Verify the required pairwise behavior:
+  If Player A disables audio for Player B, A cannot hear B and B cannot hear A.
+  Other teammates must continue hearing B normally.
+- Verify the behavior is not accidentally implemented as a global mute.
+
+Feature 39 — Voice Activity and Connection Indicators
+
+- Verify voice activity indicators.
+- Verify muted, disconnected, and connected states.
+- Verify audio route handling and lifecycle cleanup.
+- Inspect Bluetooth/headset routing where supported.
+
+Also inspect the previous Stage 4 test report. Specifically revisit the tests that previously timed out:
+
+- Feature 34: SOLO exclusion and unauthorized access.
+- Feature 35: microphone permission and preference preservation.
+- Feature 39: audio routing and teardown.
+
+Determine whether the timeouts were caused by implementation defects, test harness issues, or environment limitations.
+
+Do not silently skip these tests.
+
+---
+
+STAGE 5 — PVP AND PLAYER PROGRESSION
+
+Feature 40 — Account XP and Player Level
+
+- Verify account XP is separate from campaign progression.
+- Verify server-authoritative XP and account level.
+- Verify persistence and retrieval.
+
+Feature 41 — Activity-Based XP Calculation
+
+- Verify XP for valid forward movement.
+- Verify enemy defeats.
+- Verify coins and collectibles.
+- Verify missions, objectives, exploration, secrets, puzzles, and challenges.
+- Verify legitimate active gameplay contributes correctly.
+
+Feature 42 — Anti-Farming, AFK and Contribution Validation
+
+- Verify repeated movement/back-and-forth farming is prevented.
+- Verify repeated button taps do not count as meaningful activity.
+- Verify AFK warning and subsequent restrictions.
+- Verify AFK players cannot claim invalid XP or rewards.
+- Verify active losing players can still earn valid XP.
+
+Feature 43 — Solo 1v1, Duo 2v2, Squad 4v4 Matchmaking
+
+- Verify mode-specific queues.
+- Verify actual backend matchmaking integration.
+- Verify valid match allocation.
+
+Feature 44 — Fill Empty Party Slots with Random Players
+
+- Verify partial premade parties are filled correctly.
+- Verify premade members stay together.
+- Verify opponent teams are formed correctly.
+- Verify no duplicate player allocation.
+
+Feature 45 — Same-Mode and Skill/Ping-Aware Matchmaking
+
+- Verify same-mode matchmaking.
+- Verify existing skill/progression matching logic.
+- Verify ping/region considerations where implemented.
+- Do not invent an MMR system if it does not exist.
+
+Feature 46 — Queue Cancellation, Match Confirmation and No Late Join
+
+- Verify queue cancellation.
+- Verify match-found confirmation.
+- Verify player state transitions.
+- Verify no late joining after the match has started.
+- Verify duplicate confirmation or allocation cannot occur.
+
+Feature 47 — Separate PvP Match and Results System
+
+- Verify PvP match records are separate from campaign match records.
+- Verify match result processing.
+- Verify valid XP/reward integration.
+- Verify idempotent result submission.
+- Verify the correct player and team associations.
+
+IMPORTANT:
+The final PvP win-condition rules may still be pending.
+
+Do not invent or silently select a win condition.
+
+Keep the existing "CONFIGURABLE_PENDING" behavior where appropriate. Report the precise configuration still required.
+
+---
+
+4. ANDROID FRONTEND AUDIT
+
+Inspect the actual Android implementation of every feature.
+
+Verify:
+
+1. UI controls are connected to real ViewModel actions.
+2. ViewModels call the correct repository/networking functions.
+3. Repositories use the correct backend APIs.
+4. Responses are parsed into correct models.
+5. UI state updates correctly after backend responses.
+6. Loading, success, empty, error, timeout, and disconnect states are handled.
+7. UI does not display fake success before the backend confirms the operation.
+8. Repeated taps cannot cause duplicate operations.
+9. Navigation does not bypass required validation.
+10. State is restored correctly when required.
+11. Coroutines and lifecycle handling are correct.
+12. No leaked connections, listeners, or observers remain.
+13. Existing PixelRenderer and game logic are integrated with received multiplayer updates.
+
+Inspect the complete path:
+
+UI → ViewModel → Repository → Network Client → Backend
+
+And the reverse path:
+
+Backend → Network Client → Repository → ViewModel → UI/PixelRenderer
+
+A feature must not be considered integrated merely because both frontend and backend code exist separately.
+
+---
+
+5. SUPABASE DATABASE AND BACKEND AUDIT
+
+Inspect the actual remote Supabase project and local migration history.
+
+Previously reported migrations include "0001–0016". Do not assume these are the final migration count or that remote deployment is correct.
+
+Verify:
+
+- Every migration required by the current code exists.
+- Local and remote schemas are synchronized.
+- Tables, columns, indexes, constraints, triggers, and relationships are correct.
+- Foreign keys and uniqueness constraints are valid.
+- Required RPC/database functions exist.
+- Row Level Security is enabled where required.
+- RLS policies correctly restrict user access.
+- No player can modify another player's protected data.
+- Server-authoritative operations cannot be bypassed through direct client requests.
+- Duplicate requests, friendships, joins, match completions, XP claims, and results are prevented.
+- Transactions and concurrency behavior are safe.
+- Sensitive secrets are never exposed to Android clients.
+
+Inspect every relevant Edge Function.
+
+Previously reported functions include:
+
+- "account-management"
+- "get-player-bootstrap"
+- "social-friends"
+- "team-world-requests"
+- "campaign-coop"
+- "match-lifecycle"
+- "voice-signaling"
+
+Verify the actual deployed function list rather than relying on this historical list.
+
+For each required function:
+
+- Verify deployment status.
+- Verify endpoint and request schema.
+- Verify authentication.
+- Verify authorization.
+- Verify input validation.
+- Verify response schema.
+- Verify error handling.
+- Verify database interaction.
+- Verify idempotency and concurrency protection where necessary.
+
+Deploy any missing or corrected migrations and Edge Functions.
+
+Do not report deployment as successful unless the remote deployment has actually been confirmed.
+
+---
+
+6. MULTIPLAYER NETWORKING AND PVP SERVER DEPENDENCY
+
+This is a particularly important part of the final audit.
+
+The previous Stage 5 report identified:
+
+"MultiplayerEndpointConfig.current()" as unconfigured.
+
+It also identified the external dependency:
+
+"DRAGON_KING_PVP_SERVER_SECRET"
+
+Investigate the actual implementation and determine:
+
+1. Is the Stage 2 networking abstraction fully implemented?
+2. Is it actually connected to the Stage 5 PvP client?
+3. Is there a real persistent multiplayer transport?
+4. Are player actions transmitted to the correct match?
+5. Are received messages delivered to the correct Android game session?
+6. Is match state maintained authoritatively?
+7. Are invalid actions rejected?
+8. Are match participants isolated from other matches?
+9. Are connection loss and recovery handled?
+10. Are messages validated and protected against replay or unauthorized injection?
+11. Are message ordering, timestamps, sequence numbers, and state consistency handled appropriately?
+12. Does the client actually update the game world using received state?
+
+Do not mistake Supabase matchmaking for completed real-time PvP gameplay networking.
+
+If a dedicated multiplayer networking service is genuinely missing:
+
+- Reuse the existing networking abstractions.
+- Determine the minimum required service architecture.
+- Do not build a cloud gaming platform.
+- Do not load or run the Android game on the server.
+- Do not render graphics or stream video.
+- Do not create unnecessary game assets on the server.
+- Implement only the required multiplayer transport, action handling, authoritative validation, match-state synchronization, and broadcast capabilities.
+
+If the available environment supports deployment, deploy the service and configure its endpoint and required secrets securely.
+
+If deployment requires an unavailable external hosting provider, account, credential, or configuration, report that exact blocker and the exact setup required.
+
+Do not fabricate a server endpoint, secret, deployment result, or successful multiplayer connection.
+
+The Android client must never contain "DRAGON_KING_PVP_SERVER_SECRET".
+
+---
+
+7. SECURITY AND DATA-INTEGRITY AUDIT
+
+Inspect all 47 features for:
+
+- Authentication bypass.
+- Broken authorization.
+- Missing RLS policies.
+- Insecure RPC calls.
+- Exposed service-role credentials.
+- Client-side trust of sensitive progression values.
+- Unauthorized match access.
+- Unauthorized team membership.
+- Duplicate reward claims.
+- Duplicate match completion.
+- Replay attacks.
+- Race conditions.
+- Invalid player IDs.
+- Invalid match IDs.
+- Improper team isolation.
+- Unsafe voice signaling access.
+- Unvalidated user input.
+- Data leakage between users.
+
+Fix confirmed security and integrity defects.
+
+Do not weaken security to make the frontend work.
+
+---
+
+8. AUTOMATED TESTING REQUIREMENTS
+
+Perform code-level and automated validation.
+
+The user will conduct physical-device and real-world multiplayer testing separately later.
+
+Therefore, do not spend time on long manual physical-device test sessions.
+
+However, all practical automated tests must be run.
+
+Required checks:
+
+Android
+
+- Compile the Android application.
+- Run Kotlin compilation.
+- Run relevant unit tests.
+- Run relevant integration tests.
+- Validate serialization/deserialization.
+- Validate API request/response models.
+- Validate ViewModel and repository behavior.
+- Validate navigation and state transitions where automated tests exist.
+- Validate network error and reconnection logic.
+
+Backend
+
+- Validate migrations.
+- Validate database constraints.
+- Validate RPC functions.
+- Validate RLS policies.
+- Validate Edge Function behavior.
+- Validate authentication and authorization.
+- Validate duplicate prevention.
+- Validate concurrency-sensitive operations.
+- Validate matchmaking and team allocation.
+- Validate progression and reward processing.
+
+Multiplayer Networking
+
+- Test message serialization.
+- Test action submission and response.
+- Test match routing.
+- Test participant isolation.
+- Test state synchronization.
+- Test invalid action rejection.
+- Test disconnect and reconnect handling.
+- Test server endpoint configuration.
+- Test client/server integration using automated tests or a suitable test harness.
+
+Use mocked dependencies only for isolated unit tests.
+
+Do not use mocks to claim that real deployed backend integration works.
+
+Where possible, run tests against the actual deployed non-production/test endpoints and real backend functions without modifying genuine user progression or production player records.
+
+Do not run destructive tests against real user data.
+
+Previous Test Failures
+
+Review all previous test reports, particularly the Stage 4 timeouts and any Stage 5 incomplete tests.
+
+Retry them where practical.
+
+If a test cannot run due to an environment limitation, state that clearly and provide the exact reason.
+
+Never convert a timeout, skipped test, or unavailable dependency into a PASS.
+
+---
+
+9. FIX, REDEPLOY AND REVALIDATE
+
+The audit must not stop after finding problems.
+
+For each confirmed defect:
+
+1. Identify the root cause.
+2. Identify the affected feature numbers.
+3. Identify the affected frontend/backend components.
+4. Implement the smallest safe correction.
+5. Update migrations if database changes are necessary.
+6. Update Edge Functions if backend changes are necessary.
+7. Deploy all required backend changes.
+8. Configure required secrets and endpoints securely, if available.
+9. Re-run the affected automated tests.
+10. Re-run relevant regression tests.
+11. Confirm the deployment state again.
+
+If a migration or deployment fails:
+
+- Diagnose the actual failure.
+- Fix it safely.
+- Reattempt deployment where possible.
+- Verify the final remote state.
+
+Do not leave a known fix unapplied merely because the initial audit is complete.
+
+Do not change unrelated systems.
+
+Do not make speculative modifications to already working features.
+
+---
+
+10. FINAL DEPLOYMENT VERIFICATION
+
+After all fixes, verify the actual remote environment.
+
+Report:
+
+- Supabase project reference.
+- Remote migration status.
+- Actual deployed Edge Functions.
+- Function deployment status.
+- Required database schema status.
+- RLS and authorization status.
+- Required secret/configuration status, without revealing secret values.
+- Multiplayer networking endpoint status.
+- PvP server deployment status.
+- Android compilation status.
+- Automated test results.
+
+Explicitly distinguish:
+
+- Implemented in source code.
+- Integrated in source code.
+- Deployed remotely.
+- Verified through automated tests.
+- Blocked by external dependency.
+- Not verified.
+
+A source-code implementation is not proof of deployment.
+
+A successful deployment is not proof of functional integration.
+
+A passing mocked unit test is not proof of real backend connectivity.
+
+---
+
+11. REQUIRED FINAL REPORT
+
+Produce a comprehensive final report.
+
+A. Executive Summary
+
+Include:
+
+- Total features: 47.
+- Number fully implemented and verified.
+- Number implemented but not fully verified.
+- Number partially implemented.
+- Number fixed during this audit.
+- Number blocked by external dependencies.
+- Number not implemented, if any.
+- Overall deployment status.
+
+Do not give an overall 100% completion claim unless every required dependency has genuinely been verified.
+
+B. 47-Feature Verification Matrix
+
+Provide a table with one row for every feature:
+
+Feature No.| Feature Name| Frontend| Backend| Integration| Deployment| Automated Tests| Final Status
+
+Use only these clear statuses:
+
+- VERIFIED
+- FIXED AND VERIFIED
+- PARTIAL
+- BLOCKED
+- FAILED
+- NOT VERIFIED
+
+Explain the reason for every PARTIAL, BLOCKED, FAILED, or NOT VERIFIED status.
+
+C. Frontend Integration Report
+
+List:
+
+- Relevant Kotlin files.
+- Relevant Compose screens.
+- ViewModels.
+- Repositories.
+- Networking classes.
+- PixelRenderer integration points.
+- Confirmed working data flows.
+- Broken or repaired connections.
+
+D. Backend Deployment Report
+
+List:
+
+- Migrations.
+- Database objects.
+- RPC functions.
+- RLS policies.
+- Edge Functions.
+- Deployment results.
+- Remaining external dependencies.
+
+E. Multiplayer Networking Report
+
+Clearly explain:
+
+- How Device A sends actions.
+- How the server receives and validates them.
+- How other devices receive the updates.
+- How the Android frontend presents the updates.
+- Which parts are implemented and tested.
+- Which parts remain unconfigured or blocked.
+
+Explicitly confirm that Dragon King is local Android gameplay, not cloud gaming.
+
+F. Security Report
+
+List all verified security checks and all unresolved security risks.
+
+G. Automated Testing Report
+
+Provide:
+
+- Test suite name.
+- Total tests.
+- Passed.
+- Failed.
+- Timed out.
+- Skipped.
+- Exact reason for any unexecuted tests.
+
+H. Fixes Applied
+
+For each fix, provide:
+
+- Problem.
+- Root cause.
+- Changed files.
+- Affected feature numbers.
+- Backend changes.
+- Deployment result.
+- Regression test result.
+
+I. Remaining Blockers
+
+For every remaining blocker, provide:
+
+- Exact missing component.
+- Why it is required.
+- Whether it is a code issue or external dependency.
+- Exact credentials, configuration, or infrastructure required.
+- What must happen before it can be marked VERIFIED.
+
+Do not hide blockers.
+
+J. Final Readiness Assessment
+
+Give separate readiness statuses for:
+
+1. Android frontend.
+2. Supabase backend.
+3. Frontend-backend integration.
+4. Campaign multiplayer.
+5. PvP matchmaking.
+6. PvP real-time gameplay networking.
+7. Voice chat.
+8. Security.
+9. Automated validation.
+10. Overall project readiness.
+
+Do not claim physical-device testing has passed. The user will handle real-device and real-world multiplayer testing later.
+
+---
+
+12. FINAL EXECUTION RULES
+
+- Start by inspecting the complete existing codebase and actual remote backend.
+- Build an evidence-based audit of all 47 features.
+- Do not stop after producing a list of issues.
+- Fix every issue that can safely be fixed in the available environment.
+- Deploy all required backend changes.
+- Re-run automated tests after fixes.
+- Verify remote deployment.
+- Produce the complete final report.
+
+Do not begin a new development stage.
+
+Do not add new game features.
+
+Do not redesign the application.
+
+Do not rewrite working architecture.
+
+Do not claim completion without evidence.
+
+The final goal is to establish whether all 47 features are genuinely implemented, connected between Android frontend and backend, deployed wherever required, and verified through automated code-level and integration testing.
+
+If something cannot be completed because an external dependency is unavailable, leave it clearly documented rather than pretending it works.

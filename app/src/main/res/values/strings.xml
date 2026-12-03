@@ -420,4 +420,28 @@
     <string name="voice_unmute_peer">UNMUTE</string>
     <string name="voice_permission_denied_notice">Microphone permission is required to speak in team voice.</string>
     <string name="voice_no_teammates_notice">No teammates in voice room yet.</string>
+
+    <!-- Stage 5: PvP Matchmaking, Confirmation, Results, History & Activity/AFK -->
+    <string name="pvp_hub_subtitle">RANKED ARENA • SERVER-AUTHORITATIVE MATCHMAKING</string>
+    <string name="pvp_mode_1v1">1v1 SOLO</string>
+    <string name="pvp_mode_2v2">2v2 DUO</string>
+    <string name="pvp_mode_4v4">4v4 SQUAD</string>
+    <string name="pvp_enter_queue">FIND MATCH</string>
+    <string name="pvp_cancel_queue">CANCEL QUEUE</string>
+    <string name="pvp_queue_searching">SEARCHING FOR OPPONENTS…</string>
+    <string name="pvp_queue_expanding_hint">Matching skill &amp; latency • search range expands automatically</string>
+    <string name="pvp_match_found_title">MATCH FOUND</string>
+    <string name="pvp_confirm_match">CONFIRM</string>
+    <string name="pvp_decline_match">DECLINE</string>
+    <string name="pvp_match_confirmed_waiting">CONFIRMED • WAITING FOR PLAYERS…</string>
+    <string name="pvp_no_late_join_badge">LOCKED ROSTER • NO LATE JOIN</string>
+    <string name="pvp_results_title">PVP MATCH RESULTS</string>
+    <string name="pvp_history_title">PVP MATCH HISTORY</string>
+    <string name="pvp_open_history">MATCH HISTORY</string>
+    <string name="pvp_history_empty">No completed PvP matches recorded yet.</string>
+    <string name="pvp_afk_warning_title">INACTIVITY WARNING</string>
+    <string name="pvp_afk_warning_format">Move or engage within %1$ds to remain eligible for XP and rewards.</string>
+    <string name="pvp_party_fill_tag">AUTO-FILL</string>
+    <string name="pvp_party_premade_tag">PARTY</string>
+    <string name="pvp_voice_team_only">TEAM VOICE (ALLY ONLY)</string>
 </resources>
