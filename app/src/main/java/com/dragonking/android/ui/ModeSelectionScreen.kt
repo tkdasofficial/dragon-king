@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -107,23 +108,396 @@ data class RoomDraftConfig(
 )
 
 /**
- * Repeating zigzag/wave placement pattern matching the reference layout:
- * Level 1 (index 0) -> CENTER (0f)
- * Level 2 (index 1) -> UPPER (-1f)
- * Level 3 (index 2) -> CENTER (0f)
- * Level 4 (index 3) -> LOWER (+1f)
- * Level 5 (index 4) -> CENTER (0f)
- * Level 6 (index 5) -> UPPER (-1f)
- * Level 7 (index 6) -> CENTER (0f)
- * Level 8 (index 7) -> LOWER (+1f)
+ * Stage 1 Redesigned Horizontal Hexagon Level Selection:
+ * All hexagonal level nodes align strictly in one straight horizontal row (0f vertical offset),
+ * ordered left to right with horizontal scrolling.
  */
-internal fun waveSlotForIndex(index: Int): Float {
-    if (index <= 0) return 0f
-    return when (index % 4) {
-        0 -> 0f
-        1 -> -1f
-        2 -> 0f
-        else -> 1f
+@Suppress("UNUSED_PARAMETER")
+internal fun waveSlotForIndex(index: Int): Float = 0f
+
+@Composable
+fun ModeSelectionHubPage(
+    selectedLevelNumber: Int,
+    unlockedCount: Int,
+    totalLevels: Int,
+    teamMode: TeamMode,
+    onOpenLevelMode: () -> Unit,
+    onOpenRandomPlay: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler {
+        onClose()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("mode_selection_hub_page")
+    ) {
+        WarmYellowBlockyBackdrop(modifier = Modifier.fillMaxSize())
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            val vpH = maxHeight
+            val vpW = maxWidth
+            val cardSize = minOf(
+                ((vpH - 76.dp) * 0.84f).coerceIn(146.dp, 228.dp),
+                ((vpW - 56.dp) * 0.44f).coerceIn(146.dp, 228.dp)
+            )
+
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DragonCloseIconButton(
+                            onClick = onClose,
+                            visualSize = 38.dp,
+                            iconSize = 14.dp,
+                            contentDesc = stringResource(R.string.mode_select_close),
+                            tag = "mode_select_close_button"
+                        )
+                        Text(
+                            text = stringResource(R.string.mode_hub_title),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                letterSpacing = 1.1.sp,
+                                shadow = null
+                            ),
+                            color = McObsidian
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .dragonGlassPanel(
+                                cornerRadius = 0.dp,
+                                topColor = UiGlassTop,
+                                bottomColor = UiGlassBottom,
+                                borderColor = UiBorderGoldSoft,
+                                borderWidth = 1.dp
+                            )
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PixelHudIcon(
+                            kind = when (teamMode) {
+                                TeamMode.SOLO -> PixelHudIconKind.TEAM_SOLO
+                                TeamMode.DUO -> PixelHudIconKind.TEAM_DUO
+                                TeamMode.SQUAD -> PixelHudIconKind.TEAM_SQUAD
+                            },
+                            tint = DragonGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = teamMode.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                letterSpacing = 0.8.sp,
+                                shadow = null
+                            ),
+                            color = DragonGold
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(22.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ModeSelectionSquareCard(
+                            title = stringResource(R.string.mode_hub_level_mode_title),
+                            subtitle = stringResource(R.string.mode_hub_level_mode_desc),
+                            badgeText = "STAGE $selectedLevelNumber • $unlockedCount/$totalLevels",
+                            icon = PixelHudIconKind.MAP,
+                            accentColor = DragonGold,
+                            topColor = Color(0xF01C263B),
+                            bottomColor = Color(0xF00D1320),
+                            cardSize = cardSize,
+                            tag = "mode_card_level_mode",
+                            onClick = onOpenLevelMode
+                        )
+
+                        ModeSelectionSquareCard(
+                            title = stringResource(R.string.mode_hub_random_play_title),
+                            subtitle = stringResource(R.string.mode_hub_random_play_desc),
+                            badgeText = "PVP ARENA",
+                            icon = PixelHudIconKind.MODE_PVP,
+                            accentColor = UiCrimsonLight,
+                            topColor = Color(0xF02B1420),
+                            bottomColor = Color(0xF0140A10),
+                            cardSize = cardSize,
+                            tag = "mode_card_random_play",
+                            onClick = onOpenRandomPlay
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeSelectionSquareCard(
+    title: String,
+    subtitle: String,
+    badgeText: String,
+    icon: PixelHudIconKind,
+    accentColor: Color,
+    topColor: Color,
+    bottomColor: Color,
+    cardSize: Dp,
+    tag: String,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    Column(
+        modifier = Modifier
+            .size(cardSize)
+            .aspectRatio(1f)
+            .dragonGlassPanel(
+                cornerRadius = 0.dp,
+                topColor = if (pressed) topColor.copy(alpha = 0.98f) else topColor,
+                bottomColor = bottomColor,
+                borderColor = if (pressed) Color.White else accentColor,
+                borderWidth = if (pressed) 1.8.dp else 1.4.dp
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 14.dp)
+            .testTag(tag),
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .background(accentColor.copy(alpha = 0.16f))
+                .border(0.8.dp, accentColor.copy(alpha = 0.65f))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = badgeText,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.7.sp,
+                    shadow = null
+                ),
+                color = accentColor,
+                maxLines = 1
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size((cardSize * 0.34f).coerceIn(48.dp, 72.dp))
+                .background(accentColor.copy(alpha = 0.14f))
+                .border(1.dp, accentColor.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center
+        ) {
+            PixelHudIcon(
+                kind = icon,
+                tint = accentColor,
+                modifier = Modifier.size((cardSize * 0.20f).coerceIn(28.dp, 42.dp))
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (cardSize.value * 0.082f).coerceIn(13.5f, 16.5f).sp,
+                    letterSpacing = 0.9.sp,
+                    shadow = null
+                ),
+                color = UiTextPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.5.sp,
+                    shadow = null
+                ),
+                color = UiTextSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 2
+            )
+        }
+    }
+}
+
+@Composable
+fun RandomPlayEntryPage(
+    teamMode: TeamMode,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler {
+        onClose()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("random_play_entry_page")
+    ) {
+        WarmYellowBlockyBackdrop(modifier = Modifier.fillMaxSize())
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    DragonCloseIconButton(
+                        onClick = onClose,
+                        visualSize = 38.dp,
+                        iconSize = 14.dp,
+                        contentDesc = stringResource(R.string.random_play_close),
+                        tag = "random_play_close_button"
+                    )
+                    Text(
+                        text = stringResource(R.string.random_play_title),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            letterSpacing = 1.0.sp,
+                            shadow = null
+                        ),
+                        color = McObsidian
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 320.dp, max = 460.dp)
+                        .dragonGlassPanel(
+                            cornerRadius = 0.dp,
+                            topColor = UiGlassTop,
+                            bottomColor = UiGlassBottom,
+                            borderColor = UiCrimsonLight,
+                            borderWidth = 1.3.dp
+                        )
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .background(UiCrimsonLight.copy(alpha = 0.15f))
+                            .border(1.dp, UiCrimsonLight.copy(alpha = 0.65f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PixelHudIcon(
+                            kind = PixelHudIconKind.MODE_PVP,
+                            tint = UiCrimsonLight,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(R.string.random_play_subtitle),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            letterSpacing = 0.9.sp,
+                            shadow = null
+                        ),
+                        color = DragonGold
+                    )
+
+                    Text(
+                        text = "TEAM FORMAT: ${teamMode.label}",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.7.sp,
+                            shadow = null
+                        ),
+                        color = UiTextPrimary
+                    )
+
+                    Text(
+                        text = stringResource(R.string.random_play_notice),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            shadow = null
+                        ),
+                        color = UiTextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    DragonTacticalButton(
+                        label = stringResource(R.string.action_close),
+                        onClick = onClose,
+                        tag = "random_play_return_button",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
     }
 }
 
@@ -292,11 +666,12 @@ private fun WarmYellowBlockyBackdrop(modifier: Modifier = Modifier) {
 private fun ModeSelectTopBar(
     onClose: () -> Unit
 ) {
-    val closeDesc = stringResource(R.string.mode_select_close)
+    val closeDesc = stringResource(R.string.campaign_level_select_close)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         DragonCloseIconButton(
             onClick = onClose,
@@ -304,6 +679,17 @@ private fun ModeSelectTopBar(
             iconSize = 14.dp,
             contentDesc = closeDesc,
             tag = "mode_select_close_button"
+        )
+        Text(
+            text = stringResource(R.string.campaign_level_select_title),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                letterSpacing = 1.0.sp,
+                shadow = null
+            ),
+            color = McObsidian
         )
     }
 }
@@ -547,42 +933,98 @@ private fun CompactHexagonNode(
                 )
             }
 
-            // ONLY the level number centered cleanly inside the badge
-            val numberFontSize = (hexSize.value * 0.34f).coerceIn(22f, 28f).sp
-            Text(
-                text = levelNumber.toString(),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = numberFontSize,
-                    shadow = null
-                ),
-                color = when {
-                    !isUnlocked -> Color(0xFFD0D6E0)
-                    isSelected -> McObsidian
-                    else -> Color(0xFFFFFFFF)
-                },
-                maxLines = 1,
-                textAlign = TextAlign.Center
-            )
-        }
-
-        // Minimal star icons below completed levels (zero text clutter)
-        if (isCompleted) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.testTag("level_${levelNumber}_completion_badge")
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                for (s in 1..3) {
-                    val earned = s <= stars.coerceIn(1, 3)
+                val numberFontSize = (hexSize.value * 0.34f).coerceIn(22f, 28f).sp
+                Text(
+                    text = levelNumber.toString(),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = numberFontSize,
+                        shadow = null
+                    ),
+                    color = when {
+                        !isUnlocked -> Color(0xFF9EA7B8)
+                        isSelected -> McObsidian
+                        else -> Color(0xFFFFFFFF)
+                    },
+                    maxLines = 1,
+                    textAlign = TextAlign.Center
+                )
+                if (!isUnlocked) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     PixelHudIcon(
-                        kind = if (earned) PixelHudIconKind.STAR_FULL else PixelHudIconKind.STAR_EMPTY,
-                        tint = if (earned) DragonGold else Color(0x884A5368),
-                        modifier = Modifier.size(11.dp)
+                        kind = PixelHudIconKind.LOCK,
+                        tint = Color(0xFFD0D6E0),
+                        modifier = Modifier
+                            .size(13.dp)
+                            .testTag("level_${levelNumber}_lock_icon")
                     )
                 }
+            }
+        }
+
+        // Clear status indicator below hexagon: earned stars (completed), SELECTED, UNLOCKED, or LOCKED
+        Spacer(modifier = Modifier.height(4.dp))
+        when {
+            isCompleted -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("level_${levelNumber}_completion_badge")
+                ) {
+                    for (s in 1..3) {
+                        val earned = s <= stars.coerceIn(1, 3)
+                        PixelHudIcon(
+                            kind = if (earned) PixelHudIconKind.STAR_FULL else PixelHudIconKind.STAR_EMPTY,
+                            tint = if (earned) DragonGold else Color(0x884A5368),
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
+                }
+            }
+            !isUnlocked -> {
+                Text(
+                    text = stringResource(R.string.mode_level_locked),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.6.sp,
+                        shadow = null
+                    ),
+                    color = Color(0xFF475063),
+                    modifier = Modifier.testTag("level_${levelNumber}_locked_label")
+                )
+            }
+            isSelected -> {
+                Text(
+                    text = stringResource(R.string.mode_level_selected),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.6.sp,
+                        shadow = null
+                    ),
+                    color = Color(0xFF8A5000)
+                )
+            }
+            else -> {
+                Text(
+                    text = stringResource(R.string.mode_level_unlocked),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.6.sp,
+                        shadow = null
+                    ),
+                    color = Color(0xFF0E538D)
+                )
             }
         }
     }

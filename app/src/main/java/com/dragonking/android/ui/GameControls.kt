@@ -1510,7 +1510,13 @@ enum class PixelHudIconKind {
     NEWS,
     GIFT,
     ACCOUNT,
-    LOGOUT
+    LOGOUT,
+    TEAM_SOLO,
+    TEAM_DUO,
+    TEAM_SQUAD,
+    FRIENDS,
+    GLOBE_WORLD,
+    PLUS
 }
 
 @Composable
@@ -2425,6 +2431,132 @@ fun PixelHudIcon(
                         cap = androidx.compose.ui.graphics.StrokeCap.Round,
                         join = androidx.compose.ui.graphics.StrokeJoin.Round
                     )
+                )
+            }
+            PixelHudIconKind.TEAM_SOLO -> {
+                drawCircle(color = tint, radius = 3.8f * u, center = pt(12f, 7.2f))
+                val shoulders = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(5.2f * u, 19.8f * u)
+                    cubicTo(5.2f * u, 14.4f * u, 8.2f * u, 12.8f * u, 12f * u, 12.8f * u)
+                    cubicTo(15.8f * u, 12.8f * u, 18.8f * u, 14.4f * u, 18.8f * u, 19.8f * u)
+                    close()
+                }
+                drawPath(path = shoulders, color = tint)
+            }
+            PixelHudIconKind.TEAM_DUO -> {
+                drawCircle(color = tint.copy(alpha = 0.8f), radius = 2.8f * u, center = pt(15.8f, 8.2f))
+                val rightBust = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(11.4f * u, 19.4f * u)
+                    cubicTo(11.6f * u, 15.2f * u, 13.4f * u, 13.6f * u, 15.8f * u, 13.6f * u)
+                    cubicTo(18.6f * u, 13.6f * u, 20.6f * u, 15.2f * u, 20.6f * u, 19.4f * u)
+                    close()
+                }
+                drawPath(path = rightBust, color = tint.copy(alpha = 0.8f))
+                drawCircle(color = tint, radius = 3.2f * u, center = pt(8.4f, 7.4f))
+                val leftBust = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(3.2f * u, 19.8f * u)
+                    cubicTo(3.2f * u, 14.8f * u, 5.4f * u, 13.0f * u, 8.4f * u, 13.0f * u)
+                    cubicTo(11.4f * u, 13.0f * u, 13.6f * u, 14.8f * u, 13.6f * u, 19.8f * u)
+                    close()
+                }
+                drawPath(path = leftBust, color = tint)
+            }
+            PixelHudIconKind.TEAM_SQUAD -> {
+                // Back left & right silhouettes
+                drawCircle(color = tint.copy(alpha = 0.72f), radius = 2.3f * u, center = pt(6.2f, 8.8f))
+                val leftSide = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(2.4f * u, 19.0f * u)
+                    cubicTo(2.4f * u, 15.2f * u, 4.0f * u, 13.8f * u, 6.2f * u, 13.8f * u)
+                    cubicTo(8.2f * u, 13.8f * u, 9.6f * u, 15.0f * u, 9.8f * u, 19.0f * u)
+                    close()
+                }
+                drawPath(path = leftSide, color = tint.copy(alpha = 0.72f))
+
+                drawCircle(color = tint.copy(alpha = 0.72f), radius = 2.3f * u, center = pt(17.8f, 8.8f))
+                val rightSide = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(14.2f * u, 19.0f * u)
+                    cubicTo(14.4f * u, 15.0f * u, 15.8f * u, 13.8f * u, 17.8f * u, 13.8f * u)
+                    cubicTo(20.0f * u, 13.8f * u, 21.6f * u, 15.2f * u, 21.6f * u, 19.0f * u)
+                    close()
+                }
+                drawPath(path = rightSide, color = tint.copy(alpha = 0.72f))
+
+                // Center leader silhouette
+                drawCircle(color = tint, radius = 3.1f * u, center = pt(12f, 6.8f))
+                val centerBust = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(7.0f * u, 20.0f * u)
+                    cubicTo(7.2f * u, 14.6f * u, 9.4f * u, 12.8f * u, 12.0f * u, 12.8f * u)
+                    cubicTo(14.6f * u, 12.8f * u, 16.8f * u, 14.6f * u, 17.0f * u, 20.0f * u)
+                    close()
+                }
+                drawPath(path = centerBust, color = tint)
+            }
+            PixelHudIconKind.FRIENDS -> {
+                drawCircle(color = tint.copy(alpha = 0.78f), radius = 2.6f * u, center = pt(16.2f, 8.0f))
+                val secondaryBust = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(12.2f * u, 18.8f * u)
+                    cubicTo(12.4f * u, 14.9f * u, 14.0f * u, 13.4f * u, 16.2f * u, 13.4f * u)
+                    cubicTo(18.8f * u, 13.4f * u, 20.8f * u, 14.9f * u, 20.8f * u, 18.8f * u)
+                    close()
+                }
+                drawPath(path = secondaryBust, color = tint.copy(alpha = 0.78f))
+                drawCircle(color = tint, radius = 3.3f * u, center = pt(8.6f, 7.6f))
+                val primaryBust = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(3.2f * u, 19.4f * u)
+                    cubicTo(3.2f * u, 14.6f * u, 5.6f * u, 12.8f * u, 8.6f * u, 12.8f * u)
+                    cubicTo(11.6f * u, 12.8f * u, 14.0f * u, 14.6f * u, 14.0f * u, 19.4f * u)
+                    close()
+                }
+                drawPath(path = primaryBust, color = tint)
+            }
+            PixelHudIconKind.GLOBE_WORLD -> {
+                val center = pt(12f, 12f)
+                val r = 9.0f * u
+                drawCircle(
+                    color = tint,
+                    radius = r,
+                    center = center,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeMed)
+                )
+                // Horizontal equator + parallels
+                drawLine(color = tint, start = pt(3.2f, 12f), end = pt(20.8f, 12f), strokeWidth = strokeThin)
+                drawLine(color = tint, start = pt(4.8f, 7.6f), end = pt(19.2f, 7.6f), strokeWidth = strokeThin * 0.9f)
+                drawLine(color = tint, start = pt(4.8f, 16.4f), end = pt(19.2f, 16.4f), strokeWidth = strokeThin * 0.9f)
+                // Central vertical axis + curved meridians
+                drawLine(color = tint, start = pt(12f, 3.2f), end = pt(12f, 20.8f), strokeWidth = strokeThin)
+                drawArc(
+                    color = tint,
+                    startAngle = -90f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = pt(7.4f, 3.2f),
+                    size = Size(9.2f * u, 17.6f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeThin)
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = 90f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = pt(7.4f, 3.2f),
+                    size = Size(9.2f * u, 17.6f * u),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeThin)
+                )
+            }
+            PixelHudIconKind.PLUS -> {
+                drawLine(
+                    color = tint,
+                    start = pt(12f, 5.2f),
+                    end = pt(12f, 18.8f),
+                    strokeWidth = strokeMed * 1.2f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+                drawLine(
+                    color = tint,
+                    start = pt(5.2f, 12f),
+                    end = pt(18.8f, 12f),
+                    strokeWidth = strokeMed * 1.2f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round
                 )
             }
         }

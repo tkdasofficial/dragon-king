@@ -213,16 +213,36 @@ fun SettingsWindowOverlay(
                         .width(leftRailWidth)
                         .fillMaxHeight()
                         .background(SettingsRailBg)
-                        .padding(top = 44.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .padding(top = 44.dp, bottom = 8.dp)
                 ) {
-                    SettingsCategory.entries.forEach { category ->
-                        SettingsCategoryTabButton(
-                            category = category,
-                            selected = category == activeCategory,
-                            onClick = { onSelectCategory(category) }
-                        )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        SettingsCategory.entries.forEach { category ->
+                            SettingsCategoryTabButton(
+                                category = category,
+                                selected = category == activeCategory,
+                                onClick = { onSelectCategory(category) }
+                            )
+                        }
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(SettingsDividerHairline)
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    SettingsRailLogoutButton(
+                        onClick = { showLogoutConfirm = true }
+                    )
                 }
 
                 // Vertical Hairline Divider

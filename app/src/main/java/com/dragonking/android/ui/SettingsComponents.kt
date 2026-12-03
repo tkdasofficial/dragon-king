@@ -175,6 +175,83 @@ internal fun SettingsCategoryTabButton(
 }
 
 @Composable
+internal fun SettingsRailLogoutButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val logoutContentDesc = stringResource(R.string.logout_icon_desc)
+    val logoutLabel = stringResource(R.string.logout_confirm_action).uppercase()
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .testTag("settings_left_logout_button")
+            .semantics { contentDescription = logoutContentDesc },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .background(
+                    brush = Brush.horizontalGradient(
+                        colors = if (pressed) {
+                            listOf(Color(0xFF4A1B24), Color(0xFF2B1016))
+                        } else {
+                            listOf(Color(0xFF2C131A), Color(0xFF190C12))
+                        }
+                    ),
+                    shape = RectangleShape
+                )
+                .drawBehind {
+                    drawRect(
+                        color = UiCrimsonLight.copy(alpha = if (pressed) 0.95f else 0.7f),
+                        topLeft = Offset.Zero,
+                        size = Size(2.5.dp.toPx(), size.height)
+                    )
+                    drawLine(
+                        color = UiCrimsonLight.copy(alpha = 0.35f),
+                        start = Offset.Zero,
+                        end = Offset(size.width, 0f),
+                        strokeWidth = 0.8.dp.toPx()
+                    )
+                }
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            PixelHudIcon(
+                kind = PixelHudIconKind.LOGOUT,
+                tint = UiCrimsonLight,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = logoutLabel,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.75.sp,
+                    shadow = null
+                ),
+                color = UiCrimsonLight,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 internal fun SettingsSectionHeader(
     title: String,
     modifier: Modifier = Modifier

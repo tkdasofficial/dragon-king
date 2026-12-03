@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -119,6 +120,8 @@ fun PlayerProfilePage(
     leaderboardEntries: List<LeaderboardEntryViewModel> = emptyList(),
     onClaimAchievement: (String) -> Unit = {},
     onRefreshLeaderboard: (String) -> Unit = {},
+    currentUserId: String = "",
+    onInspectPlayerProfile: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(ProfileSection.OVERVIEW) }
@@ -292,7 +295,9 @@ fun PlayerProfilePage(
                                 achievements = achievements,
                                 leaderboardEntries = leaderboardEntries,
                                 onClaimAchievement = onClaimAchievement,
-                                onRefreshLeaderboard = onRefreshLeaderboard
+                                onRefreshLeaderboard = onRefreshLeaderboard,
+                                currentUserId = currentUserId,
+                                onInspectPlayerProfile = onInspectPlayerProfile
                             )
                         }
                     }
@@ -1230,7 +1235,9 @@ private fun ProfileAchievementsContent(
     achievements: List<AchievementViewModel> = emptyList(),
     leaderboardEntries: List<LeaderboardEntryViewModel> = emptyList(),
     onClaimAchievement: (String) -> Unit = {},
-    onRefreshLeaderboard: (String) -> Unit = {}
+    onRefreshLeaderboard: (String) -> Unit = {},
+    currentUserId: String = "",
+    onInspectPlayerProfile: (String) -> Unit = {}
 ) {
     if (achievements.isEmpty() && leaderboardEntries.isEmpty()) {
         Column(
@@ -1432,9 +1439,13 @@ private fun ProfileAchievementsContent(
                 )
             } else {
                 leaderboardEntries.forEach { entry ->
+                    val canInspect = entry.userId.isNotBlank() &&
+                        entry.userId != "local" &&
+                        entry.userId != currentUserId
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .dragonGlassPanel(
                                 cornerRadius = 0.dp,
                                 topColor = UiGlassCard,
@@ -1442,6 +1453,15 @@ private fun ProfileAchievementsContent(
                                 borderColor = if (entry.rank <= 3) UiBorderGoldSoft else UiBorderSubtle,
                                 borderWidth = 0.8.dp
                             )
+                            .let { baseMod ->
+                                if (canInspect) {
+                                    baseMod
+                                        .clickable { onInspectPlayerProfile(entry.userId) }
+                                        .testTag("leaderboard_player_row_${entry.userId}")
+                                } else {
+                                    baseMod.testTag("leaderboard_player_row_${entry.userId}")
+                                }
+                            }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically

@@ -128,6 +128,22 @@ fun GameScreen(
     val googleUsernamePrompt by gameViewModel.googleUsernamePrompt.collectAsState()
     val connectionLostState by gameViewModel.connectionLostState.collectAsState()
     val authMetaInfo by gameViewModel.authMetaInfo.collectAsState()
+    val teamMode by gameViewModel.teamMode.collectAsState()
+    val teamPanelExpanded by gameViewModel.teamPanelExpanded.collectAsState()
+    val friendsPanelOpen by gameViewModel.friendsPanelOpen.collectAsState()
+    val friendsList by gameViewModel.friendsList.collectAsState()
+    val incomingFriendRequests by gameViewModel.incomingFriendRequests.collectAsState()
+    val socialSearchResults by gameViewModel.socialSearchResults.collectAsState()
+    val socialSearchQuery by gameViewModel.socialSearchQuery.collectAsState()
+    val socialBusy by gameViewModel.socialBusy.collectAsState()
+    val socialFeedbackMessage by gameViewModel.socialFeedbackMessage.collectAsState()
+    val inspectedPlayerProfile by gameViewModel.inspectedPlayerProfile.collectAsState()
+    val inspectedPlayerBusy by gameViewModel.inspectedPlayerBusy.collectAsState()
+    val worldRequestsPanelOpen by gameViewModel.worldRequestsPanelOpen.collectAsState()
+    val worldRequests by gameViewModel.worldRequests.collectAsState()
+    val teamState by gameViewModel.teamState.collectAsState()
+    val worldRequestsBusy by gameViewModel.worldRequestsBusy.collectAsState()
+    val worldRequestFeedback by gameViewModel.worldRequestFeedback.collectAsState()
     val context = LocalContext.current
     var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
     val frameTickState = remember { mutableLongStateOf(0L) }
@@ -156,6 +172,10 @@ fun GameScreen(
         PlayingBackHandler(gameViewModel = gameViewModel)
     }
 
+    androidx.activity.compose.BackHandler(enabled = inspectedPlayerProfile != null) {
+        gameViewModel.dismissPlayerProfile()
+    }
+
     LaunchedEffect(screenMode, settings.graphics.targetFps) {
         withFrameNanos { }
         runCatching { focusRequester.requestFocus() }
@@ -168,6 +188,8 @@ fun GameScreen(
             GameScreenMode.GUEST_ACCOUNT_CREATION,
             GameScreenMode.LEVEL_LOADING,
             GameScreenMode.MODE_SELECT,
+            GameScreenMode.CAMPAIGN_LEVEL_SELECT,
+            GameScreenMode.RANDOM_PLAY_ENTRY,
             GameScreenMode.EVENTS,
             GameScreenMode.MAIL -> return@LaunchedEffect
             GameScreenMode.HOME,
@@ -207,6 +229,8 @@ fun GameScreen(
                         GameScreenMode.GUEST_ACCOUNT_CREATION,
                         GameScreenMode.LEVEL_LOADING,
                         GameScreenMode.MODE_SELECT,
+                        GameScreenMode.CAMPAIGN_LEVEL_SELECT,
+                        GameScreenMode.RANDOM_PLAY_ENTRY,
                         GameScreenMode.EVENTS,
                         GameScreenMode.MAIL -> Unit
                     }
@@ -262,6 +286,8 @@ fun GameScreen(
                             GameScreenMode.GUEST_ACCOUNT_CREATION,
                             GameScreenMode.LEVEL_LOADING,
                             GameScreenMode.MODE_SELECT,
+                            GameScreenMode.CAMPAIGN_LEVEL_SELECT,
+                            GameScreenMode.RANDOM_PLAY_ENTRY,
                             GameScreenMode.EVENTS,
                             GameScreenMode.MAIL -> Unit
                         }
@@ -487,10 +513,45 @@ fun GameScreen(
                     onSpinRoyale = { gameViewModel.spinLuckRoyale(it) },
                     onClaimPassTier = { tier, track -> gameViewModel.claimDragonPassTier(tier, track) },
                     onUnlockPassPremium = { gameViewModel.unlockDragonPassPremium() },
-                    onRequestLogout = {
+                    selectedTeamMode = teamMode,
+                    teamPanelExpanded = teamPanelExpanded,
+                    onToggleTeamPanel = { gameViewModel.toggleTeamPanel() },
+                    onSelectTeamMode = { gameViewModel.selectTeamMode(it) },
+                    friendsPanelOpen = friendsPanelOpen,
+                    friendsList = friendsList,
+                    incomingFriendRequests = incomingFriendRequests,
+                    socialSearchResults = socialSearchResults,
+                    socialSearchQuery = socialSearchQuery,
+                    socialBusy = socialBusy,
+                    socialFeedbackMessage = socialFeedbackMessage,
+                    onOpenFriendsPanel = {
                         activeLobbyPlaceholder = null
-                        gameViewModel.logoutAccount()
-                    }
+                        gameViewModel.openFriendsPanel()
+                    },
+                    onCloseFriendsPanel = { gameViewModel.closeFriendsPanel() },
+                    onSocialSearchQueryChange = { gameViewModel.updateSocialSearchQuery(it) },
+                    onSocialSearchSubmit = { gameViewModel.searchSocialPlayers(it) },
+                    onAcceptFriendRequest = { gameViewModel.acceptFriendRequest(it) },
+                    onRejectFriendRequest = { gameViewModel.rejectFriendRequest(it) },
+                    onSendFriendRequest = { gameViewModel.sendFriendRequest(it) },
+                    onInspectPlayerProfile = { gameViewModel.viewPlayerProfile(it) },
+                    onClearSocialFeedback = { gameViewModel.clearSocialFeedback() },
+                    worldRequestsPanelOpen = worldRequestsPanelOpen,
+                    worldRequests = worldRequests,
+                    teamState = teamState,
+                    currentUserId = authSessionState.userId,
+                    worldRequestsBusy = worldRequestsBusy,
+                    worldRequestFeedback = worldRequestFeedback,
+                    onOpenWorldRequestsPanel = {
+                        activeLobbyPlaceholder = null
+                        gameViewModel.openWorldRequestsPanel()
+                    },
+                    onCloseWorldRequestsPanel = { gameViewModel.closeWorldRequestsPanel() },
+                    onCreateWorldRequest = { gameViewModel.createWorldRequest() },
+                    onCancelWorldRequest = { gameViewModel.cancelWorldRequest() },
+                    onInstantJoinWorldRequest = { gameViewModel.joinWorldRequestInstant(it) },
+                    onLeaveTeam = { gameViewModel.leaveTeam() },
+                    onClearWorldRequestFeedback = { gameViewModel.clearWorldRequestFeedback() }
                 )
             }
             GameScreenMode.PROFILE -> PlayerProfilePage(
@@ -509,7 +570,9 @@ fun GameScreen(
                 achievements = gameViewModel.effectiveAchievements(),
                 leaderboardEntries = leaderboardEntries,
                 onClaimAchievement = { gameViewModel.claimAchievement(it) },
-                onRefreshLeaderboard = { gameViewModel.refreshLeaderboard(it) }
+                onRefreshLeaderboard = { gameViewModel.refreshLeaderboard(it) },
+                currentUserId = authSessionState.userId,
+                onInspectPlayerProfile = { gameViewModel.viewPlayerProfile(it) }
             )
             GameScreenMode.CHARACTERS -> CharactersPage(
                 progression = progressionState,
@@ -544,13 +607,30 @@ fun GameScreen(
                 onDeleteMail = { gameViewModel.deleteMail(it) },
                 onClose = { gameViewModel.closeMail() }
             )
-            GameScreenMode.MODE_SELECT -> ModeSelectionPage(
+            GameScreenMode.MODE_SELECT -> {
+                val allLevels = LevelRegistry.all
+                val levelIndex = allLevels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
+                ModeSelectionHubPage(
+                    selectedLevelNumber = levelIndex + 1,
+                    unlockedCount = allLevels.count { it.config.id in unlockedLevelIds }.coerceAtLeast(1),
+                    totalLevels = allLevels.size,
+                    teamMode = teamMode,
+                    onOpenLevelMode = { gameViewModel.openCampaignLevelSelection() },
+                    onOpenRandomPlay = { gameViewModel.openRandomPlayEntry() },
+                    onClose = { gameViewModel.closeModeSelection() }
+                )
+            }
+            GameScreenMode.CAMPAIGN_LEVEL_SELECT -> ModeSelectionPage(
                 levels = LevelRegistry.all,
                 unlockedLevelIds = unlockedLevelIds,
                 selectedLevelId = selectedLevelId,
                 bestStarsByLevel = bestStarsByLevel,
                 onSelectLevel = { gameViewModel.selectLevel(it) },
-                onClose = { gameViewModel.closeModeSelection() }
+                onClose = { gameViewModel.closeCampaignLevelSelection() }
+            )
+            GameScreenMode.RANDOM_PLAY_ENTRY -> RandomPlayEntryPage(
+                teamMode = teamMode,
+                onClose = { gameViewModel.closeRandomPlayEntry() }
             )
             GameScreenMode.PLAYING -> {
                 PlayingHudAndBannerLayer(
@@ -667,6 +747,19 @@ fun GameScreen(
                 onUsernameChange = { gameViewModel.updateGooglePromptUsername(it) },
                 onSubmit = { gameViewModel.submitGooglePromptUsername() },
                 onCancelSignOut = { gameViewModel.dismissGooglePrompt() }
+            )
+        }
+
+        inspectedPlayerProfile?.let { profile ->
+            OtherPlayerProfileDialog(
+                profile = profile,
+                isBusy = inspectedPlayerBusy || socialBusy,
+                feedbackMessage = socialFeedbackMessage,
+                onSendFriendRequest = { gameViewModel.sendFriendRequest(it) },
+                onAcceptRequest = { gameViewModel.acceptFriendRequest(it) },
+                onDeleteFriend = { gameViewModel.deleteFriend(it) },
+                onLikePlayer = { gameViewModel.likeInspectedPlayer(it) },
+                onDismiss = { gameViewModel.dismissPlayerProfile() }
             )
         }
 

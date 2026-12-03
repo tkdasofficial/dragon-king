@@ -339,6 +339,155 @@ class BackendSyncCoordinator(
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Stage 1 Batch B: Friends, Requests, Likes & Other Player Profile
+    // -------------------------------------------------------------------------
+
+    suspend fun fetchFriendsSnapshot(): BackendResult<FriendsSnapshot> {
+        return when (val res = client.invokeFunction(
+            functionName = "social-friends",
+            method = "GET"
+        )) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseFriendsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun searchSocialPlayers(query: String): BackendResult<List<SocialPlayerSummary>> {
+        val body = JSONObject()
+            .put("action", "SEARCH_PLAYERS")
+            .put("query", query.trim())
+        return when (val res = client.invokeFunction("social-friends", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseSearchPlayers(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun sendFriendRequest(targetUserId: String): BackendResult<FriendsSnapshot> {
+        val body = JSONObject()
+            .put("action", "SEND_REQUEST")
+            .put("target_user_id", targetUserId.trim())
+        return when (val res = client.invokeFunction("social-friends", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseFriendsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun respondFriendRequest(requestId: String, decision: String): BackendResult<FriendsSnapshot> {
+        val body = JSONObject()
+            .put("action", "RESPOND_REQUEST")
+            .put("request_id", requestId.trim())
+            .put("decision", decision.trim().lowercase())
+        return when (val res = client.invokeFunction("social-friends", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseFriendsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun deleteFriend(targetUserId: String): BackendResult<FriendsSnapshot> {
+        val body = JSONObject()
+            .put("action", "DELETE_FRIEND")
+            .put("target_user_id", targetUserId.trim())
+        return when (val res = client.invokeFunction("social-friends", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseFriendsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun likePlayerProfile(targetUserId: String): BackendResult<Pair<Boolean, Int>> {
+        val body = JSONObject()
+            .put("action", "LIKE_PROFILE")
+            .put("target_user_id", targetUserId.trim())
+        return when (val res = client.invokeFunction("social-friends", body)) {
+            is BackendResult.Success -> {
+                val alreadyLiked = res.data.optBoolean("already_liked", false)
+                val likesCount = res.data.optInt("likes_count", 0).coerceAtLeast(0)
+                BackendResult.Success(alreadyLiked to likesCount)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun fetchOtherPlayerProfile(targetUserId: String): BackendResult<OtherPlayerProfileDetails> {
+        val cleanId = targetUserId.trim()
+        return when (val res = client.invokeFunction(
+            functionName = "get-player-profile",
+            method = "GET",
+            queryParams = mapOf("target_user_id" to cleanId)
+        )) {
+            is BackendResult.Success -> {
+                val parsed = Stage1SocialParsers.parseOtherPlayerProfile(res.data)
+                if (parsed != null) {
+                    BackendResult.Success(parsed)
+                } else {
+                    BackendResult.Error("PROFILE_NOT_FOUND", "Player profile unavailable.", 404)
+                }
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 1 Batch C: Teams & World Requests (Features 14-18)
+    // -------------------------------------------------------------------------
+
+    suspend fun fetchWorldRequestsAndTeamState(): BackendResult<WorldRequestsSnapshot> {
+        return when (val res = client.invokeFunction(
+            functionName = "team-world-requests",
+            method = "GET"
+        )) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseWorldRequestsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun setTeamModeRemote(teamMode: String): BackendResult<WorldRequestsSnapshot> {
+        val body = JSONObject()
+            .put("action", "SET_TEAM_MODE")
+            .put("team_mode", teamMode.trim().uppercase())
+        return when (val res = client.invokeFunction("team-world-requests", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseWorldRequestsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun createWorldRequest(): BackendResult<WorldRequestsSnapshot> {
+        val body = JSONObject()
+            .put("action", "CREATE_WORLD_REQUEST")
+        return when (val res = client.invokeFunction("team-world-requests", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseWorldRequestsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun joinWorldRequestInstant(requestId: String): BackendResult<WorldRequestsSnapshot> {
+        val body = JSONObject()
+            .put("action", "JOIN_WORLD_REQUEST")
+            .put("request_id", requestId.trim())
+        return when (val res = client.invokeFunction("team-world-requests", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseWorldRequestsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun cancelWorldRequest(): BackendResult<WorldRequestsSnapshot> {
+        val body = JSONObject()
+            .put("action", "CANCEL_WORLD_REQUEST")
+        return when (val res = client.invokeFunction("team-world-requests", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseWorldRequestsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun leaveTeam(): BackendResult<WorldRequestsSnapshot> {
+        val body = JSONObject()
+            .put("action", "LEAVE_TEAM")
+        return when (val res = client.invokeFunction("team-world-requests", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage1SocialParsers.parseWorldRequestsSnapshot(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
     fun hydrateFromBootstrapJson(
         root: JSONObject,
         currentBundle: PersistedPlayerBundle

@@ -311,4 +311,53 @@
     <string name="hud_gliding_badge">GLIDING</string>
     <string name="hud_freefall_badge">FREEFALL</string>
     <string name="hud_wind_warning">STORM GUST</string>
+
+    <!-- Stage 1 Batch A: Mode Selection, Team Mode & Horizontal Campaign Level Select -->
+    <string name="mode_hub_title">SELECT MODE</string>
+    <string name="mode_hub_level_mode_title">LEVEL MODE</string>
+    <string name="mode_hub_level_mode_desc">Campaign stages, bosses &amp; progression</string>
+    <string name="mode_hub_random_play_title">RANDOM PLAY</string>
+    <string name="mode_hub_random_play_desc">PvP Arena matchmaking entry</string>
+    <string name="campaign_level_select_title">LEVEL SELECTION</string>
+    <string name="campaign_level_select_close">Close Level Selection</string>
+    <string name="random_play_title">RANDOM PLAY • PVP ARENA</string>
+    <string name="random_play_subtitle">ONLINE MATCHMAKING ENTRY POINT</string>
+    <string name="random_play_notice">Real-time PvP matchmaking and arena battles unlock in an upcoming multiplayer update.</string>
+    <string name="random_play_close">Close Random Play</string>
+    <string name="lobby_team_mode_desc">Team Mode</string>
+    <string name="team_mode_solo">SOLO</string>
+    <string name="team_mode_duo">DUO</string>
+    <string name="team_mode_squad">SQUAD</string>
+
+    <!-- Stage 1 Batch B: Friends Panel, Requests & Profile Social -->
+    <string name="lobby_friends_button_desc">Friends</string>
+    <string name="friends_panel_title">FRIENDS</string>
+    <string name="friends_panel_close">Close Friends</string>
+    <string name="friends_incoming_header">INCOMING REQUESTS</string>
+    <string name="friends_list_header">YOUR FRIENDS</string>
+    <string name="friends_find_header">FIND PLAYERS</string>
+    <string name="friends_search_placeholder">Search username or ID...</string>
+    <string name="friends_search_button">SEARCH</string>
+    <string name="friends_empty_list">No friends yet. Tap a player below to add them.</string>
+    <string name="friends_search_empty">No matching players found.</string>
+    <string name="friends_accept">ACCEPT</string>
+    <string name="friends_reject">REJECT</string>
+    <string name="friends_add_friend">ADD FRIEND</string>
+    <string name="friends_request_pending">PENDING</string>
+    <string name="friends_view_profile">PROFILE</string>
+    <string name="friends_delete_friend">DELETE FRIEND</string>
+    <string name="friends_like">LIKE</string>
+    <string name="friends_liked">LIKED</string>
+    <string name="friends_status_friend">FRIEND</string>
+
+    <!-- Stage 1 Batch C: World Requests & Teams -->
+    <string name="lobby_world_requests_desc">World Requests</string>
+    <string name="world_requests_title">WORLD REQUESTS</string>
+    <string name="world_requests_close">Close World Requests</string>
+    <string name="world_requests_empty">No active world requests. Broadcast your squad below!</string>
+    <string name="world_requests_create">CREATE WORLD REQUEST</string>
+    <string name="world_requests_cancel">CANCEL MY REQUEST</string>
+    <string name="world_requests_join_desc">Instant Join Team</string>
+    <string name="world_requests_leave_team">LEAVE TEAM</string>
+    <string name="world_requests_active_badge">ACTIVE</string>
 </resources>

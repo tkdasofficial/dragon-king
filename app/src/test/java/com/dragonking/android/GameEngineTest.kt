@@ -979,12 +979,24 @@ class GameEngineTest {
     }
 
     @Test
-    fun `level wave pattern follows center upper center lower sequence and room config switches cleanly`() {
-        // Level 1..8 pattern: CENTER (0), UPPER (-1), CENTER (0), LOWER (+1), CENTER (0), UPPER (-1), CENTER (0), LOWER (+1)
-        val expectedSlots = listOf(0f, -1f, 0f, 1f, 0f, -1f, 0f, 1f)
-        for (i in expectedSlots.indices) {
-            assertEquals("Wave slot mismatch at level ${i + 1}", expectedSlots[i], waveSlotForIndex(i), 0.0001f)
+    fun `level row pattern aligns horizontally at center and room config switches cleanly`() {
+        for (i in 0..7) {
+            assertEquals("Horizontal slot mismatch at level ${i + 1}", 0f, waveSlotForIndex(i), 0.0001f)
         }
+
+        val vm = GameViewModel()
+        vm.openModeSelection()
+        assertEquals(GameScreenMode.MODE_SELECT, vm.screenMode.value)
+        vm.openCampaignLevelSelection()
+        assertEquals(GameScreenMode.CAMPAIGN_LEVEL_SELECT, vm.screenMode.value)
+        vm.closeCampaignLevelSelection()
+        assertEquals(GameScreenMode.MODE_SELECT, vm.screenMode.value)
+        vm.openRandomPlayEntry()
+        assertEquals(GameScreenMode.RANDOM_PLAY_ENTRY, vm.screenMode.value)
+        vm.closeRandomPlayEntry()
+        assertEquals(GameScreenMode.MODE_SELECT, vm.screenMode.value)
+        vm.closeModeSelection()
+        assertEquals(GameScreenMode.HOME, vm.screenMode.value)
 
         val challengeConfig = RoomDraftConfig()
         assertEquals(RoomType.CHALLENGE, challengeConfig.roomType)

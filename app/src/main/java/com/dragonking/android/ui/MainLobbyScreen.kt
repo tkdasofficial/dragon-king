@@ -4,10 +4,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,8 +64,12 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
+import com.dragonking.android.backend.IncomingFriendRequestItem
+import com.dragonking.android.backend.PlayerTeamState
 import com.dragonking.android.backend.RemoteServerCatalogSnapshot
 import com.dragonking.android.backend.RoyaleSpinOutcome
+import com.dragonking.android.backend.SocialPlayerSummary
+import com.dragonking.android.backend.WorldRequestItem
 import com.dragonking.android.progression.PlayerWallet
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
@@ -138,15 +146,47 @@ fun MainLobbyOverlay(
     onSpinRoyale: (Int) -> Unit = {},
     onClaimPassTier: (Int, String) -> Unit = { _, _ -> },
     onUnlockPassPremium: () -> Unit = {},
-    onRequestLogout: () -> Unit = {},
+    selectedTeamMode: TeamMode = TeamMode.SOLO,
+    teamPanelExpanded: Boolean = false,
+    onToggleTeamPanel: () -> Unit = {},
+    onSelectTeamMode: (TeamMode) -> Unit = {},
+    friendsPanelOpen: Boolean = false,
+    friendsList: List<SocialPlayerSummary> = emptyList(),
+    incomingFriendRequests: List<IncomingFriendRequestItem> = emptyList(),
+    socialSearchResults: List<SocialPlayerSummary> = emptyList(),
+    socialSearchQuery: String = "",
+    socialBusy: Boolean = false,
+    socialFeedbackMessage: String? = null,
+    onOpenFriendsPanel: () -> Unit = {},
+    onCloseFriendsPanel: () -> Unit = {},
+    onSocialSearchQueryChange: (String) -> Unit = {},
+    onSocialSearchSubmit: (String) -> Unit = {},
+    onAcceptFriendRequest: (String) -> Unit = {},
+    onRejectFriendRequest: (String) -> Unit = {},
+    onSendFriendRequest: (String) -> Unit = {},
+    onInspectPlayerProfile: (String) -> Unit = {},
+    onClearSocialFeedback: () -> Unit = {},
+    worldRequestsPanelOpen: Boolean = false,
+    worldRequests: List<WorldRequestItem> = emptyList(),
+    teamState: PlayerTeamState = PlayerTeamState(),
+    currentUserId: String = "",
+    worldRequestsBusy: Boolean = false,
+    worldRequestFeedback: String? = null,
+    onOpenWorldRequestsPanel: () -> Unit = {},
+    onCloseWorldRequestsPanel: () -> Unit = {},
+    onCreateWorldRequest: () -> Unit = {},
+    onCancelWorldRequest: () -> Unit = {},
+    onInstantJoinWorldRequest: (String) -> Unit = {},
+    onLeaveTeam: () -> Unit = {},
+    onClearWorldRequestFeedback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var showLogoutConfirm by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = (activePlaceholder != null || showLogoutConfirm) && !settingsOpen) {
+    BackHandler(enabled = (activePlaceholder != null || teamPanelExpanded || friendsPanelOpen || worldRequestsPanelOpen) && !settingsOpen) {
         when {
-            showLogoutConfirm -> showLogoutConfirm = false
             activePlaceholder != null -> onDismissPlaceholder()
+            worldRequestsPanelOpen -> onCloseWorldRequestsPanel()
+            friendsPanelOpen -> onCloseFriendsPanel()
+            teamPanelExpanded -> onToggleTeamPanel()
         }
     }
 
@@ -186,8 +226,8 @@ fun MainLobbyOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(activePlaceholder == null && !settingsOpen) {
-                    if (activePlaceholder != null || settingsOpen) return@pointerInput
+                .pointerInput(activePlaceholder == null && !settingsOpen && !friendsPanelOpen && !worldRequestsPanelOpen) {
+                    if (activePlaceholder != null || settingsOpen || friendsPanelOpen || worldRequestsPanelOpen) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = { onDragonDragStart() },
                         onDragEnd = { onDragonDragEnd() },
@@ -218,7 +258,7 @@ fun MainLobbyOverlay(
             val leftNavWidth = (logicalW * 0.205f).coerceIn(136.dp, 168.dp)
             val leftNavCount = 6
             val leftTopOffset = topBarHeight + 4.dp
-            val leftBottomLogoutReserve = 50.dp
+            val leftBottomLogoutReserve = 56.dp
             val leftAvailableH = (vpH - leftTopOffset - leftBottomLogoutReserve).coerceAtLeast(184.dp)
             val leftVisualHeight = ((leftAvailableH - 18.dp) / leftNavCount.toFloat()).coerceIn(28.dp, 36.dp)
             val leftTouchHeight = 48.dp
@@ -231,7 +271,9 @@ fun MainLobbyOverlay(
 
             val actionWidth = (logicalW * 0.235f).coerceIn(170.dp, 224.dp)
             val levelBtnHeight = (vpH * 0.125f).coerceIn(48.dp, 52.dp)
+            val teamBtnGap = 6.dp
             val startBtnHeight = (vpH * 0.145f).coerceIn(50.dp, 58.dp)
+            val startTotalWidth = actionWidth + teamBtnGap + levelBtnHeight
 
             // 1. TOP BAR: Profile + Coins + Red Hex Gems (Left) | Mail + Settings (Right)
             LobbyTopBar(
@@ -274,29 +316,115 @@ fun MainLobbyOverlay(
                     .padding(top = leftTopOffset)
             )
 
-            // 2b. LEFT-SIDE ICON-ONLY LOGOUT BUTTON (Zero text label, >= 48dp accessible hit area)
+            // 2b. RIGHT-SIDE UTILITY: FRIENDS BUTTON
             LobbyIconUtilityButton(
-                icon = PixelHudIconKind.LOGOUT,
+                icon = PixelHudIconKind.FRIENDS,
                 iconTint = UiTextPrimary,
-                selected = showLogoutConfirm,
-                contentDesc = stringResource(R.string.logout_icon_desc),
-                tag = "lobby_logout_button",
-                onClick = { showLogoutConfirm = true },
+                selected = friendsPanelOpen,
+                showBadge = incomingFriendRequests.isNotEmpty(),
+                contentDesc = stringResource(R.string.lobby_friends_button_desc),
+                tag = "lobby_friends_button",
+                onClick = onOpenFriendsPanel,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = topBarHeight + 8.dp)
+            )
+
+            // 2c. BOTTOM-LEFT UTILITY: WORLD REQUESTS (GLOBE) BUTTON
+            LobbyIconUtilityButton(
+                icon = PixelHudIconKind.GLOBE_WORLD,
+                iconTint = UiTextPrimary,
+                selected = worldRequestsPanelOpen,
+                showBadge = worldRequests.any { it.creatorId != currentUserId },
+                contentDesc = stringResource(R.string.lobby_world_requests_desc),
+                tag = "lobby_world_requests_button",
+                onClick = onOpenWorldRequestsPanel,
                 modifier = Modifier.align(Alignment.BottomStart)
             )
 
-            // 3. BOTTOM-RIGHT ACTION STACK: LEVEL SELECTION CARD + GOLD START BUTTON
+            // 3. BOTTOM-RIGHT ACTION STACK: MODE/LEVEL CARD + SQUARE TEAM MODE BUTTON + START
             LobbyActionStack(
                 selectedLevelNumber = selectedLevelNumber,
                 stageName = stageName,
                 bestStars = bestStars,
                 levelBtnWidth = actionWidth,
                 levelBtnHeight = levelBtnHeight,
-                startBtnWidth = actionWidth,
+                teamBtnGap = teamBtnGap,
+                startBtnWidth = startTotalWidth,
                 startBtnHeight = startBtnHeight,
+                selectedTeamMode = selectedTeamMode,
+                teamPanelExpanded = teamPanelExpanded,
                 onLevelSelectionClick = onOpenModeSelection,
+                onToggleTeamPanel = onToggleTeamPanel,
                 onStartClick = onStartGame,
                 modifier = Modifier.align(Alignment.BottomEnd)
+            )
+
+            // 3b. EXPANDABLE/COLLAPSIBLE TEAM PANEL (OPENS UPWARD ABOVE TEAM MODE BUTTON; NO X BUTTON)
+            AnimatedVisibility(
+                visible = teamPanelExpanded,
+                enter = expandVertically(
+                    expandFrom = Alignment.Bottom,
+                    animationSpec = tween(160)
+                ) + fadeIn(tween(140)),
+                exit = shrinkVertically(
+                    shrinkTowards = Alignment.Bottom,
+                    animationSpec = tween(130)
+                ) + fadeOut(tween(110)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = startBtnHeight + 8.dp + levelBtnHeight + 8.dp)
+            ) {
+                LobbyTeamModePanel(
+                    selectedTeamMode = selectedTeamMode,
+                    onSelectTeamMode = onSelectTeamMode
+                )
+            }
+        }
+
+        // 3c. SLIDE-OUT FRIENDS & REQUESTS PANEL
+        AnimatedVisibility(
+            visible = friendsPanelOpen,
+            enter = slideInHorizontally(initialOffsetX = { it / 2 }, animationSpec = tween(180)) + fadeIn(tween(150)),
+            exit = slideOutHorizontally(targetOffsetX = { it / 2 }, animationSpec = tween(140)) + fadeOut(tween(120))
+        ) {
+            LobbyFriendsPanelDrawer(
+                friends = friendsList,
+                incomingRequests = incomingFriendRequests,
+                searchResults = socialSearchResults,
+                searchQuery = socialSearchQuery,
+                isBusy = socialBusy,
+                feedbackMessage = socialFeedbackMessage,
+                onSearchQueryChange = onSocialSearchQueryChange,
+                onSearchSubmit = onSocialSearchSubmit,
+                onAcceptRequest = onAcceptFriendRequest,
+                onRejectRequest = onRejectFriendRequest,
+                onSendFriendRequest = onSendFriendRequest,
+                onInspectPlayerProfile = onInspectPlayerProfile,
+                onClearFeedback = onClearSocialFeedback,
+                onClose = onCloseFriendsPanel
+            )
+        }
+
+        // 3d. SLIDE-OUT WORLD REQUESTS CAROUSEL DRAWER
+        AnimatedVisibility(
+            visible = worldRequestsPanelOpen,
+            enter = slideInHorizontally(initialOffsetX = { it / 2 }, animationSpec = tween(180)) + fadeIn(tween(150)),
+            exit = slideOutHorizontally(targetOffsetX = { it / 2 }, animationSpec = tween(140)) + fadeOut(tween(120))
+        ) {
+            LobbyWorldRequestsDrawer(
+                worldRequests = worldRequests,
+                teamState = teamState,
+                currentUserId = currentUserId,
+                isBusy = worldRequestsBusy,
+                feedbackMessage = worldRequestFeedback,
+                onCreateWorldRequest = onCreateWorldRequest,
+                onCancelWorldRequest = onCancelWorldRequest,
+                onInstantJoinRequest = onInstantJoinWorldRequest,
+                onLeaveTeam = onLeaveTeam,
+                onInspectCreatorProfile = onInspectPlayerProfile,
+                onClearFeedback = onClearWorldRequestFeedback,
+                onClose = onCloseWorldRequestsPanel
             )
         }
 
@@ -383,16 +511,6 @@ fun MainLobbyOverlay(
                     }
                 }
             }
-        }
-
-        if (showLogoutConfirm) {
-            LogoutConfirmationDialog(
-                onConfirm = {
-                    showLogoutConfirm = false
-                    onRequestLogout()
-                },
-                onDismiss = { showLogoutConfirm = false }
-            )
         }
     }
 }
@@ -1000,9 +1118,13 @@ private fun LobbyActionStack(
     bestStars: Int,
     levelBtnWidth: Dp,
     levelBtnHeight: Dp,
+    teamBtnGap: Dp,
     startBtnWidth: Dp,
     startBtnHeight: Dp,
+    selectedTeamMode: TeamMode,
+    teamPanelExpanded: Boolean,
     onLevelSelectionClick: () -> Unit,
+    onToggleTeamPanel: () -> Unit,
     onStartClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1014,106 +1136,152 @@ private fun LobbyActionStack(
         label = "level_card_scale"
     )
 
+    val teamInteraction = remember { MutableInteractionSource() }
+    val teamPressed by teamInteraction.collectIsPressedAsState()
+    val teamHighlighted = teamPanelExpanded || teamPressed
+    val teamScale by animateFloatAsState(
+        targetValue = if (teamPressed) 0.95f else 1f,
+        animationSpec = tween(80),
+        label = "team_btn_scale"
+    )
+
     val badgeSize = (levelBtnHeight - 16.dp).coerceIn(30.dp, 36.dp)
     val levelIconSize = (badgeSize * 0.58f).coerceIn(16.dp, 20.dp)
     val startFontSize = (startBtnHeight.value * 0.295f).coerceIn(14.5f, 18.sp.value).sp
+    val teamDesc = stringResource(R.string.lobby_team_mode_desc)
 
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Sleek Mode / Level Selection Card above START
+        // Side-by-side controls: Left retains original Level Selection size (opens Mode Selection), Right is square Team Mode icon button
         Row(
-            modifier = Modifier
-                .width(levelBtnWidth)
-                .height(levelBtnHeight)
-                .graphicsLayer {
-                    scaleX = levelScale
-                    scaleY = levelScale
-                }
-                .dragonGlassPanel(
-                    cornerRadius = 0.dp,
-                    topColor = if (levelPressed) Color(0xEB263459) else Color(0xE01A284A),
-                    bottomColor = Color(0xE60E162B),
-                    borderColor = if (levelPressed) DragonGold else Color(0x888EA6D6),
-                    borderWidth = 1.dp
-                )
-                .clickable(
-                    interactionSource = levelInteraction,
-                    indication = null,
-                    onClick = onLevelSelectionClick
-                )
-                .padding(horizontal = 9.dp)
-                .testTag("lobby_level_select_button"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            horizontalArrangement = Arrangement.spacedBy(teamBtnGap)
         ) {
+            Row(
+                modifier = Modifier
+                    .width(levelBtnWidth)
+                    .height(levelBtnHeight)
+                    .graphicsLayer {
+                        scaleX = levelScale
+                        scaleY = levelScale
+                    }
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = if (levelPressed) Color(0xEB263459) else Color(0xE01A284A),
+                        bottomColor = Color(0xE60E162B),
+                        borderColor = if (levelPressed) DragonGold else Color(0x888EA6D6),
+                        borderWidth = 1.dp
+                    )
+                    .clickable(
+                        interactionSource = levelInteraction,
+                        indication = null,
+                        onClick = onLevelSelectionClick
+                    )
+                    .padding(horizontal = 9.dp)
+                    .testTag("lobby_level_select_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(badgeSize)
+                        .background(Color(0x24FFD54F), RectangleShape)
+                        .border(width = 0.8.dp, color = UiBorderGoldSoft, shape = RectangleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelHudIcon(
+                        kind = PixelHudIconKind.MAP,
+                        tint = DragonGold,
+                        modifier = Modifier.size(levelIconSize)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = "LEVEL $selectedLevelNumber",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            lineHeight = 13.sp,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = UiTextPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("lobby_selected_level_text")
+                    )
+                    Text(
+                        text = stageName.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 9.8.sp,
+                            lineHeight = 11.5.sp,
+                            letterSpacing = 0.35.sp,
+                            shadow = null
+                        ),
+                        color = DragonGold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (bestStars > 0) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.semantics { contentDescription = "Best rating $bestStars of 3 stars" }
+                    ) {
+                        for (i in 1..3) {
+                            val earned = i <= bestStars
+                            PixelHudIcon(
+                                kind = if (earned) PixelHudIconKind.STAR_FULL else PixelHudIconKind.STAR_EMPTY,
+                                tint = if (earned) DragonGold else UiTextMuted,
+                                modifier = Modifier.size(10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Right square Team Mode icon button
             Box(
                 modifier = Modifier
-                    .size(badgeSize)
-                    .background(Color(0x24FFD54F), RectangleShape)
-                    .border(width = 0.8.dp, color = UiBorderGoldSoft, shape = RectangleShape),
+                    .size(levelBtnHeight)
+                    .graphicsLayer {
+                        scaleX = teamScale
+                        scaleY = teamScale
+                    }
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = if (teamHighlighted) Color(0xEB28365A) else Color(0xE01A284A),
+                        bottomColor = Color(0xE60E162B),
+                        borderColor = if (teamHighlighted) DragonGold else Color(0x888EA6D6),
+                        borderWidth = if (teamHighlighted) 1.3.dp else 1.dp
+                    )
+                    .clickable(
+                        interactionSource = teamInteraction,
+                        indication = null,
+                        onClick = onToggleTeamPanel
+                    )
+                    .semantics { contentDescription = "$teamDesc ${selectedTeamMode.label}" }
+                    .testTag("lobby_team_mode_button"),
                 contentAlignment = Alignment.Center
             ) {
                 PixelHudIcon(
-                    kind = PixelHudIconKind.MAP,
-                    tint = DragonGold,
-                    modifier = Modifier.size(levelIconSize)
+                    kind = teamModeIcon(selectedTeamMode),
+                    tint = if (teamHighlighted) DragonGold else UiTextPrimary,
+                    modifier = Modifier.size((levelBtnHeight * 0.46f).coerceIn(20.dp, 24.dp))
                 )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                Text(
-                    text = "LEVEL $selectedLevelNumber",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp,
-                        lineHeight = 13.sp,
-                        letterSpacing = 0.5.sp
-                    ),
-                    color = UiTextPrimary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("lobby_selected_level_text")
-                )
-                Text(
-                    text = stageName.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 9.8.sp,
-                        lineHeight = 11.5.sp,
-                        letterSpacing = 0.35.sp,
-                        shadow = null
-                    ),
-                    color = DragonGold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (bestStars > 0) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.semantics { contentDescription = "Best rating $bestStars of 3 stars" }
-                ) {
-                    for (i in 1..3) {
-                        val earned = i <= bestStars
-                        PixelHudIcon(
-                            kind = if (earned) PixelHudIconKind.STAR_FULL else PixelHudIconKind.STAR_EMPTY,
-                            tint = if (earned) DragonGold else UiTextMuted,
-                            modifier = Modifier.size(10.dp)
-                        )
-                    }
-                }
             }
         }
 
@@ -1131,6 +1299,80 @@ private fun LobbyActionStack(
                 .width(startBtnWidth)
                 .height(startBtnHeight)
         )
+    }
+}
+
+private fun teamModeIcon(mode: TeamMode): PixelHudIconKind = when (mode) {
+    TeamMode.SOLO -> PixelHudIconKind.TEAM_SOLO
+    TeamMode.DUO -> PixelHudIconKind.TEAM_DUO
+    TeamMode.SQUAD -> PixelHudIconKind.TEAM_SQUAD
+}
+
+@Composable
+private fun LobbyTeamModePanel(
+    selectedTeamMode: TeamMode,
+    onSelectTeamMode: (TeamMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .width(138.dp)
+            .height(150.dp)
+            .dragonGlassPanel(
+                cornerRadius = 0.dp,
+                topColor = UiGlassTop,
+                bottomColor = UiGlassBottom,
+                borderColor = UiBorderGold,
+                borderWidth = 1.2.dp
+            )
+            .testTag("lobby_team_panel")
+    ) {
+        val entries = listOf(
+            Triple(TeamMode.SOLO, R.string.team_mode_solo, "team_mode_option_solo"),
+            Triple(TeamMode.DUO, R.string.team_mode_duo, "team_mode_option_duo"),
+            Triple(TeamMode.SQUAD, R.string.team_mode_squad, "team_mode_option_squad")
+        )
+        entries.forEachIndexed { idx, (mode, labelRes, tag) ->
+            val selected = selectedTeamMode == mode
+            val labelText = stringResource(labelRes)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(if (selected) Color(0x38FFD54F) else Color.Transparent)
+                    .clickable { onSelectTeamMode(mode) }
+                    .padding(horizontal = 12.dp)
+                    .testTag(tag),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PixelHudIcon(
+                    kind = teamModeIcon(mode),
+                    tint = if (selected) DragonGold else UiTextPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.8.sp,
+                        shadow = null
+                    ),
+                    color = if (selected) DragonGold else UiTextPrimary,
+                    maxLines = 1
+                )
+            }
+            if (idx < entries.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.8.dp)
+                        .background(UiBorderSubtle)
+                )
+            }
+        }
     }
 }
 

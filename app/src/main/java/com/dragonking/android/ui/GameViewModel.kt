@@ -12,19 +12,27 @@ import com.dragonking.android.backend.CloudSyncStatus
 import com.dragonking.android.backend.ConnectionLostUiState
 import com.dragonking.android.backend.ConnectivityChecker
 import com.dragonking.android.backend.EmailMasker
+import com.dragonking.android.backend.FriendsSnapshot
 import com.dragonking.android.backend.GoogleCredentialHelper
 import com.dragonking.android.backend.GoogleSignInCredentialResult
 import com.dragonking.android.backend.GoogleUsernamePromptState
 import com.dragonking.android.backend.HeavenOtpFlowState
 import com.dragonking.android.backend.HeavenOtpStep
+import com.dragonking.android.backend.IncomingFriendRequestItem
 import com.dragonking.android.backend.LeaderboardEntryViewModel
 import com.dragonking.android.backend.NetworkConnectivityMonitor
+import com.dragonking.android.backend.OtherPlayerProfileDetails
+import com.dragonking.android.backend.OutgoingFriendRequestItem
+import com.dragonking.android.backend.PlayerTeamState
 import com.dragonking.android.backend.PlayerXpCalculator
 import com.dragonking.android.backend.RemoteServerCatalogSnapshot
 import com.dragonking.android.backend.RoyalePrizeModel
 import com.dragonking.android.backend.RoyaleSpinOutcome
+import com.dragonking.android.backend.SocialPlayerSummary
 import com.dragonking.android.backend.SupabaseConfig
 import com.dragonking.android.backend.SupportTicketViewModel
+import com.dragonking.android.backend.WorldRequestItem
+import com.dragonking.android.backend.WorldRequestsSnapshot
 import com.dragonking.android.core.DefaultLoadingExecutionHooks
 import com.dragonking.android.core.GameEngine
 import com.dragonking.android.core.GameplayEvent
@@ -108,6 +116,8 @@ enum class GameScreenMode {
     GUEST_ACCOUNT_CREATION,
     HOME,
     MODE_SELECT,
+    CAMPAIGN_LEVEL_SELECT,
+    RANDOM_PLAY_ENTRY,
     PROFILE,
     CHARACTERS,
     INVENTORY,
@@ -115,6 +125,15 @@ enum class GameScreenMode {
     MAIL,
     LEVEL_LOADING,
     PLAYING
+}
+
+enum class TeamMode(
+    val maxCapacity: Int,
+    val label: String
+) {
+    SOLO(1, "SOLO"),
+    DUO(2, "DUO"),
+    SQUAD(4, "SQUAD")
 }
 
 data class PlayerProfileStats(
@@ -195,6 +214,8 @@ class GameViewModel(
     private var benchmarkJob: Job? = null
     private var settingsSyncJob: Job? = null
     private var otpCooldownJob: Job? = null
+    private var heavenOtpJob: Job? = null
+    private var heavenOtpSessionToken: Long = 0L
     private var networkObserverJob: Job? = null
 
     private val _screenMode = MutableStateFlow(
@@ -225,6 +246,60 @@ class GameViewModel(
 
     private val _selectedMode = MutableStateFlow(GamePlayMode.RANK)
     val selectedMode: StateFlow<GamePlayMode> = _selectedMode.asStateFlow()
+
+    private val _teamMode = MutableStateFlow(TeamMode.SOLO)
+    val teamMode: StateFlow<TeamMode> = _teamMode.asStateFlow()
+
+    private val _teamPanelExpanded = MutableStateFlow(false)
+    val teamPanelExpanded: StateFlow<Boolean> = _teamPanelExpanded.asStateFlow()
+
+    private val _friendsPanelOpen = MutableStateFlow(false)
+    val friendsPanelOpen: StateFlow<Boolean> = _friendsPanelOpen.asStateFlow()
+
+    private val _friendsList = MutableStateFlow<List<SocialPlayerSummary>>(emptyList())
+    val friendsList: StateFlow<List<SocialPlayerSummary>> = _friendsList.asStateFlow()
+
+    private val _incomingFriendRequests = MutableStateFlow<List<IncomingFriendRequestItem>>(emptyList())
+    val incomingFriendRequests: StateFlow<List<IncomingFriendRequestItem>> = _incomingFriendRequests.asStateFlow()
+
+    private val _outgoingFriendRequests = MutableStateFlow<List<OutgoingFriendRequestItem>>(emptyList())
+    val outgoingFriendRequests: StateFlow<List<OutgoingFriendRequestItem>> = _outgoingFriendRequests.asStateFlow()
+
+    private val _socialSearchResults = MutableStateFlow<List<SocialPlayerSummary>>(emptyList())
+    val socialSearchResults: StateFlow<List<SocialPlayerSummary>> = _socialSearchResults.asStateFlow()
+
+    private val _socialSearchQuery = MutableStateFlow("")
+    val socialSearchQuery: StateFlow<String> = _socialSearchQuery.asStateFlow()
+
+    private val _socialBusy = MutableStateFlow(false)
+    val socialBusy: StateFlow<Boolean> = _socialBusy.asStateFlow()
+
+    private val _socialFeedbackMessage = MutableStateFlow<String?>(null)
+    val socialFeedbackMessage: StateFlow<String?> = _socialFeedbackMessage.asStateFlow()
+
+    private val _inspectedPlayerProfile = MutableStateFlow<OtherPlayerProfileDetails?>(null)
+    val inspectedPlayerProfile: StateFlow<OtherPlayerProfileDetails?> = _inspectedPlayerProfile.asStateFlow()
+
+    private val _inspectedPlayerBusy = MutableStateFlow(false)
+    val inspectedPlayerBusy: StateFlow<Boolean> = _inspectedPlayerBusy.asStateFlow()
+
+    private val _worldRequestsPanelOpen = MutableStateFlow(false)
+    val worldRequestsPanelOpen: StateFlow<Boolean> = _worldRequestsPanelOpen.asStateFlow()
+
+    private val _worldRequests = MutableStateFlow<List<WorldRequestItem>>(emptyList())
+    val worldRequests: StateFlow<List<WorldRequestItem>> = _worldRequests.asStateFlow()
+
+    private val _teamState = MutableStateFlow(PlayerTeamState())
+    val teamState: StateFlow<PlayerTeamState> = _teamState.asStateFlow()
+
+    private val _worldRequestsBusy = MutableStateFlow(false)
+    val worldRequestsBusy: StateFlow<Boolean> = _worldRequestsBusy.asStateFlow()
+
+    private val _worldRequestFeedback = MutableStateFlow<String?>(null)
+    val worldRequestFeedback: StateFlow<String?> = _worldRequestFeedback.asStateFlow()
+
+    private val _worldRequestTtlSeconds = MutableStateFlow(300)
+    val worldRequestTtlSeconds: StateFlow<Int> = _worldRequestTtlSeconds.asStateFlow()
 
     private val _unlockedLevelIds = MutableStateFlow(setOf(LevelRegistry.defaultLevel.config.id))
     val unlockedLevelIds: StateFlow<Set<String>> = _unlockedLevelIds.asStateFlow()
@@ -1133,6 +1208,7 @@ class GameViewModel(
     fun openModeSelection() {
         clearHeldInputs()
         _isPaused.value = false
+        _teamPanelExpanded.value = false
         val validSelection = LevelRegistry.all.any {
             it.config.id == _selectedLevelId.value && it.config.id in _unlockedLevelIds.value
         }
@@ -1147,6 +1223,492 @@ class GameViewModel(
 
     fun closeModeSelection() {
         _screenMode.value = GameScreenMode.HOME
+    }
+
+    fun openCampaignLevelSelection() {
+        clearHeldInputs()
+        _isPaused.value = false
+        _teamPanelExpanded.value = false
+        val validSelection = LevelRegistry.all.any {
+            it.config.id == _selectedLevelId.value && it.config.id in _unlockedLevelIds.value
+        }
+        if (!validSelection) {
+            _selectedLevelId.value = LevelRegistry.all
+                .lastOrNull { it.config.id in _unlockedLevelIds.value }
+                ?.config?.id
+                ?: LevelRegistry.defaultLevel.config.id
+        }
+        _screenMode.value = GameScreenMode.CAMPAIGN_LEVEL_SELECT
+        triggerUiFeedback()
+    }
+
+    fun closeCampaignLevelSelection() {
+        _screenMode.value = GameScreenMode.MODE_SELECT
+        triggerUiFeedback()
+    }
+
+    fun openRandomPlayEntry() {
+        clearHeldInputs()
+        _isPaused.value = false
+        _teamPanelExpanded.value = false
+        _screenMode.value = GameScreenMode.RANDOM_PLAY_ENTRY
+        triggerUiFeedback()
+    }
+
+    fun closeRandomPlayEntry() {
+        _screenMode.value = GameScreenMode.MODE_SELECT
+        triggerUiFeedback()
+    }
+
+    fun toggleTeamPanel() {
+        _teamPanelExpanded.value = !_teamPanelExpanded.value
+        triggerUiFeedback()
+    }
+
+    fun setTeamPanelExpanded(expanded: Boolean) {
+        _teamPanelExpanded.value = expanded
+    }
+
+    fun selectTeamMode(mode: TeamMode) {
+        if (_teamMode.value != mode) {
+            _teamMode.value = mode
+        }
+        triggerUiFeedback()
+        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            vmScope.launch {
+                when (val res = backendSyncCoordinator.setTeamModeRemote(mode.name)) {
+                    is BackendResult.Success -> applyWorldRequestsSnapshot(res.data)
+                    is BackendResult.Error -> _worldRequestFeedback.value = res.message
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 1 Batch C: World Requests & Teams (Features 14-18)
+    // -------------------------------------------------------------------------
+
+    fun openWorldRequestsPanel() {
+        _teamPanelExpanded.value = false
+        _friendsPanelOpen.value = false
+        _worldRequestsPanelOpen.value = true
+        _worldRequestFeedback.value = null
+        triggerUiFeedback()
+        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            refreshWorldRequests()
+        }
+    }
+
+    fun closeWorldRequestsPanel() {
+        _worldRequestsPanelOpen.value = false
+        _worldRequestFeedback.value = null
+        triggerUiFeedback()
+    }
+
+    fun toggleWorldRequestsPanel() {
+        if (_worldRequestsPanelOpen.value) closeWorldRequestsPanel() else openWorldRequestsPanel()
+    }
+
+    fun clearWorldRequestFeedback() {
+        _worldRequestFeedback.value = null
+    }
+
+    fun refreshWorldRequests() {
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            return
+        }
+        if (strictOnlineMode && !connectivityChecker.isNetworkAvailableNow()) {
+            _worldRequestFeedback.value = offlineConnectErrorMessage()
+            return
+        }
+        vmScope.launch {
+            _worldRequestsBusy.value = true
+            when (val res = backendSyncCoordinator.fetchWorldRequestsAndTeamState()) {
+                is BackendResult.Success -> applyWorldRequestsSnapshot(res.data)
+                is BackendResult.Error -> _worldRequestFeedback.value = res.message
+            }
+            _worldRequestsBusy.value = false
+        }
+    }
+
+    fun createWorldRequest() {
+        if (!requireStrictOnlineForGameplayAction("create world request")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+
+        // Feature 16: Solo creator automatically switches to Squad before publishing
+        if (_teamMode.value == TeamMode.SOLO) {
+            _teamMode.value = TeamMode.SQUAD
+        }
+
+        vmScope.launch {
+            _worldRequestsBusy.value = true
+            when (val res = backendSyncCoordinator.createWorldRequest()) {
+                is BackendResult.Success -> {
+                    applyWorldRequestsSnapshot(res.data)
+                    _worldRequestFeedback.value = if (res.data.switchedFromSoloToSquad) {
+                        "Switched to SQUAD and published World Request!"
+                    } else {
+                        "World Request published!"
+                    }
+                    soundPlayer.play(SoundCue.COIN)
+                }
+                is BackendResult.Error -> {
+                    _worldRequestFeedback.value = res.message
+                }
+            }
+            _worldRequestsBusy.value = false
+        }
+    }
+
+    fun joinWorldRequestInstant(requestId: String) {
+        val cleanId = requestId.trim()
+        if (cleanId.isBlank()) return
+        if (!requireStrictOnlineForGameplayAction("join world request")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+
+        vmScope.launch {
+            _worldRequestsBusy.value = true
+            when (val res = backendSyncCoordinator.joinWorldRequestInstant(cleanId)) {
+                is BackendResult.Success -> {
+                    applyWorldRequestsSnapshot(res.data)
+                    _worldRequestFeedback.value = "Joined team (${res.data.teamState.teamMode})!"
+                    soundPlayer.play(SoundCue.VICTORY)
+                }
+                is BackendResult.Error -> {
+                    _worldRequestFeedback.value = res.message
+                    // Refresh feed in case request expired or team filled concurrently
+                    when (val refreshRes = backendSyncCoordinator.fetchWorldRequestsAndTeamState()) {
+                        is BackendResult.Success -> applyWorldRequestsSnapshot(refreshRes.data)
+                        is BackendResult.Error -> Unit
+                    }
+                }
+            }
+            _worldRequestsBusy.value = false
+        }
+    }
+
+    fun cancelWorldRequest() {
+        if (!requireStrictOnlineForGameplayAction("cancel world request")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+
+        vmScope.launch {
+            _worldRequestsBusy.value = true
+            when (val res = backendSyncCoordinator.cancelWorldRequest()) {
+                is BackendResult.Success -> {
+                    applyWorldRequestsSnapshot(res.data)
+                    _worldRequestFeedback.value = "World Request cancelled."
+                    soundPlayer.play(SoundCue.UI_CLICK)
+                }
+                is BackendResult.Error -> _worldRequestFeedback.value = res.message
+            }
+            _worldRequestsBusy.value = false
+        }
+    }
+
+    fun leaveTeam() {
+        if (!requireStrictOnlineForGameplayAction("leave team")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+
+        vmScope.launch {
+            _worldRequestsBusy.value = true
+            when (val res = backendSyncCoordinator.leaveTeam()) {
+                is BackendResult.Success -> {
+                    applyWorldRequestsSnapshot(res.data)
+                    _teamMode.value = TeamMode.SOLO
+                    _worldRequestFeedback.value = "Left team."
+                    soundPlayer.play(SoundCue.UI_CLICK)
+                }
+                is BackendResult.Error -> _worldRequestFeedback.value = res.message
+            }
+            _worldRequestsBusy.value = false
+        }
+    }
+
+    private fun applyWorldRequestsSnapshot(snapshot: WorldRequestsSnapshot) {
+        _teamState.value = snapshot.teamState
+        _worldRequests.value = snapshot.worldRequests
+        _worldRequestTtlSeconds.value = snapshot.ttlSeconds
+        val mappedMode = when (snapshot.teamState.teamMode.uppercase()) {
+            "DUO" -> TeamMode.DUO
+            "SQUAD" -> TeamMode.SQUAD
+            else -> TeamMode.SOLO
+        }
+        _teamMode.value = mappedMode
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 1 Batch B: Friends Panel, Requests, Friend Profile & Likes
+    // -------------------------------------------------------------------------
+
+    fun openFriendsPanel() {
+        _teamPanelExpanded.value = false
+        _worldRequestsPanelOpen.value = false
+        _friendsPanelOpen.value = true
+        _socialFeedbackMessage.value = null
+        triggerUiFeedback()
+        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            refreshFriendsData(includeSearch = true)
+        }
+    }
+
+    fun closeFriendsPanel() {
+        _friendsPanelOpen.value = false
+        _socialFeedbackMessage.value = null
+        triggerUiFeedback()
+    }
+
+    fun toggleFriendsPanel() {
+        if (_friendsPanelOpen.value) closeFriendsPanel() else openFriendsPanel()
+    }
+
+    fun clearSocialFeedback() {
+        _socialFeedbackMessage.value = null
+    }
+
+    fun updateSocialSearchQuery(query: String) {
+        _socialSearchQuery.value = query
+    }
+
+    fun refreshFriendsData(includeSearch: Boolean = true) {
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            return
+        }
+        if (strictOnlineMode && !connectivityChecker.isNetworkAvailableNow()) {
+            _socialFeedbackMessage.value = offlineConnectErrorMessage()
+            return
+        }
+        vmScope.launch {
+            _socialBusy.value = true
+            when (val res = backendSyncCoordinator.fetchFriendsSnapshot()) {
+                is BackendResult.Success -> applyFriendsSnapshot(res.data)
+                is BackendResult.Error -> _socialFeedbackMessage.value = res.message
+            }
+            if (includeSearch) {
+                when (val searchRes = backendSyncCoordinator.searchSocialPlayers(_socialSearchQuery.value)) {
+                    is BackendResult.Success -> _socialSearchResults.value = searchRes.data
+                    is BackendResult.Error -> Unit
+                }
+            }
+            _socialBusy.value = false
+        }
+    }
+
+    fun searchSocialPlayers(query: String = _socialSearchQuery.value) {
+        _socialSearchQuery.value = query
+        if (!requireStrictOnlineForGameplayAction("search players")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        vmScope.launch {
+            _socialBusy.value = true
+            when (val res = backendSyncCoordinator.searchSocialPlayers(query)) {
+                is BackendResult.Success -> _socialSearchResults.value = res.data
+                is BackendResult.Error -> _socialFeedbackMessage.value = res.message
+            }
+            _socialBusy.value = false
+        }
+    }
+
+    fun sendFriendRequest(targetUserId: String) {
+        val cleanId = targetUserId.trim()
+        if (cleanId.isBlank()) return
+        if (!requireStrictOnlineForGameplayAction("send friend request")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        vmScope.launch {
+            _socialBusy.value = true
+            when (val res = backendSyncCoordinator.sendFriendRequest(cleanId)) {
+                is BackendResult.Success -> {
+                    applyFriendsSnapshot(res.data)
+                    _socialFeedbackMessage.value = "Friend request sent!"
+                    soundPlayer.play(SoundCue.UI_CLICK)
+                }
+                is BackendResult.Error -> _socialFeedbackMessage.value = res.message
+            }
+            _socialBusy.value = false
+        }
+    }
+
+    fun acceptFriendRequest(requestId: String) {
+        respondFriendRequest(requestId, "accept")
+    }
+
+    fun rejectFriendRequest(requestId: String) {
+        respondFriendRequest(requestId, "reject")
+    }
+
+    private fun respondFriendRequest(requestId: String, decision: String) {
+        val cleanId = requestId.trim()
+        if (cleanId.isBlank()) return
+        if (!requireStrictOnlineForGameplayAction("respond to friend request")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        vmScope.launch {
+            _socialBusy.value = true
+            when (val res = backendSyncCoordinator.respondFriendRequest(cleanId, decision)) {
+                is BackendResult.Success -> {
+                    applyFriendsSnapshot(res.data)
+                    _socialFeedbackMessage.value = if (decision == "accept") {
+                        "Friend added!"
+                    } else {
+                        "Friend request declined."
+                    }
+                    soundPlayer.play(if (decision == "accept") SoundCue.COIN else SoundCue.UI_CLICK)
+                }
+                is BackendResult.Error -> _socialFeedbackMessage.value = res.message
+            }
+            _socialBusy.value = false
+        }
+    }
+
+    fun viewPlayerProfile(targetUserId: String) {
+        val cleanId = targetUserId.trim()
+        if (cleanId.isBlank()) return
+        val selfId = backendSyncCoordinator.sessionManager.current.userId
+        if (selfId.isNotBlank() && cleanId == selfId) return
+
+        val cached = findCachedSocialPlayer(cleanId)
+        if (cached != null) {
+            _inspectedPlayerProfile.value = OtherPlayerProfileDetails(
+                userId = cached.userId,
+                playerUid = cached.playerUid,
+                username = cached.username,
+                avatarId = cached.avatarId,
+                frameId = cached.frameId,
+                titleId = cached.titleId,
+                accountLevel = cached.accountLevel,
+                totalLevelClears = cached.totalLevelClears,
+                likesCount = cached.likesCount,
+                isFriend = cached.isFriend,
+                incomingRequestId = cached.incomingRequestId,
+                outgoingRequestId = cached.outgoingRequestId
+            )
+        } else {
+            val lb = _leaderboardEntries.value.firstOrNull { it.userId == cleanId }
+            if (lb != null) {
+                _inspectedPlayerProfile.value = OtherPlayerProfileDetails(
+                    userId = lb.userId,
+                    playerUid = lb.playerUid,
+                    username = lb.username,
+                    totalXp = lb.score,
+                    isFriend = _friendsList.value.any { it.userId == cleanId },
+                    incomingRequestId = _incomingFriendRequests.value.firstOrNull { it.sender.userId == cleanId }?.requestId,
+                    outgoingRequestId = _outgoingFriendRequests.value.firstOrNull { it.receiver.userId == cleanId }?.requestId
+                )
+            }
+        }
+        triggerUiFeedback()
+
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            return
+        }
+        if (strictOnlineMode && !connectivityChecker.isNetworkAvailableNow()) {
+            _socialFeedbackMessage.value = offlineConnectErrorMessage()
+            return
+        }
+        vmScope.launch {
+            _inspectedPlayerBusy.value = true
+            when (val res = backendSyncCoordinator.fetchOtherPlayerProfile(cleanId)) {
+                is BackendResult.Success -> _inspectedPlayerProfile.value = res.data
+                is BackendResult.Error -> _socialFeedbackMessage.value = res.message
+            }
+            _inspectedPlayerBusy.value = false
+        }
+    }
+
+    fun dismissPlayerProfile() {
+        _inspectedPlayerProfile.value = null
+        _inspectedPlayerBusy.value = false
+    }
+
+    fun deleteFriend(targetUserId: String) {
+        val cleanId = targetUserId.trim()
+        if (cleanId.isBlank()) return
+        if (!requireStrictOnlineForGameplayAction("delete friend")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        vmScope.launch {
+            _socialBusy.value = true
+            _inspectedPlayerBusy.value = true
+            when (val res = backendSyncCoordinator.deleteFriend(cleanId)) {
+                is BackendResult.Success -> {
+                    applyFriendsSnapshot(res.data)
+                    _inspectedPlayerProfile.value = _inspectedPlayerProfile.value?.let { cur ->
+                        if (cur.userId == cleanId) cur.copy(
+                            isFriend = false,
+                            incomingRequestId = null,
+                            outgoingRequestId = null
+                        ) else cur
+                    }
+                    _socialFeedbackMessage.value = "Friend removed."
+                    soundPlayer.play(SoundCue.UI_CLICK)
+                }
+                is BackendResult.Error -> _socialFeedbackMessage.value = res.message
+            }
+            _socialBusy.value = false
+            _inspectedPlayerBusy.value = false
+        }
+    }
+
+    fun likeInspectedPlayer(targetUserId: String) {
+        val cleanId = targetUserId.trim()
+        if (cleanId.isBlank()) return
+        if (!requireStrictOnlineForGameplayAction("like player profile")) return
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        vmScope.launch {
+            _inspectedPlayerBusy.value = true
+            when (val res = backendSyncCoordinator.likePlayerProfile(cleanId)) {
+                is BackendResult.Success -> {
+                    val (alreadyLiked, totalLikes) = res.data
+                    _inspectedPlayerProfile.value = _inspectedPlayerProfile.value?.let { cur ->
+                        if (cur.userId == cleanId) cur.copy(likesCount = totalLikes, likedByMe = true) else cur
+                    }
+                    _friendsList.value = _friendsList.value.map {
+                        if (it.userId == cleanId) it.copy(likesCount = totalLikes) else it
+                    }
+                    _socialSearchResults.value = _socialSearchResults.value.map {
+                        if (it.userId == cleanId) it.copy(likesCount = totalLikes) else it
+                    }
+                    _socialFeedbackMessage.value = if (alreadyLiked) {
+                        "You already liked this player."
+                    } else {
+                        "Liked player profile!"
+                    }
+                    if (!alreadyLiked) soundPlayer.play(SoundCue.COIN)
+                }
+                is BackendResult.Error -> _socialFeedbackMessage.value = res.message
+            }
+            _inspectedPlayerBusy.value = false
+        }
+    }
+
+    private fun findCachedSocialPlayer(userId: String): SocialPlayerSummary? {
+        return _friendsList.value.firstOrNull { it.userId == userId }
+            ?: _socialSearchResults.value.firstOrNull { it.userId == userId }
+            ?: _incomingFriendRequests.value.firstOrNull { it.sender.userId == userId }?.sender
+            ?: _outgoingFriendRequests.value.firstOrNull { it.receiver.userId == userId }?.receiver
+    }
+
+    private fun applyFriendsSnapshot(snapshot: FriendsSnapshot) {
+        _friendsList.value = snapshot.friends
+        _incomingFriendRequests.value = snapshot.incomingRequests
+        _outgoingFriendRequests.value = snapshot.outgoingRequests
+
+        val friendIds = snapshot.friends.map { it.userId }.toSet()
+        val incomingMap = snapshot.incomingRequests.associate { it.sender.userId to it.requestId }
+        val outgoingMap = snapshot.outgoingRequests.associate { it.receiver.userId to it.requestId }
+
+        _socialSearchResults.value = _socialSearchResults.value.map { item ->
+            item.copy(
+                isFriend = item.userId in friendIds,
+                incomingRequestId = incomingMap[item.userId],
+                outgoingRequestId = outgoingMap[item.userId]
+            )
+        }
+        _inspectedPlayerProfile.value = _inspectedPlayerProfile.value?.let { cur ->
+            val friendMatch = snapshot.friends.firstOrNull { it.userId == cur.userId }
+            cur.copy(
+                isFriend = cur.userId in friendIds,
+                incomingRequestId = incomingMap[cur.userId],
+                outgoingRequestId = outgoingMap[cur.userId],
+                likesCount = friendMatch?.likesCount ?: cur.likesCount
+            )
+        }
     }
 
     fun openProfile() {
@@ -1500,6 +2062,8 @@ class GameViewModel(
     private fun isActiveAuthenticatedScreen(mode: GameScreenMode): Boolean = when (mode) {
         GameScreenMode.HOME,
         GameScreenMode.MODE_SELECT,
+        GameScreenMode.CAMPAIGN_LEVEL_SELECT,
+        GameScreenMode.RANDOM_PLAY_ENTRY,
         GameScreenMode.PROFILE,
         GameScreenMode.CHARACTERS,
         GameScreenMode.INVENTORY,
@@ -2172,6 +2736,10 @@ class GameViewModel(
             lastSyncEpochMillis = System.currentTimeMillis(),
             lastSyncMessage = "Synced (${hydrated.remoteCatalog.storeOffers.size} store offers)"
         )
+        if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            refreshFriendsData(includeSearch = false)
+            refreshWorldRequests()
+        }
     }
 
     private fun scheduleSettingsCloudSync(settings: GameSettings) {
@@ -2388,6 +2956,8 @@ class GameViewModel(
             return
         }
         clearAuthFeedback()
+        heavenOtpSessionToken++
+        heavenOtpJob?.cancel()
         otpCooldownJob?.cancel()
         _heavenOtpState.value = HeavenOtpFlowState(
             visible = true,
@@ -2397,7 +2967,8 @@ class GameViewModel(
     }
 
     fun closeHeavenOtpPopup() {
-        if (_heavenOtpState.value.isBusy) return
+        heavenOtpSessionToken++
+        heavenOtpJob?.cancel()
         otpCooldownJob?.cancel()
         _heavenOtpState.value = HeavenOtpFlowState()
         clearAuthFeedback()
@@ -2422,13 +2993,16 @@ class GameViewModel(
             _heavenOtpState.value = state.copy(errorMessage = offlineConnectErrorMessage())
             return
         }
+        val opToken = heavenOtpSessionToken
         _heavenOtpState.value = state.copy(isBusy = true, errorMessage = null, statusMessage = null)
-        vmScope.launch {
+        heavenOtpJob?.cancel()
+        heavenOtpJob = vmScope.launch {
             val res = if (state.isUpgradeFromGuest) {
                 backendSyncCoordinator.client.sendGuestUpgradeEmailOtp(email)
             } else {
                 backendSyncCoordinator.client.sendHeavenEmailOtp(email)
             }
+            if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
             when (res) {
                 is BackendResult.Success -> {
                     val masked = EmailMasker.mask(email).ifBlank { email }
@@ -2459,13 +3033,16 @@ class GameViewModel(
             _heavenOtpState.value = state.copy(errorMessage = offlineConnectErrorMessage())
             return
         }
+        val opToken = heavenOtpSessionToken
         _heavenOtpState.value = state.copy(isBusy = true, errorMessage = null)
-        vmScope.launch {
+        heavenOtpJob?.cancel()
+        heavenOtpJob = vmScope.launch {
             val res = if (state.isUpgradeFromGuest) {
                 backendSyncCoordinator.client.sendGuestUpgradeEmailOtp(email)
             } else {
                 backendSyncCoordinator.client.sendHeavenEmailOtp(email)
             }
+            if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
             when (res) {
                 is BackendResult.Success -> {
                     val masked = EmailMasker.mask(email).ifBlank { email }
@@ -2531,16 +3108,20 @@ class GameViewModel(
             return
         }
         val email = state.emailInput.trim()
+        val opToken = heavenOtpSessionToken
         _heavenOtpState.value = state.copy(isBusy = true, errorMessage = null)
-        vmScope.launch {
+        heavenOtpJob?.cancel()
+        heavenOtpJob = vmScope.launch {
             if (state.isUpgradeFromGuest) {
                 when (val upgradeRes = backendSyncCoordinator.client.verifyGuestUpgradeEmailOtp(email, code)) {
                     is BackendResult.Success -> {
+                        if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                         val bootstrap = backendSyncCoordinator.fetchBootstrap(
                             currentBundle = currentBundleSnapshot(),
                             deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
                             appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                         )
+                        if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                         if (bootstrap is BackendResult.Success) {
                             applyHydratedBootstrap(bootstrap.data)
                         } else {
@@ -2557,6 +3138,7 @@ class GameViewModel(
                         triggerUiFeedback()
                     }
                     is BackendResult.Error -> {
+                        if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                         _heavenOtpState.value = _heavenOtpState.value.copy(
                             isBusy = false,
                             errorMessage = upgradeRes.message
@@ -2568,11 +3150,13 @@ class GameViewModel(
 
             when (val verifyRes = backendSyncCoordinator.client.verifyHeavenEmailOtp(email, code)) {
                 is BackendResult.Success -> {
+                    if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                     val bootstrap = backendSyncCoordinator.fetchBootstrap(
                         currentBundle = playerDataRepository.defaultInitialBundle(),
                         deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
                         appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                     )
+                    if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                     when (bootstrap) {
                         is BackendResult.Success -> {
                             applyHydratedBootstrap(bootstrap.data)
@@ -2599,6 +3183,7 @@ class GameViewModel(
                     }
                 }
                 is BackendResult.Error -> {
+                    if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                     _heavenOtpState.value = _heavenOtpState.value.copy(
                         isBusy = false,
                         errorMessage = verifyRes.message
@@ -2628,10 +3213,13 @@ class GameViewModel(
             _heavenOtpState.value = state.copy(errorMessage = offlineConnectErrorMessage())
             return
         }
+        val opToken = heavenOtpSessionToken
         _heavenOtpState.value = state.copy(isBusy = true, errorMessage = null)
-        vmScope.launch {
+        heavenOtpJob?.cancel()
+        heavenOtpJob = vmScope.launch {
             when (val availRes = backendSyncCoordinator.client.checkUsernameAvailable(candidate)) {
                 is BackendResult.Error -> {
+                    if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                     _heavenOtpState.value = _heavenOtpState.value.copy(
                         isBusy = false,
                         errorMessage = availRes.message
@@ -2639,6 +3227,7 @@ class GameViewModel(
                     return@launch
                 }
                 is BackendResult.Success -> {
+                    if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                     if (!availRes.data.first) {
                         _heavenOtpState.value = _heavenOtpState.value.copy(
                             isBusy = false,
@@ -2650,17 +3239,20 @@ class GameViewModel(
             }
             when (val claimRes = backendSyncCoordinator.client.claimUsername(candidate, provider = "heaven")) {
                 is BackendResult.Error -> {
+                    if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                     _heavenOtpState.value = _heavenOtpState.value.copy(
                         isBusy = false,
                         errorMessage = claimRes.message
                     )
                 }
                 is BackendResult.Success -> {
+                    if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                     val bootstrap = backendSyncCoordinator.fetchBootstrap(
                         currentBundle = currentBundleSnapshot(),
                         deviceId = _profileStats.value.playerId.ifBlank { "android_device" },
                         appVersion = com.dragonking.android.BuildConfig.VERSION_NAME
                     )
+                    if (opToken != heavenOtpSessionToken || !_heavenOtpState.value.visible) return@launch
                     when (bootstrap) {
                         is BackendResult.Success -> {
                             applyHydratedBootstrap(bootstrap.data)
@@ -2881,8 +3473,13 @@ class GameViewModel(
 
     private suspend fun logoutAccountInternal(statusNotice: String?) {
         settingsSyncJob?.cancel()
+        heavenOtpSessionToken++
+        heavenOtpJob?.cancel()
         otpCooldownJob?.cancel()
         clearHeldInputs()
+        appContextOrNull?.let { ctx ->
+            runCatching { GoogleCredentialHelper.clearCredentialState(ctx) }
+        }
         backendSyncCoordinator.client.signOut()
         runCatching { playerDataRepository.clearAccountForSwitch() }
         runCatching { backendSyncCoordinator.clearPendingMemoryQueue() }
@@ -2904,6 +3501,23 @@ class GameViewModel(
         _royaleLastOutcome.value = null
         _royalePityCount.value = 0
         _supportTickets.value = emptyList()
+        _friendsPanelOpen.value = false
+        _friendsList.value = emptyList()
+        _incomingFriendRequests.value = emptyList()
+        _outgoingFriendRequests.value = emptyList()
+        _socialSearchResults.value = emptyList()
+        _socialSearchQuery.value = ""
+        _socialFeedbackMessage.value = null
+        _inspectedPlayerProfile.value = null
+        _inspectedPlayerBusy.value = false
+        _worldRequestsPanelOpen.value = false
+        _worldRequests.value = emptyList()
+        _teamState.value = PlayerTeamState()
+        _worldRequestsBusy.value = false
+        _worldRequestFeedback.value = null
+        _worldRequestTtlSeconds.value = 300
+        _teamMode.value = TeamMode.SOLO
+        _teamPanelExpanded.value = false
         _settingsOpen.value = false
         _hudEditorOpen.value = false
         _activeSettingsCategory.value = SettingsCategory.CONTROLS

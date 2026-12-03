@@ -1,6 +1,7 @@
 package com.dragonking.android.ui
 
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -991,13 +992,16 @@ internal fun HeavenEmailOtpDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { /* Locked: HEAVEN Auth pop-up closes ONLY when user taps [×] */ },
         properties = DialogProperties(
-            dismissOnBackPress = !state.isBusy,
-            dismissOnClickOutside = !state.isBusy,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
             usePlatformDefaultWidth = false
         )
     ) {
+        BackHandler(enabled = true) {
+            // Keep HEAVEN Auth pop-up open on system Back press; only [×] closes it.
+        }
         Column(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
@@ -1030,7 +1034,7 @@ internal fun HeavenEmailOtpDialog(
                     color = DragonGold
                 )
                 DragonCloseIconButton(
-                    onClick = { if (!state.isBusy) onDismiss() },
+                    onClick = onDismiss,
                     visualSize = 30.dp,
                     iconSize = 12.dp,
                     contentDesc = "Close HEAVEN verification",

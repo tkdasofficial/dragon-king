@@ -86,3 +86,9 @@ verify_jwt = true
 
 [functions.account-management]
 verify_jwt = true
+
+[functions.social-friends]
+verify_jwt = true
+
+[functions.team-world-requests]
+verify_jwt = true

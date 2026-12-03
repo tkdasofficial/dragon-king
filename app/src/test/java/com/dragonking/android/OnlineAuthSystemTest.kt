@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,12 +20,21 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialCustomException
+import androidx.credentials.exceptions.NoCredentialException
 import com.dragonking.android.backend.AuthMetaInfo
 import com.dragonking.android.backend.AuthSessionState
 import com.dragonking.android.backend.BackendResult
 import com.dragonking.android.backend.BackendSyncCoordinator
 import com.dragonking.android.backend.ConnectivityChecker
 import com.dragonking.android.backend.EmailMasker
+import com.dragonking.android.backend.GoogleCredentialHelper
+import com.dragonking.android.backend.GoogleSignInCredentialResult
 import com.dragonking.android.backend.GoogleUsernamePromptState
 import com.dragonking.android.backend.HeavenOtpFlowState
 import com.dragonking.android.backend.HeavenOtpStep
@@ -1026,8 +1036,8 @@ class OnlineAuthSystemTest {
     }
 
     @Test
-    @Config(qualifiers = "w800dp-h480dp-land")
-    fun `lobby icon-only logout button opens confirmation and clears session back to auth selection`() = runTest {
+    @Config(qualifiers = "w800dp-h400dp-land")
+    fun `lobby omits logout button and settings left rail bottom logout opens confirmation and signs out`() = runTest {
         SupabaseConfig.setOverrideForTests(testCfg)
         val dispatcher = StandardTestDispatcher(testScheduler)
         var logoutHttpCalls = 0
@@ -1074,34 +1084,72 @@ class OnlineAuthSystemTest {
             }
         )
 
+        var showSettings by mutableStateOf(false)
         var logoutRequested = false
         composeRule.setContent {
             DragonKingTheme {
-                MainLobbyOverlay(
-                    selectedLevelNumber = 1,
-                    stageName = "Emerald Foothills",
-                    bestStars = 3,
-                    soundEnabled = true,
-                    playerName = "LobbyHero",
-                    accountLevel = 3,
-                    walletCoins = 500,
-                    walletGems = 20,
-                    activePlaceholder = null as LobbyPlaceholderSection?,
-                    onSelectPlaceholder = {},
-                    onDismissPlaceholder = {},
-                    onToggleSound = {},
-                    onOpenProfile = {},
-                    onOpenModeSelection = {},
-                    onStartGame = {},
-                    onRequestLogout = { logoutRequested = true }
-                )
+                if (!showSettings) {
+                    MainLobbyOverlay(
+                        selectedLevelNumber = 1,
+                        stageName = "Emerald Foothills",
+                        bestStars = 3,
+                        soundEnabled = true,
+                        playerName = "LobbyHero",
+                        accountLevel = 3,
+                        walletCoins = 500,
+                        walletGems = 20,
+                        activePlaceholder = null as LobbyPlaceholderSection?,
+                        onSelectPlaceholder = {},
+                        onDismissPlaceholder = {},
+                        onToggleSound = {},
+                        onOpenProfile = {},
+                        onOpenModeSelection = {},
+                        onStartGame = {}
+                    )
+                } else {
+                    SettingsWindowOverlay(
+                        settings = GameSettings(),
+                        activeCategory = SettingsCategory.CONTROLS,
+                        onSelectCategory = {},
+                        onClose = { showSettings = false },
+                        onOpenHudEditor = {},
+                        onControlModeChange = {},
+                        onJoystickModeChange = {},
+                        onJumpInputModeChange = {},
+                        onViewDistanceChange = {},
+                        onResetControls = {},
+                        onGraphicsQualityChange = {},
+                        onTargetFpsChange = {},
+                        onShadowsEnabledChange = {},
+                        onMasterSoundChange = {},
+                        onMasterVolumeChange = {},
+                        onSoundChannelToggle = { _, _ -> },
+                        onSoundChannelVolume = { _, _ -> },
+                        onMasterVibrationChange = {},
+                        onVibrationIntensityChange = {},
+                        onVibrationEventToggle = { _, _ -> },
+                        onMasterNotificationsChange = {},
+                        onNotificationTypeToggle = { _, _ -> },
+                        onSwitchOrSignOut = { logoutRequested = true }
+                    )
+                }
             }
         }
 
-        composeRule.onNodeWithTag("lobby_logout_button").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Log out").assertIsDisplayed()
-        composeRule.onAllNodes(hasText("Logout") or hasText("Log Out")).assertCountEquals(0)
-        composeRule.onNodeWithTag("lobby_logout_button").performClick()
+        // Lobby must NOT display any logout button
+        composeRule.onNodeWithTag("home_lobby_screen").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("lobby_logout_button").assertCountEquals(0)
+
+        // Open Settings and verify Logout button is pinned at the bottom of the left-side menu
+        showSettings = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_left_logout_button").assertIsDisplayed()
+        val controlsBounds = composeRule.onNodeWithTag(SettingsCategory.CONTROLS.tag).getUnclippedBoundsInRoot()
+        val logoutBounds = composeRule.onNodeWithTag("settings_left_logout_button").getUnclippedBoundsInRoot()
+        assertTrue(logoutBounds.top > controlsBounds.bottom)
+        assertTrue(logoutBounds.left <= controlsBounds.left + 2.dp)
+
+        composeRule.onNodeWithTag("settings_left_logout_button").performClick()
         composeRule.onNodeWithTag("logout_confirm_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("Are you sure you want to log out of Dragon King?").assertIsDisplayed()
         composeRule.onNodeWithTag("logout_confirm_button").performClick()
@@ -1112,6 +1160,132 @@ class OnlineAuthSystemTest {
         assertEquals(1, logoutHttpCalls)
         assertFalse(sessionManager.current.isSignedIn)
         assertEquals(GameScreenMode.AUTH_SELECTION, vm.screenMode.value)
+    }
+
+    @Test
+    fun `heaven auth popup refuses back press and closes only when close button is tapped`() = runTest {
+        SupabaseConfig.setOverrideForTests(testCfg)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val sessionManager = SessionManager(null)
+        val coordinator = BackendSyncCoordinator(
+            context = null,
+            sessionManager = sessionManager,
+            client = SupabaseClient(
+                sessionManager = sessionManager,
+                httpClient = OkHttpClient.Builder().addInterceptor { chain ->
+                    jsonResp(chain.request(), 200, JSONObject())
+                }.build(),
+                ioDispatcher = dispatcher
+            )
+        )
+        val vm = GameViewModel(
+            appContext = null,
+            playerDataRepository = PlayerDataRepository(context = null),
+            settingsRepository = SettingsRepository(context = null),
+            startWithStartupFlow = false,
+            useLevelLoadingScreen = false,
+            mainDispatcher = dispatcher,
+            workerDispatcher = dispatcher,
+            backendSyncCoordinatorOverride = coordinator,
+            connectivityCheckerOverride = object : ConnectivityChecker {
+                override val isConnected = MutableStateFlow(true)
+                override fun isNetworkAvailableNow() = true
+            }
+        )
+
+        var dialogState by mutableStateOf(
+            HeavenOtpFlowState(
+                visible = true,
+                step = HeavenOtpStep.EMAIL_ENTRY,
+                isBusy = true
+            )
+        )
+        var dismissCount = 0
+        var backDispatcher: OnBackPressedDispatcher? = null
+
+        composeRule.setContent {
+            DragonKingTheme {
+                backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                if (dialogState.visible) {
+                    HeavenEmailOtpDialog(
+                        state = dialogState,
+                        onEmailChange = {},
+                        onRequestOtp = {},
+                        onOtpDigitChange = { _, _ -> },
+                        onPasteOtp = { _, _ -> },
+                        onResendOtp = {},
+                        onVerifyOtp = {},
+                        onBackToEmail = {},
+                        onUsernameChange = {},
+                        onSubmitUsername = {},
+                        onDismiss = {
+                            dismissCount++
+                            dialogState = dialogState.copy(visible = false)
+                        }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("heaven_otp_dialog").assertIsDisplayed()
+        // System Back press must NOT close the HEAVEN Auth pop-up
+        composeRule.runOnIdle {
+            backDispatcher?.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, dismissCount)
+        composeRule.onNodeWithTag("heaven_otp_dialog").assertIsDisplayed()
+
+        // Tapping [×] button ALWAYS closes the HEAVEN pop-up, even when isBusy = true
+        composeRule.onNodeWithTag("heaven_otp_close_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, dismissCount)
+        composeRule.onAllNodesWithTag("heaven_otp_dialog").assertCountEquals(0)
+
+        // Verify ViewModel closeHeavenOtpPopup closes cleanly even while busy/in-flight
+        vm.openHeavenOtpPopup(isUpgradeFromGuest = false)
+        assertTrue(vm.heavenOtpState.value.visible)
+        vm.updateHeavenEmailInput("player@heaven.gg")
+        vm.submitHeavenEmailOtpRequest()
+        vm.closeHeavenOtpPopup()
+        assertFalse(vm.heavenOtpState.value.visible)
+        advanceUntilIdle()
+        assertFalse(vm.heavenOtpState.value.visible)
+    }
+
+    @Test
+    fun `google credential error mapper produces clear developer console 28444 and cancel diagnostics`() {
+        val devError = GoogleCredentialHelper.mapCredentialException(
+            ex = GetCredentialCustomException(
+                type = "android.credentials.GetCredentialException.TYPE_UNKNOWN",
+                errorMessage = "[28444] Developer console is not set up correctly."
+            ),
+            packageName = "com.heaven.dragonking",
+            signingSha1 = "7C:99:A2:C2:8B:85:A0:9C:08:91:35:BF:91:6A:9E:4B:76:BF:BA:1E",
+            webClientId = "722400605431-qrjd1pbj3a44dfrjj19m5dnup0b15dme.apps.googleusercontent.com"
+        )
+        assertTrue(devError is GoogleSignInCredentialResult.Failed)
+        val devMsg = (devError as GoogleSignInCredentialResult.Failed).message
+        assertTrue(devMsg.contains("28444"))
+        assertTrue(devMsg.contains("com.heaven.dragonking"))
+        assertTrue(devMsg.contains("7C:99:A2:C2:8B:85:A0:9C:08:91:35:BF:91:6A:9E:4B:76:BF:BA:1E"))
+        assertTrue(devMsg.contains("722400605431"))
+
+        val cancelled = GoogleCredentialHelper.mapCredentialException(
+            ex = GetCredentialCancellationException("User cancelled selector"),
+            packageName = "com.heaven.dragonking",
+            signingSha1 = null,
+            webClientId = "722400605431-qrjd1pbj3a44dfrjj19m5dnup0b15dme.apps.googleusercontent.com"
+        )
+        assertTrue(cancelled is GoogleSignInCredentialResult.Cancelled)
+
+        val noCred = GoogleCredentialHelper.mapCredentialException(
+            ex = NoCredentialException("No credentials available"),
+            packageName = "com.heaven.dragonking",
+            signingSha1 = null,
+            webClientId = "722400605431-qrjd1pbj3a44dfrjj19m5dnup0b15dme.apps.googleusercontent.com"
+        )
+        assertTrue(noCred is GoogleSignInCredentialResult.Failed)
     }
 
     @Test
