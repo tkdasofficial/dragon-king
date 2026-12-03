@@ -1,12 +1,22 @@
 package com.dragonking.android
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.printToString
 import androidx.test.core.app.ApplicationProvider
 import com.dragonking.android.backend.ActiveMatchRecoveryStore
 import com.dragonking.android.backend.AuthSessionState
@@ -142,14 +152,20 @@ class Stage4BatchAMatchLifecycleTest {
                 "ATTEMPT_RECONNECT" -> {
                     reconnectAttemptCalls++
                     if (leaderExplicitLeave) {
-                        return 403 to JSONObject()
-                            .put("error", "EXPLICIT_LEAVE_FORBIDDEN")
-                            .put("message", "You explicitly left this match and cannot auto-reconnect.")
+                        return 403 to JSONObject().put(
+                            "error",
+                            JSONObject()
+                                .put("code", "EXPLICIT_LEAVE_NO_RECONNECT")
+                                .put("message", "You explicitly left this match and cannot auto-reconnect.")
+                        )
                     }
                     if (matchStatus != "ACTIVE" || roundStatus != "ACTIVE") {
-                        return 409 to JSONObject()
-                            .put("error", "MATCH_ALREADY_ENDED")
-                            .put("message", "This multiplayer match has already ended.")
+                        return 409 to JSONObject().put(
+                            "error",
+                            JSONObject()
+                                .put("code", "MATCH_ALREADY_ENDED")
+                                .put("message", "This multiplayer match has already ended.")
+                        )
                     }
                     leaderConnectionStatus = "CONNECTED"
                     leaderProtectedUntil = null
@@ -345,12 +361,14 @@ class Stage4BatchAMatchLifecycleTest {
         assertTrue(vm.isPaused.value)
         vm.inputController.setTouchRight(true)
         vm.inputController.setTouchJump(true)
-        repeat(15) {
+        // Allow BasicEnemy time to alert, draw sword, and complete an attack slash while player stays paused.
+        repeat(70) {
             vm.tick(1f / 60f)
         }
-        assertTrue("World clock must keep running during personal multiplayer pause", vm.engine.runTimeSeconds > 0.1f)
+        assertTrue("World clock must keep running during personal multiplayer pause", vm.engine.runTimeSeconds > 0.5f)
         assertTrue("Paused player must remain vulnerable in multiplayer", vm.engine.hp < initialHp)
-        assertEquals("Paused player horizontal movement must stay blocked behind overlay", initialX, vm.engine.dragonX, 0.01f)
+        // Enemy hit applies backward knockback, confirming live vulnerability while right-input movement stayed blocked
+        assertTrue("Paused player right-input movement must stay blocked behind overlay", vm.engine.dragonX <= initialX)
 
         // Closing personal pause restores local gameplay controls
         vm.resumeGame()
@@ -366,34 +384,39 @@ class Stage4BatchAMatchLifecycleTest {
     fun feature23_24_multiplayerPauseMenuUi_hidesRestart_relabelsLeaveMatch_andHandlesCancelVsConfirm() {
         var leaveRequestedCount = 0
         var resumeCount = 0
-        var dialogVisible = false
         var confirmedCount = 0
         var cancelledCount = 0
 
         composeRule.setContent {
+            var dialogVisible by remember { mutableStateOf(false) }
             DragonKingTheme {
-                PauseMenuOverlay(
-                    soundEnabled = true,
-                    isMultiplayer = true,
-                    onResume = { resumeCount++ },
-                    onRestart = {},
-                    onToggleSound = {},
-                    onOpenSettings = {},
-                    onHome = {},
-                    onLeaveMatch = {
-                        leaveRequestedCount++
-                        dialogVisible = true
-                    }
-                )
-                if (dialogVisible) {
-                    LeaveMatchConfirmationDialog(
-                        busy = false,
-                        onConfirm = { confirmedCount++ },
-                        onCancel = {
-                            cancelledCount++
-                            dialogVisible = false
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PauseMenuOverlay(
+                        soundEnabled = true,
+                        isMultiplayer = true,
+                        onResume = { resumeCount++ },
+                        onRestart = {},
+                        onToggleSound = {},
+                        onOpenSettings = {},
+                        onHome = {},
+                        onLeaveMatch = {
+                            leaveRequestedCount++
+                            dialogVisible = true
                         }
                     )
+                    if (dialogVisible) {
+                        LeaveMatchConfirmationDialog(
+                            busy = false,
+                            onConfirm = { confirmedCount++ },
+                            onCancel = {
+                                cancelledCount++
+                                dialogVisible = false
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -418,7 +441,9 @@ class Stage4BatchAMatchLifecycleTest {
 
         // Tap LEAVE MATCH then CONFIRM -> confirmed callback fires
         composeRule.onNodeWithTag("pause_home_button").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("leave_match_confirm_button").performClick()
+        composeRule.waitForIdle()
         assertEquals(1, confirmedCount)
     }
 
@@ -562,5 +587,34 @@ class Stage4BatchAMatchLifecycleTest {
         assertFalse(vmRestarted.attemptAutoReconnectNow())
         assertFalse(vmRestarted.isMultiplayerMatchActive.value)
         assertNull(sharedStore.load())
+    }
+
+    @Test
+    fun feature25_27_appPauseTriggersDisconnectProtection_andExplicitLeaveCodeBlocksReconnect() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val server = FakeStage4Server()
+        val store = ActiveMatchRecoveryStore(null)
+        val (vm, _) = createViewModel(dispatcher, server = server, recoveryStore = store)
+
+        vm.enterMultiplayerMatchSession(
+            CoopMatchAssignment(
+                matchId = MATCH_ID,
+                teamId = "team-duo-1",
+                leaderId = UID_A,
+                teamMode = "DUO",
+                levelId = "level-1",
+                status = "ACTIVE"
+            )
+        )
+        vm.onAppPause()
+        advanceUntilIdle()
+        assertTrue(vm.disconnectProtectionActive.value)
+        assertEquals(1, server.disconnectReportCalls)
+
+        // Simulate server marking explicit leave even if a stale client recovery record still existed
+        server.leaderExplicitLeave = true
+        assertFalse(vm.attemptAutoReconnectNow())
+        assertFalse(vm.isMultiplayerMatchActive.value)
+        assertNull(store.load())
     }
 }

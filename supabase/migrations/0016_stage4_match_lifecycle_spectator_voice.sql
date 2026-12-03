@@ -40,7 +40,7 @@ ALTER TABLE public.campaign_match_participants
     ADD COLUMN IF NOT EXISTS reconnect_allowed BOOLEAN NOT NULL DEFAULT TRUE,
     ADD COLUMN IF NOT EXISTS protected_until TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS disconnect_grace_expires_at TIMESTAMPTZ,
-    ADD COLUMN IF NOT EXISTS reconnect_token TEXT NOT NULL DEFAULT encode(gen_random_bytes(16), 'hex'),
+    ADD COLUMN IF NOT EXISTS reconnect_token TEXT NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', ''),
     ADD COLUMN IF NOT EXISTS reconnect_token_version INTEGER NOT NULL DEFAULT 1,
     ADD COLUMN IF NOT EXISTS last_server_tick BIGINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS pos_x DOUBLE PRECISION NOT NULL DEFAULT 32.0,

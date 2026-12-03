@@ -70,6 +70,7 @@ import com.dragonking.android.backend.PlayerTeamState
 import com.dragonking.android.backend.RemoteServerCatalogSnapshot
 import com.dragonking.android.backend.RoyaleSpinOutcome
 import com.dragonking.android.backend.SocialPlayerSummary
+import com.dragonking.android.backend.VoiceConnectionStatus
 import com.dragonking.android.backend.WorldRequestItem
 import com.dragonking.android.progression.PlayerWallet
 import com.dragonking.android.ui.theme.DragonAmber
@@ -186,6 +187,10 @@ fun MainLobbyOverlay(
     onClearCoopMatchFeedback: () -> Unit = {},
     onConfirmCoopReady: () -> Unit = {},
     onCancelCoopMatchPrep: () -> Unit = {},
+    voiceMicEnabled: Boolean = false,
+    voiceConnectionStatus: VoiceConnectionStatus = VoiceConnectionStatus.DISCONNECTED,
+    voiceIsSpeaking: Boolean = false,
+    onToggleVoiceMic: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = (activePlaceholder != null || teamPanelExpanded || friendsPanelOpen || worldRequestsPanelOpen) && !settingsOpen) {
@@ -323,19 +328,35 @@ fun MainLobbyOverlay(
                     .padding(top = leftTopOffset)
             )
 
-            // 2b. RIGHT-SIDE UTILITY: FRIENDS BUTTON
-            LobbyIconUtilityButton(
-                icon = PixelHudIconKind.FRIENDS,
-                iconTint = UiTextPrimary,
-                selected = friendsPanelOpen,
-                showBadge = incomingFriendRequests.isNotEmpty(),
-                contentDesc = stringResource(R.string.lobby_friends_button_desc),
-                tag = "lobby_friends_button",
-                onClick = onOpenFriendsPanel,
+            // 2b. RIGHT-SIDE UTILITY: TEAM VOICE MIC TOGGLE (Duo/Squad only) + FRIENDS BUTTON
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = topBarHeight + 8.dp)
-            )
+                    .padding(top = topBarHeight + 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val isTeamVoiceEligible = selectedTeamMode == TeamMode.DUO ||
+                    selectedTeamMode == TeamMode.SQUAD ||
+                    (!teamState.teamId.isNullOrBlank() && !teamState.teamMode.equals("SOLO", ignoreCase = true))
+                if (isTeamVoiceEligible) {
+                    LobbyVoiceMicButton(
+                        micEnabled = voiceMicEnabled,
+                        connectionStatus = voiceConnectionStatus,
+                        isSpeaking = voiceIsSpeaking,
+                        onClick = onToggleVoiceMic
+                    )
+                }
+                LobbyIconUtilityButton(
+                    icon = PixelHudIconKind.FRIENDS,
+                    iconTint = UiTextPrimary,
+                    selected = friendsPanelOpen,
+                    showBadge = incomingFriendRequests.isNotEmpty(),
+                    contentDesc = stringResource(R.string.lobby_friends_button_desc),
+                    tag = "lobby_friends_button",
+                    onClick = onOpenFriendsPanel
+                )
+            }
 
             // 2c. BOTTOM-LEFT UTILITY: WORLD REQUESTS (GLOBE) BUTTON
             LobbyIconUtilityButton(

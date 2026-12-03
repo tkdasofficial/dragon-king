@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS public.campaign_matches (
         CHECK (status IN ('PREPARING', 'ACTIVE', 'COMPLETED', 'CANCELLED', 'ABORTED')),
     dedicated_server_required BOOLEAN NOT NULL DEFAULT TRUE,
     dedicated_server_url TEXT,
-    match_token TEXT NOT NULL DEFAULT encode(gen_random_bytes(16), 'hex'),
+    match_token TEXT NOT NULL DEFAULT replace(gen_random_uuid()::text, '-', ''),
     abort_reason TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     started_at TIMESTAMPTZ,

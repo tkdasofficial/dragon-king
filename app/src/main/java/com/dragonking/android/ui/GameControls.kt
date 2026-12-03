@@ -57,6 +57,7 @@ import com.dragonking.android.settings.ControlsSettingsState
 import com.dragonking.android.settings.HudElementTransform
 import com.dragonking.android.settings.JoystickMode
 import com.dragonking.android.ui.theme.DragonAmber
+import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.DragonIvory
 import com.dragonking.android.ui.theme.HudBodyFontFamily
@@ -1516,7 +1517,10 @@ enum class PixelHudIconKind {
     TEAM_SQUAD,
     FRIENDS,
     GLOBE_WORLD,
-    PLUS
+    PLUS,
+    MIC_ON,
+    MIC_OFF,
+    TEAM_AUDIO
 }
 
 @Composable
@@ -2557,6 +2561,71 @@ fun PixelHudIcon(
                     end = pt(18.8f, 12f),
                     strokeWidth = strokeMed * 1.2f,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+            }
+            PixelHudIconKind.MIC_ON,
+            PixelHudIconKind.MIC_OFF -> {
+                val dimmed = if (kind == PixelHudIconKind.MIC_OFF) tint.copy(alpha = 0.72f) else tint
+                drawRoundRect(
+                    color = dimmed,
+                    topLeft = pt(9f, 3.2f),
+                    size = Size(6f * u, 9.6f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f * u, 3f * u)
+                )
+                drawArc(
+                    color = dimmed,
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = pt(6.5f, 7.2f),
+                    size = Size(11f * u, 8.8f * u),
+                    style = Stroke(width = strokeThin, cap = StrokeCap.Round)
+                )
+                drawLine(
+                    color = dimmed,
+                    start = pt(12f, 16f),
+                    end = pt(12f, 20.5f),
+                    strokeWidth = strokeThin,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = dimmed,
+                    start = pt(8.5f, 20.5f),
+                    end = pt(15.5f, 20.5f),
+                    strokeWidth = strokeThin,
+                    cap = StrokeCap.Round
+                )
+                if (kind == PixelHudIconKind.MIC_OFF) {
+                    drawLine(
+                        color = DragonCrimson,
+                        start = pt(4.2f, 19.6f),
+                        end = pt(19.8f, 4.2f),
+                        strokeWidth = strokeMed * 1.15f,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            PixelHudIconKind.TEAM_AUDIO -> {
+                drawArc(
+                    color = tint,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = pt(4.5f, 4.5f),
+                    size = Size(15f * u, 13f * u),
+                    style = Stroke(width = strokeMed, cap = StrokeCap.Round)
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(3.2f, 11.2f),
+                    size = Size(4.2f * u, 7.6f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.5f * u, 1.5f * u)
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = pt(16.6f, 11.2f),
+                    size = Size(4.2f * u, 7.6f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.5f * u, 1.5f * u)
                 )
             }
         }

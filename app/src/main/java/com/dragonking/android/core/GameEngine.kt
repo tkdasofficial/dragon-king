@@ -110,6 +110,8 @@ class GameEngine(
     val spawnY: Float get() = mapManager.gateManager.spawnY
     val hasActiveCheckpoint: Boolean get() = mapManager.gateManager.hasActiveCheckpoint
     val activeCheckpointCol: Int get() = mapManager.gateManager.activeCheckpointCol
+    val activeCheckpointId: String?
+        get() = if (hasActiveCheckpoint && activeCheckpointCol >= 0) "cp_col_$activeCheckpointCol" else null
     val checkpointBannerTimer: Float get() = mapManager.gateManager.checkpointBannerTimer
     val checkpointsActivated: Int get() = mapManager.gateManager.checkpointsActivated
 
@@ -245,6 +247,30 @@ class GameEngine(
             hp = clamped
         } else {
             hp = hp.coerceIn(0, clamped)
+        }
+    }
+
+    fun syncAuthoritativeHearts(
+        heartsRemaining: Int,
+        validatedMaxHearts: Int,
+        lifeState: String = "ALIVE"
+    ) {
+        val clampedMax = validatedMaxHearts.coerceIn(GameConstants.MAX_HP, 5)
+        maxHp = clampedMax
+        val eliminated = lifeState.equals("ELIMINATED", ignoreCase = true) ||
+            lifeState.equals("SPECTATOR", ignoreCase = true) ||
+            heartsRemaining <= 0
+        if (eliminated) {
+            if (!isSpectatingMode) {
+                enterSpectatorMode(spectatorTargetX, spectatorTargetY, lastVirtualWidth, lastVirtualHeight)
+            } else {
+                hp = 0
+                isDead = true
+            }
+        } else {
+            isSpectatingMode = false
+            isDead = false
+            hp = heartsRemaining.coerceIn(1, clampedMax)
         }
     }
 
@@ -442,19 +468,32 @@ class GameEngine(
         lastVirtualHeight = virtualHeight
         val clampedDt = min(rawDeltaSeconds, GameConstants.MAX_FRAME_DELTA).toDouble()
         accumulator += clampedDt
-        if (input.jumpJustPressed) pendingJumpPress = true
-        if (input.jumpJustReleased) pendingJumpRelease = true
-        if (input.fireJustPressed || (input.fireHeld && !prevFireHeldInStep)) {
-            pendingFirePress = true
+        if (isSpectatingMode) {
+            pendingJumpPress = false
+            pendingJumpRelease = false
+            pendingFirePress = false
+            prevFireHeldInStep = false
+            pendingAbilityPressMask = 0
+            prevAbilityHeldMaskInStep = 0
+        } else {
+            if (input.jumpJustPressed) pendingJumpPress = true
+            if (input.jumpJustReleased) pendingJumpRelease = true
+            if (input.fireJustPressed || (input.fireHeld && !prevFireHeldInStep)) {
+                pendingFirePress = true
+            }
+            prevFireHeldInStep = input.fireHeld
         }
-        prevFireHeldInStep = input.fireHeld
 
-        val heldAbilityMask = input.abilityHeldMask or (if (input.fireHeld) 1 else 0)
-        val risingAbilityMask = input.abilityJustPressedMask or
-            (heldAbilityMask and prevAbilityHeldMaskInStep.inv()) or
-            (if (input.fireJustPressed) 1 else 0)
-        pendingAbilityPressMask = pendingAbilityPressMask or risingAbilityMask
-        prevAbilityHeldMaskInStep = heldAbilityMask
+        val heldAbilityMask = if (isSpectatingMode) 0 else (input.abilityHeldMask or (if (input.fireHeld) 1 else 0))
+        val risingAbilityMask = if (isSpectatingMode) 0 else (
+            input.abilityJustPressedMask or
+                (heldAbilityMask and prevAbilityHeldMaskInStep.inv()) or
+                (if (input.fireJustPressed) 1 else 0)
+            )
+        if (!isSpectatingMode) {
+            pendingAbilityPressMask = pendingAbilityPressMask or risingAbilityMask
+            prevAbilityHeldMaskInStep = heldAbilityMask
+        }
 
         while (accumulator + FIXED_DT_EPSILON >= FIXED_DT_D) {
             renderPrevDragonX = dragonX

@@ -395,11 +395,18 @@
     <string name="spectator_round_ended_title">ROUND ENDED</string>
     <string name="spectator_round_ended_body">No active teammates remain in this campaign round.</string>
     <string name="spectator_return_lobby">RETURN TO LOBBY</string>
+    <string name="spectator_like_action">LIKE</string>
+    <string name="spectator_liked_action">LIKED</string>
     <string name="spectator_report_action">REPORT</string>
+    <string name="spectator_reported_action">REPORTED</string>
     <string name="spectator_report_dialog_title">REPORT PLAYER</string>
     <string name="spectator_report_dialog_body">Reports are queued for manual moderation review.</string>
+    <string name="spectator_report_details_hint">Optional details…</string>
+    <string name="spectator_report_cancel">CANCEL</string>
     <string name="spectator_report_submit">SUBMIT REPORT</string>
     <string name="spectator_report_submitted">Report submitted for moderation review.</string>
+    <string name="spectator_player_id_prefix">ID</string>
+    <string name="player_profile_fallback">Teammate</string>
 
     <!-- Stage 4 Batch C: Team Voice Chat -->
     <string name="voice_lobby_mic_toggle_desc">Toggle Microphone</string>
@@ -412,4 +419,5 @@
     <string name="voice_mute_peer">MUTE</string>
     <string name="voice_unmute_peer">UNMUTE</string>
     <string name="voice_permission_denied_notice">Microphone permission is required to speak in team voice.</string>
+    <string name="voice_no_teammates_notice">No teammates in voice room yet.</string>
 </resources>

@@ -672,10 +672,15 @@ class SupabaseClient(
                     BackendResult.Success(json)
                 } else {
                     val errObj = json.optJSONObject("error")
+                    val errStr = if (errObj == null && !json.isNull("error")) {
+                        json.optString("error").takeIf { it.isNotBlank() && it != "null" }
+                    } else null
                     val code = errObj?.optString("code")?.takeIf { it.isNotBlank() }
+                        ?: errStr
                         ?: json.optString("error_code").takeIf { it.isNotBlank() }
                         ?: "HTTP_${response.code}"
                     val msg = errObj?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: json.optString("message").takeIf { it.isNotBlank() }
                         ?: json.optString("msg").takeIf { it.isNotBlank() }
                         ?: json.optString("error_description").takeIf { it.isNotBlank() }
                         ?: "Request failed (${response.code})"

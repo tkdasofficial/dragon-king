@@ -19,9 +19,13 @@ import com.dragonking.android.backend.CoopCompletionOutcome
 import com.dragonking.android.backend.CoopMatchAssignment
 import com.dragonking.android.backend.EmailMasker
 import com.dragonking.android.backend.FriendsSnapshot
+import com.dragonking.android.backend.MatchHeartChangeResult
 import com.dragonking.android.backend.MatchLifecycleSnapshot
+import com.dragonking.android.backend.MatchParticipantConnectionState
 import com.dragonking.android.backend.MatchParticipantLifeState
+import com.dragonking.android.backend.MatchParticipantLifecycle
 import com.dragonking.android.backend.MatchRoundResult
+import com.dragonking.android.backend.PlayerReportReason
 import com.dragonking.android.backend.GoogleCredentialHelper
 import com.dragonking.android.backend.GoogleSignInCredentialResult
 import com.dragonking.android.backend.GoogleUsernamePromptState
@@ -40,6 +44,12 @@ import com.dragonking.android.backend.RoyaleSpinOutcome
 import com.dragonking.android.backend.SocialPlayerSummary
 import com.dragonking.android.backend.SupabaseConfig
 import com.dragonking.android.backend.SupportTicketViewModel
+import com.dragonking.android.backend.TeamVoiceManager
+import com.dragonking.android.backend.VoiceAudioRoute
+import com.dragonking.android.backend.VoiceAudioRouter
+import com.dragonking.android.backend.VoiceConnectionStatus
+import com.dragonking.android.backend.VoiceRoomSnapshot
+import com.dragonking.android.backend.VoiceTransport
 import com.dragonking.android.backend.WorldRequestItem
 import com.dragonking.android.backend.WorldRequestsSnapshot
 import com.dragonking.android.core.DefaultLoadingExecutionHooks
@@ -191,7 +201,9 @@ class GameViewModel(
     connectivityCheckerOverride: ConnectivityChecker? = null,
     networkConnectionManagerOverride: NetworkConnectionManager? = null,
     private val strictOnlineMode: Boolean = (appContext != null || backendSyncCoordinatorOverride != null || connectivityCheckerOverride != null),
-    activeMatchRecoveryStoreOverride: ActiveMatchRecoveryStore? = null
+    activeMatchRecoveryStoreOverride: ActiveMatchRecoveryStore? = null,
+    voiceAudioRouterOverride: VoiceAudioRouter? = null,
+    voiceTransportOverride: VoiceTransport? = null
 ) {
     private val appContextOrNull: Context? = appContext?.applicationContext
     private val bossAssetResolver: BossAssetPathResolver = appContextOrNull?.assets?.let { assets ->
@@ -221,6 +233,13 @@ class GameViewModel(
         backendSyncCoordinatorOverride ?: BackendSyncCoordinator(appContext)
     val activeMatchRecoveryStore: ActiveMatchRecoveryStore =
         activeMatchRecoveryStoreOverride ?: ActiveMatchRecoveryStore(appContext)
+    val teamVoiceManager: TeamVoiceManager = TeamVoiceManager(
+        appContext = appContextOrNull,
+        backendSyncCoordinator = backendSyncCoordinator,
+        scope = vmScope,
+        audioRouter = voiceAudioRouterOverride ?: appContextOrNull?.let { com.dragonking.android.backend.AndroidVoiceAudioRouter(it) },
+        transport = voiceTransportOverride ?: appContextOrNull?.let { com.dragonking.android.backend.AndroidWebRtcTransport(it) }
+    )
     private val connectivityChecker: ConnectivityChecker =
         connectivityCheckerOverride ?: NetworkConnectivityMonitor(appContext)
     val networkConnectionManager: NetworkConnectionManager =
@@ -358,7 +377,7 @@ class GameViewModel(
     private val _multiplayerClientTick = MutableStateFlow(0L)
     val multiplayerClientTick: StateFlow<Long> = _multiplayerClientTick.asStateFlow()
 
-    // Stage 4 Batch B hooks (fully wired in Step 4)
+    // Stage 4 Batch B: Elimination, Spectator & Reporting
     private val _isSpectating = MutableStateFlow(false)
     val isSpectating: StateFlow<Boolean> = _isSpectating.asStateFlow()
 
@@ -367,6 +386,40 @@ class GameViewModel(
 
     private val _roundResult = MutableStateFlow<MatchRoundResult?>(null)
     val roundResult: StateFlow<MatchRoundResult?> = _roundResult.asStateFlow()
+
+    private val _spectatorReportDialogOpen = MutableStateFlow(false)
+    val spectatorReportDialogOpen: StateFlow<Boolean> = _spectatorReportDialogOpen.asStateFlow()
+
+    private val _spectatorFeedbackMessage = MutableStateFlow<String?>(null)
+    val spectatorFeedbackMessage: StateFlow<String?> = _spectatorFeedbackMessage.asStateFlow()
+
+    private val _spectatorLikeBusy = MutableStateFlow(false)
+    val spectatorLikeBusy: StateFlow<Boolean> = _spectatorLikeBusy.asStateFlow()
+
+    private val _spectatorReportBusy = MutableStateFlow(false)
+    val spectatorReportBusy: StateFlow<Boolean> = _spectatorReportBusy.asStateFlow()
+
+    private val _likedInCurrentMatchUserIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedInCurrentMatchUserIds: StateFlow<Set<String>> = _likedInCurrentMatchUserIds.asStateFlow()
+
+    private val _reportedInCurrentMatchUserIds = MutableStateFlow<Set<String>>(emptySet())
+    val reportedInCurrentMatchUserIds: StateFlow<Set<String>> = _reportedInCurrentMatchUserIds.asStateFlow()
+
+    // Stage 4 Batch C: Team-Only WebRTC Voice Chat
+    private val _voicePreferredMicEnabled = MutableStateFlow(false)
+    val voicePreferredMicEnabled: StateFlow<Boolean> = _voicePreferredMicEnabled.asStateFlow()
+
+    private val _voiceTeamAudioPanelOpen = MutableStateFlow(false)
+    val voiceTeamAudioPanelOpen: StateFlow<Boolean> = _voiceTeamAudioPanelOpen.asStateFlow()
+
+    private val _voicePermissionFeedback = MutableStateFlow<String?>(null)
+    val voicePermissionFeedback: StateFlow<String?> = _voicePermissionFeedback.asStateFlow()
+
+    val voiceRoomSnapshot: StateFlow<VoiceRoomSnapshot?> = teamVoiceManager.roomSnapshot
+    val voiceConnectionStatus: StateFlow<VoiceConnectionStatus> = teamVoiceManager.connectionStatus
+    val voiceAudioRoute: StateFlow<VoiceAudioRoute> = teamVoiceManager.audioRoute
+    val voiceSpeakingUserIds: StateFlow<Set<String>> = teamVoiceManager.activeSpeakingUserIds
+    val voiceErrorMessage: StateFlow<String?> = teamVoiceManager.voiceErrorMessage
 
     private val _unlockedLevelIds = MutableStateFlow(setOf(LevelRegistry.defaultLevel.config.id))
     val unlockedLevelIds: StateFlow<Set<String>> = _unlockedLevelIds.asStateFlow()
@@ -720,7 +773,8 @@ class GameViewModel(
         val personalOverlayBlocking = _isPaused.value ||
             _settingsOpen.value ||
             _hudEditorOpen.value ||
-            _leaveMatchDialogVisible.value
+            _leaveMatchDialogVisible.value ||
+            _voiceTeamAudioPanelOpen.value
         if (!multiplayerActive && personalOverlayBlocking) {
             return
         }
@@ -740,6 +794,9 @@ class GameViewModel(
         }
 
         val holdToJump = currentSettings.controls.jumpInputMode == JumpInputMode.HOLD
+        if (multiplayerActive && _isSpectating.value && _roundResult.value == null) {
+            syncSpectatorTargetTracking(deltaSeconds)
+        }
         engine.stepFrame(
             rawDeltaSeconds = deltaSeconds,
             input = input,
@@ -847,6 +904,9 @@ class GameViewModel(
                 is GameplayEvent.PlayerDamaged -> {
                     soundPlayer.play(SoundCue.HURT)
                     haptics.trigger(VibrationEventId.TAKING_DAMAGE, vib)
+                    if (multiplayerActive) {
+                        onMultiplayerLocalHeartLost(isEliminationHit = false)
+                    }
                 }
                 is GameplayEvent.PlayerDefeated -> {
                     hadDefeat = true
@@ -854,6 +914,9 @@ class GameViewModel(
                     clearHeldInputs()
                     soundPlayer.play(SoundCue.DEATH)
                     haptics.trigger(VibrationEventId.CHARACTER_DEATH, vib)
+                    if (multiplayerActive) {
+                        onMultiplayerLocalHeartLost(isEliminationHit = true)
+                    }
                 }
                 is GameplayEvent.PlayerRespawned -> {
                     clearHeldInputs()
@@ -1005,6 +1068,9 @@ class GameViewModel(
         clearHeldInputs()
         soundPlayer.stopMusic()
         networkConnectionManager.onAppBackground()
+        if (_isMultiplayerMatchActive.value && !_leaveMatchBusy.value) {
+            onUnexpectedDisconnectDetected("App backgrounded")
+        }
         if (hasLoadedInitialProgression || userModifiedProgression || userModifiedProfileStats || userModifiedStarsOrLevels) {
             persistCurrentBundle()
         }
@@ -1016,6 +1082,7 @@ class GameViewModel(
 
     fun release() {
         clearHeldInputs()
+        onCleanupMatchVoiceSession()
         connectivityChecker.stopMonitoring()
         networkObserverJob?.cancel()
         otpCooldownJob?.cancel()
@@ -1421,6 +1488,12 @@ class GameViewModel(
         if (_teamMode.value != mode) {
             _teamMode.value = mode
         }
+        if (mode == TeamMode.SOLO) {
+            _voiceTeamAudioPanelOpen.value = false
+            onCleanupMatchVoiceSession()
+        } else {
+            syncTeamVoiceRoomIfEligible()
+        }
         triggerUiFeedback()
         if (SupabaseConfig.current().isConfigured && backendSyncCoordinator.sessionManager.current.isSignedIn) {
             vmScope.launch {
@@ -1566,6 +1639,7 @@ class GameViewModel(
                 is BackendResult.Success -> {
                     applyWorldRequestsSnapshot(res.data)
                     _teamMode.value = TeamMode.SOLO
+                    onCleanupMatchVoiceSession()
                     _worldRequestFeedback.value = "Left team."
                     soundPlayer.play(SoundCue.UI_CLICK)
                 }
@@ -1603,6 +1677,13 @@ class GameViewModel(
             LevelRegistry.all.any { it.config.id == snapshot.teamState.selectedLevelId }
         ) {
             _selectedLevelId.value = snapshot.teamState.selectedLevelId
+        }
+        if (mappedMode == TeamMode.SOLO || snapshot.teamState.teamId.isNullOrBlank()) {
+            if (!_isMultiplayerMatchActive.value) {
+                onCleanupMatchVoiceSession()
+            }
+        } else {
+            syncTeamVoiceRoomIfEligible()
         }
     }
 
@@ -1783,18 +1864,153 @@ class GameViewModel(
     // -------------------------------------------------------------------------
 
     private fun computeServerValidatedMaxHearts(): Int {
-        // Server rule: default 3 hearts; 4..5 only if character upgrades explicitly grant extra max hearts.
+        // Server rule (0016 SQL fn_get_player_validated_max_hearts):
+        // default 3 hearts; 4..5 only if character upgrades explicitly grant extra max hearts.
         val eqCharId = _progressionState.value.equippedCharacterId
         val charLevel = _progressionState.value.characterLevel(eqCharId)
         return when {
-            charLevel >= 8 -> 5
+            charLevel >= 5 -> 5
             charLevel >= 4 -> 4
             else -> 3
         }
     }
 
     private fun onCleanupMatchVoiceSession() {
-        // Hook overridden/invoked in Batch C for WebRTC room leave & audio release.
+        _voiceTeamAudioPanelOpen.value = false
+        _voicePermissionFeedback.value = null
+        teamVoiceManager.leaveAndRelease(notifyServer = true)
+    }
+
+    fun isTeamVoiceEligibleForCurrentMode(): Boolean {
+        val activeMatchMode = _coopCampaignState.value.activeMatch?.teamMode
+            ?: _matchLifecycleState.value?.teamMode
+        val effective = activeMatchMode?.trim()?.uppercase()
+            ?: _teamState.value.teamMode.takeIf { !_teamState.value.teamId.isNullOrBlank() }?.trim()?.uppercase()
+            ?: _teamMode.value.name
+        return effective == TeamMode.DUO.name || effective == TeamMode.SQUAD.name
+    }
+
+    fun syncTeamVoiceRoomIfEligible() {
+        val activeMatch = _coopCampaignState.value.activeMatch
+        val lifecycle = _matchLifecycleState.value
+        val matchId = activeMatch?.matchId ?: lifecycle?.matchId
+        val teamId = _teamState.value.teamId ?: activeMatch?.teamId ?: lifecycle?.teamId
+        val mode = activeMatch?.teamMode
+            ?: lifecycle?.teamMode
+            ?: _teamState.value.teamMode.takeIf { !teamId.isNullOrBlank() }
+            ?: _teamMode.value.name
+        val cleanMode = mode.trim().uppercase()
+        if (cleanMode != TeamMode.DUO.name && cleanMode != TeamMode.SQUAD.name) {
+            onCleanupMatchVoiceSession()
+            return
+        }
+        if (teamId.isNullOrBlank() && matchId.isNullOrBlank()) return
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) return
+
+        val myUserId = currentLocalMatchUserId()
+        val hasMicPerm = hasRecordAudioPermission()
+        vmScope.launch {
+            teamVoiceManager.joinOrSyncVoiceRoom(
+                teamMode = cleanMode,
+                matchId = matchId,
+                teamId = teamId,
+                myUserId = myUserId,
+                preferredMicEnabled = _voicePreferredMicEnabled.value,
+                hasRecordPermission = hasMicPerm
+            )
+        }
+    }
+
+    private fun hasRecordAudioPermission(): Boolean {
+        val ctx = appContextOrNull ?: return true
+        return runCatching {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx,
+                android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+    }
+
+    fun toggleTeamVoiceMic(hasRecordPermission: Boolean = hasRecordAudioPermission()) {
+        if (!isTeamVoiceEligibleForCurrentMode()) {
+            _voicePreferredMicEnabled.value = false
+            onCleanupMatchVoiceSession()
+            return
+        }
+        val targetOn = !_voicePreferredMicEnabled.value
+        if (targetOn && !hasRecordPermission) {
+            _voicePreferredMicEnabled.value = false
+            _voicePermissionFeedback.value = "Microphone permission is required to speak in team voice."
+            vmScope.launch {
+                teamVoiceManager.updateMicState(desiredMicOn = false, hasRecordPermission = false)
+            }
+            return
+        }
+        _voicePermissionFeedback.value = null
+        _voicePreferredMicEnabled.value = targetOn
+        val activeRoom = teamVoiceManager.roomSnapshot.value
+        val activeMatch = _coopCampaignState.value.activeMatch
+        val lifecycle = _matchLifecycleState.value
+        val matchId = activeMatch?.matchId ?: lifecycle?.matchId
+        val teamId = _teamState.value.teamId ?: activeMatch?.teamId ?: lifecycle?.teamId
+        vmScope.launch {
+            if (activeRoom == null && (!matchId.isNullOrBlank() || !teamId.isNullOrBlank()) &&
+                backendSyncCoordinator.sessionManager.current.isSignedIn
+            ) {
+                val mode = activeMatch?.teamMode ?: lifecycle?.teamMode ?: _teamMode.value.name
+                teamVoiceManager.joinOrSyncVoiceRoom(
+                    teamMode = mode,
+                    matchId = matchId,
+                    teamId = teamId,
+                    myUserId = currentLocalMatchUserId(),
+                    preferredMicEnabled = targetOn,
+                    hasRecordPermission = hasRecordPermission
+                )
+            } else {
+                teamVoiceManager.updateMicState(
+                    desiredMicOn = targetOn,
+                    hasRecordPermission = hasRecordPermission
+                )
+            }
+        }
+    }
+
+    fun openTeamAudioPanel() {
+        if (!_isMultiplayerMatchActive.value || !isTeamVoiceEligibleForCurrentMode()) return
+        clearHeldInputs()
+        _voiceTeamAudioPanelOpen.value = true
+        if (teamVoiceManager.roomSnapshot.value == null) {
+            syncTeamVoiceRoomIfEligible()
+        } else {
+            vmScope.launch { teamVoiceManager.pollOnceNow() }
+        }
+    }
+
+    fun closeTeamAudioPanel() {
+        _voiceTeamAudioPanelOpen.value = false
+    }
+
+    fun toggleTeamAudioPanel() {
+        if (_voiceTeamAudioPanelOpen.value) closeTeamAudioPanel() else openTeamAudioPanel()
+    }
+
+    fun toggleVoicePeerPairwiseMute(peerUserId: String) {
+        val cleanId = peerUserId.trim()
+        if (cleanId.isBlank() || cleanId == currentLocalMatchUserId()) return
+        val currentlyMuted = teamVoiceManager.roomSnapshot.value
+            ?.participants
+            ?.firstOrNull { it.userId == cleanId }
+            ?.pairwiseMuted
+            ?: teamVoiceManager.isPeerInboundMuted(cleanId)
+        vmScope.launch {
+            teamVoiceManager.setPairwiseMute(cleanId, !currentlyMuted)
+        }
+    }
+
+    fun setVoiceAudioRoute(route: VoiceAudioRoute) {
+        vmScope.launch {
+            teamVoiceManager.setAudioRoute(route)
+        }
     }
 
     fun enterMultiplayerMatchSession(
@@ -1812,9 +2028,19 @@ class GameViewModel(
         _isSpectating.value = false
         _spectatingTargetUserId.value = null
         _roundResult.value = lifecycleSnapshot?.roundResult
+        _spectatorReportDialogOpen.value = false
+        _spectatorFeedbackMessage.value = null
+        _spectatorLikeBusy.value = false
+        _spectatorReportBusy.value = false
+        _likedInCurrentMatchUserIds.value = emptySet()
+        _reportedInCurrentMatchUserIds.value = emptySet()
+        _voiceTeamAudioPanelOpen.value = false
         _matchLifecycleState.value = lifecycleSnapshot
         val initialTick = maxOf(1L, lifecycleSnapshot?.serverTick ?: 1L)
         _multiplayerClientTick.value = initialTick
+        val serverValidatedMax = lifecycleSnapshot?.participantById(currentUserId)?.maxHearts
+            ?: computeServerValidatedMaxHearts()
+        engine.configureMaxHearts(serverValidatedMax)
         activeMatchRecoveryStore.save(
             ActiveMatchRecoveryRecord(
                 matchId = match.matchId,
@@ -1827,6 +2053,11 @@ class GameViewModel(
                 explicitLeft = false
             )
         )
+        if (lifecycleSnapshot != null) {
+            applyLifecycleSnapshot(lifecycleSnapshot)
+        }
+        syncTeamVoiceRoomIfEligible()
+        _hudState.value = engine.getHudSnapshot()
     }
 
     fun requestLeaveMatchConfirmation() {
@@ -1955,6 +2186,8 @@ class GameViewModel(
             is BackendResult.Error -> {
                 val terminal = res.code in setOf(
                     "EXPLICIT_LEAVE_FORBIDDEN",
+                    "EXPLICIT_LEAVE_NO_RECONNECT",
+                    "INVALID_RECONNECT_TOKEN",
                     "MATCH_ALREADY_ENDED",
                     "RECONNECT_WINDOW_EXPIRED",
                     "MATCH_NOT_FOUND"
@@ -2056,12 +2289,488 @@ class GameViewModel(
         _hudState.value = engine.getHudSnapshot()
         _screenMode.value = GameScreenMode.PLAYING
         networkConnectionManager.onGameplaySessionStarted()
+        syncTeamVoiceRoomIfEligible()
         _coopMatchFeedback.value = if (isEliminated) {
             "Reconnected as Spectator — match ${restored.matchId.take(8)} restored."
         } else {
             "Reconnected to match ${restored.matchId.take(8)}."
         }
         return true
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 4 Batch B: Individual Hearts, Elimination, Spectator & Reporting
+    // -------------------------------------------------------------------------
+
+    private fun currentLocalMatchUserId(): String {
+        val signedIn = backendSyncCoordinator.sessionManager.current.userId
+        if (signedIn.isNotBlank()) return signedIn
+        val fromRecovery = activeMatchRecoveryStore.load()?.userId.orEmpty()
+        if (fromRecovery.isNotBlank()) return fromRecovery
+        return _coopCampaignState.value.activeMatch?.mySnapshot?.userId ?: "local_player"
+    }
+
+    private fun activeMatchIdOrNull(): String? {
+        return _coopCampaignState.value.activeMatch?.matchId
+            ?: _matchLifecycleState.value?.matchId
+            ?: activeMatchRecoveryStore.load()?.matchId
+    }
+
+    private fun onMultiplayerLocalHeartLost(isEliminationHit: Boolean) {
+        val matchId = activeMatchIdOrNull()
+        val myUserId = currentLocalMatchUserId()
+        val posX = engine.dragonX
+        val posY = engine.dragonY
+        val cpId = engine.activeCheckpointId
+        val tick = _multiplayerClientTick.value
+
+        if (isEliminationHit) {
+            // Immediate local spectator lock / round check so 0-heart player never moves/respawns while awaiting server ack
+            val snapshot = _matchLifecycleState.value
+            val alivePeers = snapshot?.activeAliveSurvivors()
+                ?.filter { it.userId != myUserId }
+                .orEmpty()
+            if (alivePeers.isNotEmpty()) {
+                val target = resolveValidSpectatorTarget(snapshot, _spectatingTargetUserId.value) ?: alivePeers.first()
+                _isSpectating.value = true
+                _spectatingTargetUserId.value = target.userId
+                engine.enterSpectatorMode(target.posX, target.posY, renderer.virtualWidth, renderer.virtualHeight)
+            } else if (snapshot != null && snapshot.participants.any { it.userId != myUserId }) {
+                // Other teammates existed in snapshot and none remain alive -> round ended
+                _isSpectating.value = false
+                if (_roundResult.value == null) {
+                    _roundResult.value = MatchRoundResult(
+                        outcome = "DEFEAT_ALL_ELIMINATED",
+                        activeSurvivorsCount = 0,
+                        eliminatedCount = snapshot.participants.size,
+                        endServerTick = tick
+                    )
+                }
+            } else if (snapshot == null) {
+                // Solo/minimal multiplayer session snapshot unavailable: enter spectator mode cleanly until server responds
+                _isSpectating.value = true
+                engine.enterSpectatorMode(posX, posY, renderer.virtualWidth, renderer.virtualHeight)
+            }
+            _hudState.value = engine.getHudSnapshot()
+        }
+
+        if (!matchId.isNullOrBlank() &&
+            (SupabaseConfig.current().isConfigured || strictOnlineMode) &&
+            backendSyncCoordinator.sessionManager.current.isSignedIn
+        ) {
+            vmScope.launch {
+                when (
+                    val res = backendSyncCoordinator.reportMatchHeartChange(
+                        matchId = matchId,
+                        delta = -1,
+                        posX = posX,
+                        posY = posY,
+                        checkpointId = cpId,
+                        clientTick = tick
+                    )
+                ) {
+                    is BackendResult.Success -> applyHeartChangeResult(res.data)
+                    is BackendResult.Error -> {
+                        if (res.code == "DISCONNECT_PROTECTION_ACTIVE") {
+                            // Server protected the disconnected player from losing a heart; restore server value cleanly
+                            val me = _matchLifecycleState.value?.participantById(myUserId)
+                            if (me != null) {
+                                engine.syncAuthoritativeHearts(me.heartsRemaining, me.maxHearts, me.lifeState.name)
+                                _hudState.value = engine.getHudSnapshot()
+                            }
+                        } else if (res.code == "MATCH_ALREADY_ENDED") {
+                            if (_roundResult.value == null) {
+                                _roundResult.value = MatchRoundResult(
+                                    outcome = "DEFEAT_ALL_ELIMINATED",
+                                    endServerTick = tick
+                                )
+                            }
+                            _isSpectating.value = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyHeartChangeResult(result: MatchHeartChangeResult) {
+        val snap = result.lifecycleSnapshot
+        if (snap != null) {
+            applyLifecycleSnapshot(snap)
+            return
+        }
+        val myUserId = currentLocalMatchUserId()
+        val prevSnapshot = _matchLifecycleState.value
+        if (prevSnapshot != null) {
+            val updatedParticipants = prevSnapshot.participants.map { p ->
+                if (p.userId == myUserId) {
+                    p.copy(
+                        heartsRemaining = result.heartsRemaining,
+                        maxHearts = result.maxHearts,
+                        lifeState = result.lifeState,
+                        spectatingTargetUserId = result.spectatingTargetUserId
+                    )
+                } else p
+            }
+            applyLifecycleSnapshot(
+                prevSnapshot.copy(
+                    status = if (result.roundEnded) "COMPLETED" else prevSnapshot.status,
+                    roundStatus = if (result.roundEnded) "ROUND_ENDED" else prevSnapshot.roundStatus,
+                    roundResult = if (result.roundEnded) {
+                        prevSnapshot.roundResult ?: MatchRoundResult(
+                            outcome = "DEFEAT_ALL_ELIMINATED",
+                            activeSurvivorsCount = 0,
+                            eliminatedCount = updatedParticipants.count { it.heartsRemaining <= 0 },
+                            endServerTick = _multiplayerClientTick.value
+                        )
+                    } else prevSnapshot.roundResult,
+                    participants = updatedParticipants
+                )
+            )
+            return
+        }
+
+        engine.syncAuthoritativeHearts(result.heartsRemaining, result.maxHearts, result.lifeState.name)
+        if (result.roundEnded) {
+            _isSpectating.value = false
+            if (_roundResult.value == null) {
+                _roundResult.value = MatchRoundResult(
+                    outcome = "DEFEAT_ALL_ELIMINATED",
+                    endServerTick = _multiplayerClientTick.value
+                )
+            }
+            activeMatchRecoveryStore.markExplicitLeaveAndClear()
+            onCleanupMatchVoiceSession()
+        } else if (result.lifeState.isSpectating || result.heartsRemaining <= 0) {
+            _isSpectating.value = true
+            _spectatingTargetUserId.value = result.spectatingTargetUserId ?: _spectatingTargetUserId.value
+        }
+        _hudState.value = engine.getHudSnapshot()
+    }
+
+    fun applyLifecycleSnapshot(snapshot: MatchLifecycleSnapshot) {
+        _matchLifecycleState.value = snapshot
+        if (snapshot.serverTick > _multiplayerClientTick.value) {
+            _multiplayerClientTick.value = snapshot.serverTick
+        }
+        val myUserId = currentLocalMatchUserId()
+        val me = snapshot.participantById(myUserId)
+
+        val roundHasEnded = snapshot.roundResult != null ||
+            snapshot.roundStatus.equals("ROUND_ENDED", ignoreCase = true) ||
+            snapshot.status.equals("COMPLETED", ignoreCase = true) ||
+            snapshot.status.equals("ENDED", ignoreCase = true)
+
+        if (roundHasEnded) {
+            if (_roundResult.value == null) {
+                _roundResult.value = snapshot.roundResult ?: MatchRoundResult(
+                    outcome = if (snapshot.roundEndReason?.contains("VICTORY", true) == true) "VICTORY" else "DEFEAT_ALL_ELIMINATED",
+                    endedAtIso = snapshot.roundEndedAtIso.orEmpty(),
+                    activeSurvivorsCount = snapshot.activeAliveSurvivors().size,
+                    eliminatedCount = snapshot.participants.count { it.lifeState.isSpectating || it.heartsRemaining <= 0 },
+                    endServerTick = snapshot.serverTick
+                )
+            }
+            _isSpectating.value = false
+            _spectatingTargetUserId.value = null
+            _spectatorReportDialogOpen.value = false
+            activeMatchRecoveryStore.markExplicitLeaveAndClear()
+            onCleanupMatchVoiceSession()
+            clearHeldInputs()
+            if (me != null) {
+                engine.syncAuthoritativeHearts(me.heartsRemaining, me.maxHearts, me.lifeState.name)
+            }
+            _hudState.value = engine.getHudSnapshot()
+            return
+        }
+
+        if (me != null) {
+            engine.syncAuthoritativeHearts(me.heartsRemaining, me.maxHearts, me.lifeState.name)
+            if (me.lifeState.isSpectating || me.heartsRemaining <= 0) {
+                val target = resolveValidSpectatorTarget(
+                    snapshot = snapshot,
+                    preferredId = _spectatingTargetUserId.value ?: me.spectatingTargetUserId
+                )
+                if (target != null) {
+                    _isSpectating.value = true
+                    _spectatingTargetUserId.value = target.userId
+                    if (!engine.isSpectatingMode) {
+                        engine.enterSpectatorMode(target.posX, target.posY, renderer.virtualWidth, renderer.virtualHeight)
+                    } else {
+                        engine.updateSpectatorCamera(target.posX, target.posY, renderer.virtualWidth, renderer.virtualHeight, 1f)
+                    }
+                    clearHeldInputs()
+                } else {
+                    // No active teammates remain alive -> round ends cleanly and idempotently
+                    _isSpectating.value = false
+                    _spectatingTargetUserId.value = null
+                    if (_roundResult.value == null) {
+                        _roundResult.value = MatchRoundResult(
+                            outcome = "DEFEAT_ALL_ELIMINATED",
+                            activeSurvivorsCount = 0,
+                            eliminatedCount = snapshot.participants.count { it.lifeState.isSpectating || it.heartsRemaining <= 0 },
+                            endServerTick = snapshot.serverTick
+                        )
+                    }
+                    activeMatchRecoveryStore.markExplicitLeaveAndClear()
+                    onCleanupMatchVoiceSession()
+                }
+            } else {
+                _isSpectating.value = false
+                _spectatingTargetUserId.value = null
+            }
+        }
+        _hudState.value = engine.getHudSnapshot()
+    }
+
+    private fun resolveValidSpectatorTarget(
+        snapshot: MatchLifecycleSnapshot?,
+        preferredId: String?
+    ): MatchParticipantLifecycle? {
+        snapshot ?: return null
+        val myId = currentLocalMatchUserId()
+        val eligible = snapshot.activeAliveSurvivors().filter { it.userId != myId }
+        if (eligible.isEmpty()) return null
+        val connectedEligible = eligible.filter { it.connectionStatus != MatchParticipantConnectionState.DISCONNECTED }
+        val pool = connectedEligible.ifEmpty { eligible }
+        if (!preferredId.isNullOrBlank()) {
+            pool.firstOrNull { it.userId == preferredId }?.let { return it }
+        }
+        return pool.first()
+    }
+
+    private fun syncSpectatorTargetTracking(dt: Float) {
+        val snapshot = _matchLifecycleState.value ?: return
+        val myId = currentLocalMatchUserId()
+        val currentId = _spectatingTargetUserId.value
+        val current = currentId?.let { snapshot.participantById(it) }
+        val validCurrent = current != null &&
+            current.userId != myId &&
+            current.isEligibleSpectateTarget &&
+            (current.connectionStatus != MatchParticipantConnectionState.DISCONNECTED ||
+                snapshot.activeAliveSurvivors().none { it.userId != myId && it.connectionStatus != MatchParticipantConnectionState.DISCONNECTED })
+
+        val target = if (validCurrent) {
+            current!!
+        } else {
+            resolveValidSpectatorTarget(snapshot, null)
+        }
+
+        if (target == null) {
+            if (snapshot.activeAliveSurvivors().isEmpty() && _roundResult.value == null) {
+                _isSpectating.value = false
+                _spectatingTargetUserId.value = null
+                _roundResult.value = MatchRoundResult(
+                    outcome = "DEFEAT_ALL_ELIMINATED",
+                    activeSurvivorsCount = 0,
+                    eliminatedCount = snapshot.participants.count { it.lifeState.isSpectating || it.heartsRemaining <= 0 },
+                    endServerTick = _multiplayerClientTick.value
+                )
+                activeMatchRecoveryStore.markExplicitLeaveAndClear()
+                onCleanupMatchVoiceSession()
+            }
+            return
+        }
+
+        if (target.userId != currentId) {
+            _spectatingTargetUserId.value = target.userId
+            val matchId = activeMatchIdOrNull()
+            if (!matchId.isNullOrBlank() &&
+                (SupabaseConfig.current().isConfigured || strictOnlineMode) &&
+                backendSyncCoordinator.sessionManager.current.isSignedIn
+            ) {
+                vmScope.launch {
+                    backendSyncCoordinator.switchSpectatorTarget(matchId, target.userId)
+                }
+            }
+        }
+        engine.updateSpectatorCamera(
+            targetX = target.posX,
+            targetY = target.posY,
+            virtualWidth = renderer.virtualWidth,
+            virtualHeight = renderer.virtualHeight,
+            dt = dt
+        )
+    }
+
+    fun switchSpectatorTarget(stepDelta: Int) {
+        if (!_isMultiplayerMatchActive.value || !_isSpectating.value || _roundResult.value != null) return
+        val snapshot = _matchLifecycleState.value ?: return
+        val myId = currentLocalMatchUserId()
+        val eligible = snapshot.activeAliveSurvivors().filter { it.userId != myId }
+        val connected = eligible.filter { it.connectionStatus != MatchParticipantConnectionState.DISCONNECTED }
+        val candidates = connected.ifEmpty { eligible }
+        if (candidates.isEmpty()) {
+            _spectatorFeedbackMessage.value = "Waiting for teammates…"
+            return
+        }
+        val currentIdx = candidates.indexOfFirst { it.userId == _spectatingTargetUserId.value }
+        val nextIdx = if (currentIdx < 0) {
+            0
+        } else {
+            val dir = if (stepDelta >= 0) 1 else -1
+            (currentIdx + dir).mod(candidates.size)
+        }
+        val next = candidates[nextIdx]
+        _spectatingTargetUserId.value = next.userId
+        _spectatorFeedbackMessage.value = null
+        engine.updateSpectatorCamera(
+            targetX = next.posX,
+            targetY = next.posY,
+            virtualWidth = renderer.virtualWidth,
+            virtualHeight = renderer.virtualHeight,
+            dt = 1f
+        )
+
+        val matchId = activeMatchIdOrNull()
+        if (!matchId.isNullOrBlank() &&
+            (SupabaseConfig.current().isConfigured || strictOnlineMode) &&
+            backendSyncCoordinator.sessionManager.current.isSignedIn
+        ) {
+            vmScope.launch {
+                when (val res = backendSyncCoordinator.switchSpectatorTarget(matchId, next.userId)) {
+                    is BackendResult.Success -> applyLifecycleSnapshot(res.data)
+                    is BackendResult.Error -> _spectatorFeedbackMessage.value = res.message
+                }
+            }
+        }
+    }
+
+    fun refreshActiveMatchLifecycleState() {
+        val matchId = activeMatchIdOrNull() ?: return
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.fetchMatchLifecycleState(matchId)) {
+                is BackendResult.Success -> applyLifecycleSnapshot(res.data)
+                is BackendResult.Error -> Unit
+            }
+        }
+    }
+
+    fun attemptSpectatorGameplayCommand(commandType: String): Boolean {
+        if (!_isSpectating.value && !engine.isSpectatingMode) return true
+        clearHeldInputs()
+        _spectatorFeedbackMessage.value = "Spectators cannot perform gameplay actions."
+        val matchId = activeMatchIdOrNull()
+        if (!matchId.isNullOrBlank() &&
+            (SupabaseConfig.current().isConfigured || strictOnlineMode) &&
+            backendSyncCoordinator.sessionManager.current.isSignedIn
+        ) {
+            vmScope.launch {
+                backendSyncCoordinator.validateSpectatorAction(matchId, commandType)
+            }
+        }
+        return false
+    }
+
+    fun likeSpectatedPlayer() {
+        val targetId = _spectatingTargetUserId.value?.trim().orEmpty()
+        if (targetId.isBlank()) return
+        if (targetId == currentLocalMatchUserId()) return
+        if (targetId in _likedInCurrentMatchUserIds.value) {
+            _spectatorFeedbackMessage.value = "Already liked this teammate in this match."
+            return
+        }
+        if (_spectatorLikeBusy.value) return
+        if (!SupabaseConfig.current().isConfigured && !strictOnlineMode) {
+            _spectatorFeedbackMessage.value = "Player Likes backend is unavailable."
+            return
+        }
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            _spectatorFeedbackMessage.value = "Sign in required to like players."
+            return
+        }
+        vmScope.launch {
+            _spectatorLikeBusy.value = true
+            when (val res = backendSyncCoordinator.likePlayerProfile(targetId)) {
+                is BackendResult.Success -> {
+                    val (alreadyLiked, totalLikes) = res.data
+                    _likedInCurrentMatchUserIds.value = _likedInCurrentMatchUserIds.value + targetId
+                    _friendsList.value = _friendsList.value.map {
+                        if (it.userId == targetId) it.copy(likesCount = totalLikes) else it
+                    }
+                    _spectatorFeedbackMessage.value = if (alreadyLiked) {
+                        "Already liked this teammate."
+                    } else {
+                        "Liked teammate! ($totalLikes)"
+                    }
+                    if (!alreadyLiked) soundPlayer.play(SoundCue.COIN)
+                }
+                is BackendResult.Error -> {
+                    _spectatorFeedbackMessage.value = res.message.ifBlank { "Unable to like player." }
+                }
+            }
+            _spectatorLikeBusy.value = false
+        }
+    }
+
+    fun openSpectatorReportDialog() {
+        val targetId = _spectatingTargetUserId.value?.trim().orEmpty()
+        if (targetId.isBlank() || targetId == currentLocalMatchUserId()) return
+        if (targetId in _reportedInCurrentMatchUserIds.value) {
+            _spectatorFeedbackMessage.value = "Already reported this teammate for this match."
+            return
+        }
+        clearHeldInputs()
+        _spectatorFeedbackMessage.value = null
+        _spectatorReportDialogOpen.value = true
+    }
+
+    fun dismissSpectatorReportDialog() {
+        if (_spectatorReportBusy.value) return
+        _spectatorReportDialogOpen.value = false
+    }
+
+    fun submitSpectatorReport(reason: PlayerReportReason, details: String) {
+        val targetId = _spectatingTargetUserId.value?.trim().orEmpty()
+        if (targetId.isBlank() || targetId == currentLocalMatchUserId() || _spectatorReportBusy.value) return
+        if (targetId in _reportedInCurrentMatchUserIds.value) {
+            _spectatorReportDialogOpen.value = false
+            _spectatorFeedbackMessage.value = "Already reported this teammate for this match."
+            return
+        }
+        if (!SupabaseConfig.current().isConfigured && !strictOnlineMode) {
+            _spectatorFeedbackMessage.value = "Moderation reporting backend is unavailable."
+            return
+        }
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            _spectatorFeedbackMessage.value = "Sign in required to submit player reports."
+            return
+        }
+        val matchId = activeMatchIdOrNull()
+        vmScope.launch {
+            _spectatorReportBusy.value = true
+            when (
+                val res = backendSyncCoordinator.submitPlayerReport(
+                    reportedUserId = targetId,
+                    matchId = matchId,
+                    reason = reason,
+                    details = details
+                )
+            ) {
+                is BackendResult.Success -> {
+                    _reportedInCurrentMatchUserIds.value = _reportedInCurrentMatchUserIds.value + targetId
+                    _spectatorReportDialogOpen.value = false
+                    _spectatorFeedbackMessage.value = res.data.message.ifBlank {
+                        "Report submitted for moderation review."
+                    }
+                    soundPlayer.play(SoundCue.UI_CLICK)
+                }
+                is BackendResult.Error -> {
+                    if (res.code == "ALREADY_REPORTED_IN_MATCH") {
+                        _reportedInCurrentMatchUserIds.value = _reportedInCurrentMatchUserIds.value + targetId
+                        _spectatorReportDialogOpen.value = false
+                    }
+                    _spectatorFeedbackMessage.value = res.message.ifBlank { "Unable to submit report." }
+                }
+            }
+            _spectatorReportBusy.value = false
+        }
+    }
+
+    fun returnToLobbyFromEndedRound() {
+        _coopCampaignState.value = _coopCampaignState.value.copy(activeMatch = null)
+        goHome(clearRecoveryRecord = true)
     }
 
     private fun dispatchCoopMatchCompletionSync(
@@ -3356,6 +4065,7 @@ class GameViewModel(
     }
 
     fun resetLevel() {
+        if (_isMultiplayerMatchActive.value) return
         engine.resetLevel()
         runHadDeath = false
         clearHeldInputs()
@@ -3367,6 +4077,7 @@ class GameViewModel(
     }
 
     fun retryFromDefeat() {
+        if (_isMultiplayerMatchActive.value) return
         engine.respawnAtCheckpoint()
         clearHeldInputs()
         _isPaused.value = false
@@ -4293,6 +5004,8 @@ class GameViewModel(
         _coopLastOutcome.value = null
         _teamMode.value = TeamMode.SOLO
         _teamPanelExpanded.value = false
+        _voicePreferredMicEnabled.value = false
+        onCleanupMatchVoiceSession()
         _settingsOpen.value = false
         _hudEditorOpen.value = false
         _activeSettingsCategory.value = SettingsCategory.CONTROLS

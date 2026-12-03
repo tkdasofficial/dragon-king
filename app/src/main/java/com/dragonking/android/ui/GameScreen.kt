@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -153,6 +154,14 @@ fun GameScreen(
     val leaveMatchBusy by gameViewModel.leaveMatchBusy.collectAsState()
     val disconnectProtectionActive by gameViewModel.disconnectProtectionActive.collectAsState()
     val autoReconnectBusy by gameViewModel.autoReconnectBusy.collectAsState()
+    val voicePreferredMicEnabled by gameViewModel.voicePreferredMicEnabled.collectAsState()
+    val voiceTeamAudioPanelOpen by gameViewModel.voiceTeamAudioPanelOpen.collectAsState()
+    val voiceConnectionStatus by gameViewModel.voiceConnectionStatus.collectAsState()
+    val voiceSpeakingUserIds by gameViewModel.voiceSpeakingUserIds.collectAsState()
+    val voicePermissionFeedback by gameViewModel.voicePermissionFeedback.collectAsState()
+    val requestToggleVoiceMic = rememberVoiceMicPermissionRequester { granted ->
+        gameViewModel.toggleTeamVoiceMic(granted)
+    }
     val context = LocalContext.current
     var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
     val frameTickState = remember { mutableLongStateOf(0L) }
@@ -361,6 +370,7 @@ fun GameScreen(
                 val isRepeatDown = isDown && keyEvent.nativeKeyEvent.repeatCount > 0
                 val gameplayInputsBlocked = gameViewModel.isPaused.value ||
                     gameViewModel.leaveMatchDialogVisible.value ||
+                    gameViewModel.voiceTeamAudioPanelOpen.value ||
                     gameViewModel.isSpectating.value ||
                     gameViewModel.engine.isDead ||
                     gameViewModel.engine.levelCleared
@@ -578,7 +588,11 @@ fun GameScreen(
                     coopMatchBusy = coopMatchBusy,
                     onClearCoopMatchFeedback = { gameViewModel.clearCoopMatchFeedback() },
                     onConfirmCoopReady = { gameViewModel.confirmCoopMatchReady() },
-                    onCancelCoopMatchPrep = { gameViewModel.cancelActiveCoopMatchPreparation() }
+                    onCancelCoopMatchPrep = { gameViewModel.cancelActiveCoopMatchPreparation() },
+                    voiceMicEnabled = voicePreferredMicEnabled,
+                    voiceConnectionStatus = voiceConnectionStatus,
+                    voiceIsSpeaking = authSessionState.userId.isNotBlank() && authSessionState.userId in voiceSpeakingUserIds,
+                    onToggleVoiceMic = requestToggleVoiceMic
                 )
             }
             GameScreenMode.PROFILE -> PlayerProfilePage(
@@ -665,19 +679,22 @@ fun GameScreen(
             GameScreenMode.PLAYING -> {
                 PlayingHudAndBannerLayer(
                     gameViewModel = gameViewModel,
-                    pauseTransform = settings.controls.hudLayout.pauseButton
+                    pauseTransform = settings.controls.hudLayout.pauseButton,
+                    onToggleVoiceMic = requestToggleVoiceMic
                 )
+                PlayingSpectatorLayer(gameViewModel = gameViewModel)
                 PlayingTouchControlsLayer(
                     gameViewModel = gameViewModel,
                     controlsSettings = settings.controls,
-                    blockedByModal = settingsOpen || hudEditorOpen || connectionLostState != null
+                    blockedByModal = settingsOpen || hudEditorOpen || connectionLostState != null || voiceTeamAudioPanelOpen
                 )
                 PlayingStateOverlaysLayer(
                     gameViewModel = gameViewModel,
                     soundEnabled = soundEnabled,
                     settingsOpen = settingsOpen,
                     hudEditorOpen = hudEditorOpen,
-                    nextLevelNotice = nextLevelNotice
+                    nextLevelNotice = nextLevelNotice,
+                    onToggleVoiceMic = requestToggleVoiceMic
                 )
             }
         }
@@ -687,6 +704,37 @@ fun GameScreen(
             screenMode = screenMode,
             showPerformanceOverlay = settings.graphics.showPerformanceOverlay
         )
+
+        if ((screenMode == GameScreenMode.HOME || screenMode == GameScreenMode.PLAYING) &&
+            !voicePermissionFeedback.isNullOrBlank() &&
+            !voiceTeamAudioPanelOpen
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 60.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0xEB2A140B),
+                        bottomColor = Color(0xEB180B06),
+                        borderColor = DragonAmber,
+                        borderWidth = 1.dp
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("voice_permission_feedback_banner")
+            ) {
+                Text(
+                    text = voicePermissionFeedback.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.5.sp
+                    ),
+                    color = DragonGold
+                )
+            }
+        }
 
         if (settingsOpen) {
             val performanceTelemetry by gameViewModel.performanceTelemetry.collectAsState()
@@ -881,7 +929,10 @@ private fun PlayingBackHandler(gameViewModel: GameViewModel) {
     BackHandler {
         when {
             gameViewModel.leaveMatchDialogVisible.value -> gameViewModel.cancelLeaveMatchConfirmation()
-            gameViewModel.engine.levelCleared || gameViewModel.engine.isDead -> {
+            gameViewModel.voiceTeamAudioPanelOpen.value -> gameViewModel.closeTeamAudioPanel()
+            gameViewModel.spectatorReportDialogOpen.value -> gameViewModel.dismissSpectatorReportDialog()
+            gameViewModel.roundResult.value != null -> Unit
+            gameViewModel.engine.levelCleared || (gameViewModel.engine.isDead && !gameViewModel.isSpectating.value) -> {
                 if (!gameViewModel.isMultiplayerMatchActive.value) {
                     gameViewModel.goHome()
                 }
@@ -893,14 +944,79 @@ private fun PlayingBackHandler(gameViewModel: GameViewModel) {
 }
 
 @Composable
+private fun PlayingSpectatorLayer(gameViewModel: GameViewModel) {
+    val isSpectating by gameViewModel.isSpectating.collectAsState()
+    val roundResult by gameViewModel.roundResult.collectAsState()
+    val hud by gameViewModel.hudState.collectAsState()
+    if (!isSpectating || roundResult != null || hud.levelCleared) return
+
+    val spectatingTargetUserId by gameViewModel.spectatingTargetUserId.collectAsState()
+    val matchLifecycleState by gameViewModel.matchLifecycleState.collectAsState()
+    val spectatorFeedbackMessage by gameViewModel.spectatorFeedbackMessage.collectAsState()
+    val spectatorLikeBusy by gameViewModel.spectatorLikeBusy.collectAsState()
+    val likedIds by gameViewModel.likedInCurrentMatchUserIds.collectAsState()
+    val reportedIds by gameViewModel.reportedInCurrentMatchUserIds.collectAsState()
+
+    val observedPlayer = remember(matchLifecycleState, spectatingTargetUserId) {
+        val snap = matchLifecycleState
+        if (snap == null) {
+            null
+        } else {
+            val targetId = spectatingTargetUserId
+            (targetId?.let { snap.participantById(it) }?.takeIf { it.isEligibleSpectateTarget }
+                ?: snap.activeAliveSurvivors().firstOrNull())
+        }
+    }
+    val canSwitchTarget = remember(matchLifecycleState) {
+        (matchLifecycleState?.activeAliveSurvivors()?.size ?: 0) > 1
+    }
+    val targetId = observedPlayer?.userId.orEmpty()
+
+    SpectatorHudAndDetailsLayer(
+        observedPlayer = observedPlayer,
+        canSwitchTarget = canSwitchTarget,
+        likedAlready = targetId.isNotBlank() && targetId in likedIds,
+        reportedAlready = targetId.isNotBlank() && targetId in reportedIds,
+        likeBusy = spectatorLikeBusy,
+        feedbackMessage = spectatorFeedbackMessage,
+        onPrevTarget = { gameViewModel.switchSpectatorTarget(-1) },
+        onNextTarget = { gameViewModel.switchSpectatorTarget(1) },
+        onLikeTarget = { gameViewModel.likeSpectatedPlayer() },
+        onOpenReport = { gameViewModel.openSpectatorReportDialog() }
+    )
+}
+
+@Composable
 private fun PlayingHudAndBannerLayer(
     gameViewModel: GameViewModel,
-    pauseTransform: HudElementTransform
+    pauseTransform: HudElementTransform,
+    onToggleVoiceMic: () -> Unit
 ) {
     val hud by gameViewModel.hudState.collectAsState()
     val networkState by gameViewModel.networkState.collectAsState()
     val disconnectProtectionActive by gameViewModel.disconnectProtectionActive.collectAsState()
     val autoReconnectBusy by gameViewModel.autoReconnectBusy.collectAsState()
+    val isSpectating by gameViewModel.isSpectating.collectAsState()
+    val roundResult by gameViewModel.roundResult.collectAsState()
+    val isMultiplayer by gameViewModel.isMultiplayerMatchActive.collectAsState()
+    val teamMode by gameViewModel.teamMode.collectAsState()
+    val teamState by gameViewModel.teamState.collectAsState()
+    val coopCampaignState by gameViewModel.coopCampaignState.collectAsState()
+    val authSessionState by gameViewModel.authSessionState.collectAsState()
+    val voicePreferredMicEnabled by gameViewModel.voicePreferredMicEnabled.collectAsState()
+    val voiceConnectionStatus by gameViewModel.voiceConnectionStatus.collectAsState()
+    val voiceSpeakingUserIds by gameViewModel.voiceSpeakingUserIds.collectAsState()
+    val voiceTeamAudioPanelOpen by gameViewModel.voiceTeamAudioPanelOpen.collectAsState()
+    val showVoiceHudControls = remember(isMultiplayer, teamMode, teamState, coopCampaignState, roundResult, hud.levelCleared) {
+        isMultiplayer &&
+            roundResult == null &&
+            !hud.levelCleared &&
+            gameViewModel.isTeamVoiceEligibleForCurrentMode()
+    }
+    val localVoiceId = authSessionState.userId.ifBlank { "local_player" }
+    val localSpeaking = localVoiceId in voiceSpeakingUserIds
+    val teammateSpeaking = voiceSpeakingUserIds.any { it != localVoiceId }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -914,10 +1030,18 @@ private fun PlayingHudAndBannerLayer(
             pauseAreaWidth = maxWidth,
             pauseAreaHeight = maxHeight,
             onPauseClick = {
-                if (!hud.isDead && !hud.levelCleared) {
+                if ((!hud.isDead || isSpectating) && !hud.levelCleared && roundResult == null) {
                     gameViewModel.togglePause()
                 }
             },
+            showVoiceHudControls = showVoiceHudControls,
+            voiceMicEnabled = voicePreferredMicEnabled,
+            voiceConnectionStatus = voiceConnectionStatus,
+            voiceLocalSpeaking = localSpeaking,
+            voiceTeammateSpeaking = teammateSpeaking,
+            voiceTeamAudioPanelOpen = voiceTeamAudioPanelOpen,
+            onToggleVoiceMic = onToggleVoiceMic,
+            onToggleTeamAudioPanel = { gameViewModel.toggleTeamAudioPanel() },
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
@@ -1306,7 +1430,9 @@ private fun PlayingTouchControlsLayer(
 ) {
     val isPaused by gameViewModel.isPaused.collectAsState()
     val leaveMatchDialogVisible by gameViewModel.leaveMatchDialogVisible.collectAsState()
+    val voiceTeamAudioPanelOpen by gameViewModel.voiceTeamAudioPanelOpen.collectAsState()
     val isSpectating by gameViewModel.isSpectating.collectAsState()
+    val roundResult by gameViewModel.roundResult.collectAsState()
     val runEnded by remember(gameViewModel) {
         gameViewModel.hudState
             .map { it.isDead || it.levelCleared }
@@ -1323,7 +1449,7 @@ private fun PlayingTouchControlsLayer(
     val onFire = remember(gameViewModel) { gameViewModel.inputController::setTouchFire }
     val onAbility = remember(gameViewModel) { gameViewModel.inputController::setTouchAbility }
 
-    if (!isSpectating) {
+    if (!isSpectating && roundResult == null) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1336,7 +1462,7 @@ private fun PlayingTouchControlsLayer(
                 onJumpChanged = onJump,
                 onFireChanged = onFire,
                 controlsSettings = controlsSettings,
-                enabled = !isPaused && !leaveMatchDialogVisible && !isSpectating && !runEnded && !blockedByModal,
+                enabled = !isPaused && !leaveMatchDialogVisible && !voiceTeamAudioPanelOpen && !isSpectating && roundResult == null && !runEnded && !blockedByModal,
                 abilitySlots = abilitySlots,
                 onAbilityChanged = onAbility,
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -1351,23 +1477,50 @@ private fun PlayingStateOverlaysLayer(
     soundEnabled: Boolean,
     settingsOpen: Boolean,
     hudEditorOpen: Boolean,
-    nextLevelNotice: Boolean
+    nextLevelNotice: Boolean,
+    onToggleVoiceMic: () -> Unit
 ) {
     val isPaused by gameViewModel.isPaused.collectAsState()
     val hud by gameViewModel.hudState.collectAsState()
     val isMultiplayer by gameViewModel.isMultiplayerMatchActive.collectAsState()
     val leaveDialogVisible by gameViewModel.leaveMatchDialogVisible.collectAsState()
     val leaveBusy by gameViewModel.leaveMatchBusy.collectAsState()
+    val isSpectating by gameViewModel.isSpectating.collectAsState()
+    val spectatingTargetUserId by gameViewModel.spectatingTargetUserId.collectAsState()
+    val matchLifecycleState by gameViewModel.matchLifecycleState.collectAsState()
+    val roundResult by gameViewModel.roundResult.collectAsState()
+    val spectatorReportDialogOpen by gameViewModel.spectatorReportDialogOpen.collectAsState()
+    val spectatorReportBusy by gameViewModel.spectatorReportBusy.collectAsState()
+    val spectatorFeedbackMessage by gameViewModel.spectatorFeedbackMessage.collectAsState()
+    val voiceTeamAudioPanelOpen by gameViewModel.voiceTeamAudioPanelOpen.collectAsState()
+    val voicePreferredMicEnabled by gameViewModel.voicePreferredMicEnabled.collectAsState()
+    val voiceRoomSnapshot by gameViewModel.voiceRoomSnapshot.collectAsState()
+    val voiceConnectionStatus by gameViewModel.voiceConnectionStatus.collectAsState()
+    val voiceAudioRoute by gameViewModel.voiceAudioRoute.collectAsState()
+    val voiceSpeakingUserIds by gameViewModel.voiceSpeakingUserIds.collectAsState()
+    val voicePermissionFeedback by gameViewModel.voicePermissionFeedback.collectAsState()
+    val voiceErrorMessage by gameViewModel.voiceErrorMessage.collectAsState()
+    val authSessionState by gameViewModel.authSessionState.collectAsState()
 
-    if (isPaused && !hud.isDead && !hud.levelCleared && !settingsOpen && !hudEditorOpen) {
+    if (isPaused && (!hud.isDead || isSpectating) && !hud.levelCleared && roundResult == null && !settingsOpen && !hudEditorOpen) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x990A0B10))
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .clickable(enabled = false, onClick = {}),
+                .windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent()
+                            }
+                        }
+                    }
+            )
             PauseMenuOverlay(
                 soundEnabled = soundEnabled,
                 isMultiplayer = isMultiplayer,
@@ -1379,6 +1532,36 @@ private fun PlayingStateOverlaysLayer(
                 onLeaveMatch = { gameViewModel.requestLeaveMatchConfirmation() }
             )
         }
+    }
+
+    if (isMultiplayer && voiceTeamAudioPanelOpen && !hud.levelCleared && roundResult == null && !settingsOpen && !hudEditorOpen) {
+        TeamAudioControlPanel(
+            currentUserId = authSessionState.userId,
+            voiceRoom = voiceRoomSnapshot,
+            localMicEnabled = voicePreferredMicEnabled,
+            connectionStatus = voiceConnectionStatus,
+            audioRoute = voiceAudioRoute,
+            activeSpeakingUserIds = voiceSpeakingUserIds,
+            feedbackMessage = voicePermissionFeedback ?: voiceErrorMessage,
+            onToggleOwnMic = onToggleVoiceMic,
+            onTogglePeerMute = { gameViewModel.toggleVoicePeerPairwiseMute(it) },
+            onSelectAudioRoute = { gameViewModel.setVoiceAudioRoute(it) },
+            onClose = { gameViewModel.closeTeamAudioPanel() }
+        )
+    }
+
+    if (isSpectating && spectatorReportDialogOpen && roundResult == null && !settingsOpen && !hudEditorOpen) {
+        val targetName = spectatingTargetUserId
+            ?.let { matchLifecycleState?.participantById(it)?.username }
+            ?.takeIf { it.isNotBlank() }
+            ?: stringResource(R.string.player_profile_fallback)
+        SpectatorReportDialog(
+            targetUsername = targetName,
+            busy = spectatorReportBusy,
+            errorMessage = spectatorFeedbackMessage,
+            onSubmit = { reason, details -> gameViewModel.submitSpectatorReport(reason, details) },
+            onCancel = { gameViewModel.dismissSpectatorReportDialog() }
+        )
     }
 
     if (leaveDialogVisible && !settingsOpen && !hudEditorOpen) {
@@ -1394,10 +1577,20 @@ private fun PlayingStateOverlaysLayer(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x880A0B10))
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .clickable(enabled = false, onClick = {}),
+                .windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent()
+                            }
+                        }
+                    }
+            )
             VictoryPopupOverlay(
                 hud = hud,
                 nextLevelNotice = nextLevelNotice,
@@ -1406,15 +1599,30 @@ private fun PlayingStateOverlaysLayer(
                 onNext = { gameViewModel.playNextLevel() }
             )
         }
-    } else if (hud.isDead && !isMultiplayer) {
+    } else if (isMultiplayer && roundResult != null) {
+        RoundEndedOverlay(
+            roundResult = roundResult!!,
+            onReturnLobby = { gameViewModel.returnToLobbyFromEndedRound() }
+        )
+    } else if (hud.isDead && !isMultiplayer && !isSpectating) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x880A0B10))
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .clickable(enabled = false, onClick = {}),
+                .windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent()
+                            }
+                        }
+                    }
+            )
             DefeatBannerOverlay(
                 hud = hud,
                 onRetry = { gameViewModel.retryFromDefeat() },
@@ -1599,6 +1807,14 @@ internal fun TopHudBar(
     pauseAreaWidth: androidx.compose.ui.unit.Dp,
     pauseAreaHeight: androidx.compose.ui.unit.Dp,
     onPauseClick: () -> Unit,
+    showVoiceHudControls: Boolean = false,
+    voiceMicEnabled: Boolean = false,
+    voiceConnectionStatus: com.dragonking.android.backend.VoiceConnectionStatus = com.dragonking.android.backend.VoiceConnectionStatus.DISCONNECTED,
+    voiceLocalSpeaking: Boolean = false,
+    voiceTeammateSpeaking: Boolean = false,
+    voiceTeamAudioPanelOpen: Boolean = false,
+    onToggleVoiceMic: () -> Unit = {},
+    onToggleTeamAudioPanel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val clampedPause = pauseTransform.clamped()
@@ -1610,7 +1826,7 @@ internal fun TopHudBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top
     ) {
-        // Top-Left Group: Pause button + Life Hearts capsule + Live Ping Indicator
+        // Top-Left Group: Pause button + Life Hearts capsule + Live Ping Indicator + Team Voice HUD buttons
         Row(
             modifier = Modifier.weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
@@ -1681,6 +1897,18 @@ internal fun TopHudBar(
             }
 
             LivePingIndicator(networkState = networkState)
+
+            if (showVoiceHudControls) {
+                GameplayVoiceHudButtons(
+                    micEnabled = voiceMicEnabled,
+                    connectionStatus = voiceConnectionStatus,
+                    isSpeaking = voiceLocalSpeaking,
+                    anyTeammateSpeaking = voiceTeammateSpeaking,
+                    teamAudioPanelOpen = voiceTeamAudioPanelOpen,
+                    onToggleOwnMic = onToggleVoiceMic,
+                    onToggleTeamAudioPanel = onToggleTeamAudioPanel
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(8.dp))
@@ -1882,10 +2110,20 @@ internal fun LeaveMatchConfirmationDialog(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xB805070B))
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .clickable(enabled = false, onClick = {}),
+            .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.Center
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent()
+                        }
+                    }
+                }
+        )
         Column(
             modifier = Modifier
                 .width(304.dp)
