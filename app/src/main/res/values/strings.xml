@@ -360,4 +360,56 @@
     <string name="world_requests_join_desc">Instant Join Team</string>
     <string name="world_requests_leave_team">LEAVE TEAM</string>
     <string name="world_requests_active_badge">ACTIVE</string>
+
+    <!-- Stage 2: Live Ping Indicator -->
+    <string name="hud_ping_quality_good">Good</string>
+    <string name="hud_ping_quality_moderate">Moderate</string>
+    <string name="hud_ping_quality_poor">Poor</string>
+    <string name="hud_ping_quality_connecting">Connecting</string>
+    <string name="hud_ping_quality_unavailable">Offline</string>
+    <string name="hud_ping_content_desc">Network latency %1$s, connection %2$s</string>
+
+    <!-- Stage 3: Campaign Co-op -->
+    <string name="coop_leader_only_level_notice">TEAM LEADER SELECTS LEVEL</string>
+    <string name="coop_member_ineligible_unlock_notice">NO NEXT-STAGE UNLOCK • REWARDS ONLY</string>
+    <string name="coop_match_status_title">CO-OP CAMPAIGN MATCH</string>
+    <string name="coop_confirm_ready">CONFIRM READY</string>
+    <string name="coop_cancel_prep">CANCEL MATCH</string>
+    <string name="coop_server_blocker_notice">Dedicated multiplayer game server endpoint is not deployed yet.</string>
+
+    <!-- Stage 4 Batch A: Match Lifecycle & Reconnection -->
+    <string name="action_leave_match">LEAVE MATCH</string>
+    <string name="leave_match_confirm_title">LEAVE MATCH?</string>
+    <string name="leave_match_confirm_body">Leaving now forfeits active match participation and you will not automatically reconnect to this match.</string>
+    <string name="leave_match_confirm_action">CONFIRM</string>
+    <string name="leave_match_cancel_action">CANCEL</string>
+    <string name="multiplayer_pause_running_notice">MATCH CONTINUES LIVE IN BACKGROUND</string>
+    <string name="multiplayer_reconnecting_banner">RECONNECTING TO MATCH…</string>
+    <string name="multiplayer_disconnect_protected_banner">DISCONNECT PROTECTION ACTIVE</string>
+
+    <!-- Stage 4 Batch B: Elimination, Spectator & Reporting -->
+    <string name="spectator_mode_badge">SPECTATING</string>
+    <string name="spectator_prev">PREV</string>
+    <string name="spectator_next">NEXT</string>
+    <string name="spectator_no_active_teammates">WAITING FOR TEAMMATES…</string>
+    <string name="spectator_round_ended_title">ROUND ENDED</string>
+    <string name="spectator_round_ended_body">No active teammates remain in this campaign round.</string>
+    <string name="spectator_return_lobby">RETURN TO LOBBY</string>
+    <string name="spectator_report_action">REPORT</string>
+    <string name="spectator_report_dialog_title">REPORT PLAYER</string>
+    <string name="spectator_report_dialog_body">Reports are queued for manual moderation review.</string>
+    <string name="spectator_report_submit">SUBMIT REPORT</string>
+    <string name="spectator_report_submitted">Report submitted for moderation review.</string>
+
+    <!-- Stage 4 Batch C: Team Voice Chat -->
+    <string name="voice_lobby_mic_toggle_desc">Toggle Microphone</string>
+    <string name="voice_hud_mic_toggle_desc">Toggle Own Microphone</string>
+    <string name="voice_team_audio_desc">Team Audio Controls</string>
+    <string name="voice_team_audio_title">TEAM AUDIO</string>
+    <string name="voice_pairwise_mute_note">Muting a teammate blocks voice in both directions for you and that player.</string>
+    <string name="voice_mic_on">MIC ON</string>
+    <string name="voice_mic_off">MIC OFF</string>
+    <string name="voice_mute_peer">MUTE</string>
+    <string name="voice_unmute_peer">UNMUTE</string>
+    <string name="voice_permission_denied_notice">Microphone permission is required to speak in team voice.</string>
 </resources>

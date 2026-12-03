@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
+import com.dragonking.android.backend.CoopCampaignState
 import com.dragonking.android.backend.IncomingFriendRequestItem
 import com.dragonking.android.backend.PlayerTeamState
 import com.dragonking.android.backend.RemoteServerCatalogSnapshot
@@ -179,6 +180,12 @@ fun MainLobbyOverlay(
     onInstantJoinWorldRequest: (String) -> Unit = {},
     onLeaveTeam: () -> Unit = {},
     onClearWorldRequestFeedback: () -> Unit = {},
+    coopCampaignState: CoopCampaignState = CoopCampaignState(),
+    coopMatchFeedback: String? = null,
+    coopMatchBusy: Boolean = false,
+    onClearCoopMatchFeedback: () -> Unit = {},
+    onConfirmCoopReady: () -> Unit = {},
+    onCancelCoopMatchPrep: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = (activePlaceholder != null || teamPanelExpanded || friendsPanelOpen || worldRequestsPanelOpen) && !settingsOpen) {
@@ -379,6 +386,156 @@ fun MainLobbyOverlay(
                     selectedTeamMode = selectedTeamMode,
                     onSelectTeamMode = onSelectTeamMode
                 )
+            }
+
+            // 3b-ii. Compact Team Capacity & Eligibility Pill above Action Stack
+            if (!teamPanelExpanded && !teamState.teamId.isNullOrBlank() && teamState.members.isNotEmpty()) {
+                val myMember = teamState.members.firstOrNull { it.userId == currentUserId }
+                val isLeader = teamState.leaderId.isBlank() || teamState.leaderId == currentUserId
+                val belowSelectedStage = myMember != null && myMember.highestUnlockedLevel < selectedLevelNumber
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(bottom = startBtnHeight + 8.dp + levelBtnHeight + 6.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (belowSelectedStage) {
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xDC3A2105), RectangleShape)
+                                .border(0.9.dp, Color(0xFFFFB300), RectangleShape)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("coop_eligibility_notice")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.coop_member_ineligible_unlock_notice),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = HudBodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    shadow = null
+                                ),
+                                color = DragonGold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .dragonGlassPanel(
+                                cornerRadius = 0.dp,
+                                topColor = UiGlassInset,
+                                bottomColor = Color(0xD80A1120),
+                                borderColor = UiBorderGoldSoft,
+                                borderWidth = 0.8.dp
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("lobby_coop_team_badge")
+                    ) {
+                        Text(
+                            text = "${teamState.teamMode} ${teamState.members.size}/${teamState.maxCapacity} • ${if (isLeader) "LEADER" else "MEMBER"}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp,
+                                shadow = null
+                            ),
+                            color = if (isLeader) McXpGreen else DragonGold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // 3b-iii. Stage 3 Authoritative Co-op Match Status / Feedback Card
+            val activeMatch = coopCampaignState.activeMatch
+            if (activeMatch != null || !coopMatchFeedback.isNullOrBlank()) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = topBarHeight + 6.dp)
+                        .widthIn(min = 240.dp, max = 380.dp)
+                        .dragonGlassPanel(
+                            cornerRadius = 0.dp,
+                            topColor = UiGlassTop,
+                            bottomColor = UiGlassBottom,
+                            borderColor = UiBorderGold,
+                            borderWidth = 1.dp
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("coop_match_status_card"),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (activeMatch != null) {
+                        Text(
+                            text = "${stringResource(R.string.coop_match_status_title)} • ${activeMatch.teamMode} LV ${activeMatch.levelNumber}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.5.sp,
+                                shadow = null
+                            ),
+                            color = DragonGold
+                        )
+                        Text(
+                            text = "MATCH ${activeMatch.matchId.take(8)} • ${activeMatch.status}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontSize = 9.5.sp,
+                                shadow = null
+                            ),
+                            color = UiTextPrimary,
+                            modifier = Modifier.testTag("coop_match_id_text")
+                        )
+                        val myPart = activeMatch.participants.firstOrNull { it.userId == currentUserId }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (activeMatch.status == "PREPARING" && myPart?.connectionStatus == "PREPARING") {
+                                DragonTacticalButton(
+                                    label = stringResource(R.string.coop_confirm_ready),
+                                    fontSize = 9.5.sp,
+                                    borderColor = McXpGreen,
+                                    textColor = McXpGreen,
+                                    onClick = { if (!coopMatchBusy) onConfirmCoopReady() },
+                                    tag = "coop_confirm_ready_button",
+                                    modifier = Modifier.height(48.dp)
+                                )
+                            }
+                            if (activeMatch.status == "PREPARING") {
+                                DragonTacticalButton(
+                                    label = stringResource(R.string.coop_cancel_prep),
+                                    fontSize = 9.5.sp,
+                                    borderColor = DragonCrimson,
+                                    textColor = Color(0xFFFF8A80),
+                                    onClick = { if (!coopMatchBusy) onCancelCoopMatchPrep() },
+                                    tag = "coop_cancel_match_button",
+                                    modifier = Modifier.height(48.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (!coopMatchFeedback.isNullOrBlank()) {
+                        Text(
+                            text = coopMatchFeedback,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontSize = 9.5.sp,
+                                shadow = null
+                            ),
+                            color = Color(0xFFFFE082),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clickable(onClick = onClearCoopMatchFeedback)
+                                .testTag("coop_feedback_banner")
+                        )
+                    }
+                }
             }
         }
 

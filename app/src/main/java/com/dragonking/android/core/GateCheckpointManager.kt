@@ -49,6 +49,31 @@ class GateCheckpointManager {
         checkpointsActivated = 0
     }
 
+    fun restoreCheckpointById(
+        grid: Array<Array<TileType>>,
+        levelRows: Int,
+        levelCols: Int,
+        checkpointId: String?
+    ) {
+        val parsedCol = checkpointId
+            ?.removePrefix("cp_col_")
+            ?.toIntOrNull()
+            ?: return
+        if (parsedCol !in 0 until levelCols) return
+        for (r in grid.indices) {
+            if (grid[r][parsedCol] == TileType.CHECKPOINT_OFF || grid[r][parsedCol] == TileType.CHECKPOINT_ON) {
+                grid[r][parsedCol] = TileType.CHECKPOINT_ON
+                activeCheckpointCol = parsedCol
+                hasActiveCheckpoint = true
+                checkpointsActivated = max(checkpointsActivated, 1)
+                val safePos = findSafeSpawnAfterGate(grid, levelRows, levelCols, r, parsedCol)
+                spawnX = safePos.first
+                spawnY = safePos.second
+                break
+            }
+        }
+    }
+
     fun stepTimer(dt: Float) {
         if (checkpointBannerTimer > 0f) {
             checkpointBannerTimer = max(0f, checkpointBannerTimer - dt)

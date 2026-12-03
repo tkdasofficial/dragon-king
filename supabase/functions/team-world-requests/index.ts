@@ -76,6 +76,8 @@ async function loadTeamState(
       max_capacity: 1,
       status: "OPEN",
       leader_id: userId,
+      selected_level_id: "level-1",
+      active_match_id: null,
       members: [],
       has_active_world_request: false,
     };
@@ -85,7 +87,7 @@ async function loadTeamState(
   const [teamRes, membersRes, activeReqRes] = await Promise.all([
     service
       .from("player_teams")
-      .select("id, leader_id, team_mode, max_capacity, status")
+      .select("id, leader_id, team_mode, max_capacity, status, selected_level_id, active_match_id")
       .eq("id", teamId)
       .maybeSingle(),
     service
@@ -110,6 +112,8 @@ async function loadTeamState(
       max_capacity: 1,
       status: "OPEN",
       leader_id: userId,
+      selected_level_id: "level-1",
+      active_match_id: null,
       members: [],
       has_active_world_request: false,
     };
@@ -136,6 +140,8 @@ async function loadTeamState(
     max_capacity: Number(team.max_capacity ?? 1),
     status: String(team.status ?? "OPEN"),
     leader_id: String(team.leader_id ?? userId),
+    selected_level_id: String(team.selected_level_id ?? "level-1"),
+    active_match_id: team.active_match_id ? String(team.active_match_id) : null,
     members,
     has_active_world_request: Boolean(activeReqRes.data?.id),
   };

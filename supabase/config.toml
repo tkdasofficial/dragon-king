@@ -92,3 +92,12 @@ verify_jwt = true
 
 [functions.team-world-requests]
 verify_jwt = true
+
+[functions.campaign-coop]
+verify_jwt = true
+
+[functions.match-lifecycle]
+verify_jwt = true
+
+[functions.voice-signaling]
+verify_jwt = true

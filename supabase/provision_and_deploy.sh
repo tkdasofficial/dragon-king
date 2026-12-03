@@ -146,6 +146,7 @@ FUNCTIONS=(
   "account-management"
   "social-friends"
   "team-world-requests"
+  "campaign-coop"
 )
 
 for fn in "${FUNCTIONS[@]}"; do

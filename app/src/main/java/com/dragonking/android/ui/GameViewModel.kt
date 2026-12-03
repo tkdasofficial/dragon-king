@@ -4,15 +4,24 @@ import android.content.Context
 import com.dragonking.android.audio.HapticFeedbackManager
 import com.dragonking.android.audio.RetroSoundPlayer
 import com.dragonking.android.audio.SoundCue
+import com.dragonking.android.backend.ActiveMatchRecoveryRecord
+import com.dragonking.android.backend.ActiveMatchRecoveryStore
 import com.dragonking.android.backend.AuthMetaInfo
 import com.dragonking.android.backend.AuthSessionState
+import com.dragonking.android.backend.AuthoritativeRestoredMatchState
 import com.dragonking.android.backend.BackendResult
 import com.dragonking.android.backend.BackendSyncCoordinator
 import com.dragonking.android.backend.CloudSyncStatus
 import com.dragonking.android.backend.ConnectionLostUiState
 import com.dragonking.android.backend.ConnectivityChecker
+import com.dragonking.android.backend.CoopCampaignState
+import com.dragonking.android.backend.CoopCompletionOutcome
+import com.dragonking.android.backend.CoopMatchAssignment
 import com.dragonking.android.backend.EmailMasker
 import com.dragonking.android.backend.FriendsSnapshot
+import com.dragonking.android.backend.MatchLifecycleSnapshot
+import com.dragonking.android.backend.MatchParticipantLifeState
+import com.dragonking.android.backend.MatchRoundResult
 import com.dragonking.android.backend.GoogleCredentialHelper
 import com.dragonking.android.backend.GoogleSignInCredentialResult
 import com.dragonking.android.backend.GoogleUsernamePromptState
@@ -38,6 +47,7 @@ import com.dragonking.android.core.GameEngine
 import com.dragonking.android.core.GameplayEvent
 import com.dragonking.android.core.HudSnapshot
 import com.dragonking.android.core.InputController
+import com.dragonking.android.core.InputState
 import com.dragonking.android.core.LevelLoadingUiState
 import com.dragonking.android.core.LoadingExecutionHooks
 import com.dragonking.android.core.MainLoadingUiState
@@ -57,6 +67,9 @@ import com.dragonking.android.graphics.GraphicsBenchmarkRunner
 import com.dragonking.android.graphics.GraphicsCompatibilityMatrix
 import com.dragonking.android.graphics.PerformanceTelemetrySnapshot
 import com.dragonking.android.graphics.PixelRenderer
+import com.dragonking.android.network.MultiplayerEndpointConfig
+import com.dragonking.android.network.NetworkConnectionManager
+import com.dragonking.android.network.NetworkStateSnapshot
 import com.dragonking.android.progression.AuthProvider
 import com.dragonking.android.progression.DailyLoginState
 import com.dragonking.android.progression.DailyMissionEventType
@@ -176,7 +189,9 @@ class GameViewModel(
     private val loadingHooks: LoadingExecutionHooks = DefaultLoadingExecutionHooks,
     backendSyncCoordinatorOverride: BackendSyncCoordinator? = null,
     connectivityCheckerOverride: ConnectivityChecker? = null,
-    private val strictOnlineMode: Boolean = (appContext != null || backendSyncCoordinatorOverride != null || connectivityCheckerOverride != null)
+    networkConnectionManagerOverride: NetworkConnectionManager? = null,
+    private val strictOnlineMode: Boolean = (appContext != null || backendSyncCoordinatorOverride != null || connectivityCheckerOverride != null),
+    activeMatchRecoveryStoreOverride: ActiveMatchRecoveryStore? = null
 ) {
     private val appContextOrNull: Context? = appContext?.applicationContext
     private val bossAssetResolver: BossAssetPathResolver = appContextOrNull?.assets?.let { assets ->
@@ -204,10 +219,15 @@ class GameViewModel(
     )
     val backendSyncCoordinator: BackendSyncCoordinator =
         backendSyncCoordinatorOverride ?: BackendSyncCoordinator(appContext)
+    val activeMatchRecoveryStore: ActiveMatchRecoveryStore =
+        activeMatchRecoveryStoreOverride ?: ActiveMatchRecoveryStore(appContext)
     private val connectivityChecker: ConnectivityChecker =
         connectivityCheckerOverride ?: NetworkConnectivityMonitor(appContext)
+    val networkConnectionManager: NetworkConnectionManager =
+        networkConnectionManagerOverride ?: NetworkConnectionManager()
     val authSessionState: StateFlow<AuthSessionState> = backendSyncCoordinator.sessionManager.session
     val networkConnected: StateFlow<Boolean> = connectivityChecker.isConnected
+    val networkState: StateFlow<NetworkStateSnapshot> = networkConnectionManager.state
 
     private var startupJob: Job? = null
     private var levelLoadJob: Job? = null
@@ -300,6 +320,53 @@ class GameViewModel(
 
     private val _worldRequestTtlSeconds = MutableStateFlow(300)
     val worldRequestTtlSeconds: StateFlow<Int> = _worldRequestTtlSeconds.asStateFlow()
+
+    private val _coopCampaignState = MutableStateFlow(CoopCampaignState())
+    val coopCampaignState: StateFlow<CoopCampaignState> = _coopCampaignState.asStateFlow()
+
+    private val _coopMatchFeedback = MutableStateFlow<String?>(null)
+    val coopMatchFeedback: StateFlow<String?> = _coopMatchFeedback.asStateFlow()
+
+    private val _coopMatchBusy = MutableStateFlow(false)
+    val coopMatchBusy: StateFlow<Boolean> = _coopMatchBusy.asStateFlow()
+
+    private val _coopLastOutcome = MutableStateFlow<CoopCompletionOutcome?>(null)
+    val coopLastOutcome: StateFlow<CoopCompletionOutcome?> = _coopLastOutcome.asStateFlow()
+
+    // Stage 4 Batch A: Match Lifecycle, Personal Pause, Leave Match & Auto Reconnect
+    private val _isMultiplayerMatchActive = MutableStateFlow(false)
+    val isMultiplayerMatchActive: StateFlow<Boolean> = _isMultiplayerMatchActive.asStateFlow()
+
+    private val _leaveMatchDialogVisible = MutableStateFlow(false)
+    val leaveMatchDialogVisible: StateFlow<Boolean> = _leaveMatchDialogVisible.asStateFlow()
+
+    private val _leaveMatchBusy = MutableStateFlow(false)
+    val leaveMatchBusy: StateFlow<Boolean> = _leaveMatchBusy.asStateFlow()
+
+    private val _disconnectProtectionActive = MutableStateFlow(false)
+    val disconnectProtectionActive: StateFlow<Boolean> = _disconnectProtectionActive.asStateFlow()
+
+    private val _disconnectProtectionUntilIso = MutableStateFlow<String?>(null)
+    val disconnectProtectionUntilIso: StateFlow<String?> = _disconnectProtectionUntilIso.asStateFlow()
+
+    private val _autoReconnectBusy = MutableStateFlow(false)
+    val autoReconnectBusy: StateFlow<Boolean> = _autoReconnectBusy.asStateFlow()
+
+    private val _matchLifecycleState = MutableStateFlow<MatchLifecycleSnapshot?>(null)
+    val matchLifecycleState: StateFlow<MatchLifecycleSnapshot?> = _matchLifecycleState.asStateFlow()
+
+    private val _multiplayerClientTick = MutableStateFlow(0L)
+    val multiplayerClientTick: StateFlow<Long> = _multiplayerClientTick.asStateFlow()
+
+    // Stage 4 Batch B hooks (fully wired in Step 4)
+    private val _isSpectating = MutableStateFlow(false)
+    val isSpectating: StateFlow<Boolean> = _isSpectating.asStateFlow()
+
+    private val _spectatingTargetUserId = MutableStateFlow<String?>(null)
+    val spectatingTargetUserId: StateFlow<String?> = _spectatingTargetUserId.asStateFlow()
+
+    private val _roundResult = MutableStateFlow<MatchRoundResult?>(null)
+    val roundResult: StateFlow<MatchRoundResult?> = _roundResult.asStateFlow()
 
     private val _unlockedLevelIds = MutableStateFlow(setOf(LevelRegistry.defaultLevel.config.id))
     val unlockedLevelIds: StateFlow<Set<String>> = _unlockedLevelIds.asStateFlow()
@@ -450,10 +517,20 @@ class GameViewModel(
         if (strictOnlineMode) {
             connectivityChecker.startMonitoring()
             networkObserverJob = vmScope.launch {
+                var wasConnected = connectivityChecker.isNetworkAvailableNow()
                 connectivityChecker.isConnected.collect { connected ->
-                    if (!connected && isActiveAuthenticatedScreen(_screenMode.value)) {
+                    networkConnectionManager.onDeviceConnectivityChanged(connected)
+                    if (!connected && (isActiveAuthenticatedScreen(_screenMode.value) || _isMultiplayerMatchActive.value)) {
                         handleRuntimeDisconnect()
+                    } else if (connected && !wasConnected) {
+                        val rec = activeMatchRecoveryStore.load()
+                        if (rec != null && !rec.explicitLeft &&
+                            (_disconnectProtectionActive.value || _connectionLostState.value != null || _isMultiplayerMatchActive.value)
+                        ) {
+                            attemptAutoReconnectIfEligible()
+                        }
                     }
+                    wasConnected = connected
                 }
             }
         }
@@ -639,13 +716,28 @@ class GameViewModel(
     }
 
     fun tick(deltaSeconds: Float) {
-        if (_isPaused.value || _settingsOpen.value || _hudEditorOpen.value) {
+        val multiplayerActive = _isMultiplayerMatchActive.value
+        val personalOverlayBlocking = _isPaused.value ||
+            _settingsOpen.value ||
+            _hudEditorOpen.value ||
+            _leaveMatchDialogVisible.value
+        if (!multiplayerActive && personalOverlayBlocking) {
             return
         }
 
         val currentSettings = _settings.value
         val prevRunTime = engine.runTimeSeconds
-        val input = inputController.consumeFrameInput()
+        val rawInput = inputController.consumeFrameInput()
+        // Feature 23 & 32: Personal pause / modal overlay / spectator state disables local gameplay controls,
+        // while keeping the authoritative multiplayer world and character running and vulnerable.
+        val input = if (personalOverlayBlocking || _isSpectating.value) {
+            InputState()
+        } else {
+            rawInput
+        }
+        if (multiplayerActive) {
+            _multiplayerClientTick.value = _multiplayerClientTick.value + 1L
+        }
 
         val holdToJump = currentSettings.controls.jumpInputMode == JumpInputMode.HOLD
         engine.stepFrame(
@@ -833,14 +925,23 @@ class GameViewModel(
             val currentMap = _bestStarsByLevel.value
             val prevBest = currentMap[levelId] ?: 0
             val firstClear = prevBest == 0
-            var changed = false
-            if (cleared.stars > prevBest) {
-                _bestStarsByLevel.value = currentMap + (levelId to max(prevBest, cleared.stars))
-                changed = true
+            val activeCoopMatch = _coopCampaignState.value.activeMatch
+            val useRemoteCoopCompletion = activeCoopMatch != null &&
+                strictOnlineMode &&
+                SupabaseConfig.current().isConfigured &&
+                backendSyncCoordinator.sessionManager.current.isSignedIn
+            val eligibleForProgressionUpdate = if (useRemoteCoopCompletion) {
+                // In Stage 3 co-op, never grant client-side optimistic unlocks; server snapshot decides!
+                false
+            } else {
+                true
             }
-            if (nextLevelId != null && nextLevelId !in _unlockedLevelIds.value) {
+
+            if (cleared.stars > prevBest && (!useRemoteCoopCompletion || (activeCoopMatch?.mySnapshot?.eligibleForUnlock == true))) {
+                _bestStarsByLevel.value = currentMap + (levelId to max(prevBest, cleared.stars))
+            }
+            if (eligibleForProgressionUpdate && nextLevelId != null && nextLevelId !in _unlockedLevelIds.value) {
                 _unlockedLevelIds.value = _unlockedLevelIds.value + nextLevelId
-                changed = true
             }
             val stageXp = PlayerXpCalculator.computeStageClearXp(
                 firstClear = firstClear,
@@ -853,26 +954,48 @@ class GameViewModel(
             grantLocalPassXp(if (firstClear) 75 else 35)
             userModifiedStarsOrLevels = true
             persistCurrentBundle()
-            dispatchLevelCompletionSync(
-                levelId = levelId,
-                starsEarned = cleared.stars,
-                heartsRemaining = latest.hp,
-                coinsCollected = cleared.coins,
-                enemiesDefeated = engine.enemiesDefeated,
-                bossDefeated = (levelId == "level-4" || levelId == "level-5"),
-                cratesBurned = engine.cratesBurned,
-                braziersLit = engine.braziersLit,
-                runDurationSeconds = cleared.elapsedSeconds.toFloat()
-            )
+            if (useRemoteCoopCompletion && activeCoopMatch != null) {
+                dispatchCoopMatchCompletionSync(
+                    matchId = activeCoopMatch.matchId,
+                    starsEarned = cleared.stars,
+                    heartsRemaining = latest.hp,
+                    coinsCollected = cleared.coins,
+                    enemiesDefeated = engine.enemiesDefeated,
+                    bossDefeated = (levelId == "level-4" || levelId == "level-5"),
+                    cratesBurned = engine.cratesBurned,
+                    braziersLit = engine.braziersLit,
+                    runDurationSeconds = cleared.elapsedSeconds.toInt().coerceAtLeast(5)
+                )
+            } else {
+                dispatchLevelCompletionSync(
+                    levelId = levelId,
+                    starsEarned = cleared.stars,
+                    heartsRemaining = latest.hp,
+                    coinsCollected = cleared.coins,
+                    enemiesDefeated = engine.enemiesDefeated,
+                    bossDefeated = (levelId == "level-4" || levelId == "level-5"),
+                    cratesBurned = engine.cratesBurned,
+                    braziersLit = engine.braziersLit,
+                    runDurationSeconds = cleared.elapsedSeconds.toFloat()
+                )
+            }
         }
     }
 
     fun onAppResume() {
         appInForeground = true
         applyRuntimeSettings(_settings.value, persist = false)
-        if (strictOnlineMode && isActiveAuthenticatedScreen(_screenMode.value)) {
+        networkConnectionManager.onAppForeground()
+        if (strictOnlineMode && (isActiveAuthenticatedScreen(_screenMode.value) || _isMultiplayerMatchActive.value)) {
             vmScope.launch {
-                verifyActiveSessionAndConnection(syncOnSuccess = false)
+                val rec = activeMatchRecoveryStore.load()
+                if (rec != null && !rec.explicitLeft &&
+                    (_isMultiplayerMatchActive.value || _disconnectProtectionActive.value || _connectionLostState.value != null)
+                ) {
+                    attemptAutoReconnectNow()
+                } else {
+                    verifyActiveSessionAndConnection(syncOnSuccess = false)
+                }
             }
         }
     }
@@ -881,6 +1004,7 @@ class GameViewModel(
         appInForeground = false
         clearHeldInputs()
         soundPlayer.stopMusic()
+        networkConnectionManager.onAppBackground()
         if (hasLoadedInitialProgression || userModifiedProgression || userModifiedProfileStats || userModifiedStarsOrLevels) {
             persistCurrentBundle()
         }
@@ -895,6 +1019,7 @@ class GameViewModel(
         connectivityChecker.stopMonitoring()
         networkObserverJob?.cancel()
         otpCooldownJob?.cancel()
+        networkConnectionManager.release()
         soundPlayer.release()
         renderer.releaseOffscreenResources()
     }
@@ -1269,7 +1394,30 @@ class GameViewModel(
         _teamPanelExpanded.value = expanded
     }
 
+    fun isCurrentPlayerTeamLeader(): Boolean {
+        val team = _teamState.value
+        if (team.teamId.isNullOrBlank()) return true
+        val uid = backendSyncCoordinator.sessionManager.current.userId
+        if (uid.isBlank() || team.leaderId.isBlank()) return true
+        return team.leaderId == uid
+    }
+
     fun selectTeamMode(mode: TeamMode) {
+        val team = _teamState.value
+        if (!team.teamId.isNullOrBlank()) {
+            if (!isCurrentPlayerTeamLeader()) {
+                val msg = "Only the Team Leader can change team mode."
+                _worldRequestFeedback.value = msg
+                _coopMatchFeedback.value = msg
+                return
+            }
+            if (team.members.size > mode.maxCapacity) {
+                val msg = "Team has ${team.members.size} players; cannot switch to ${mode.label} (${mode.maxCapacity} max)."
+                _worldRequestFeedback.value = msg
+                _coopMatchFeedback.value = msg
+                return
+            }
+        }
         if (_teamMode.value != mode) {
             _teamMode.value = mode
         }
@@ -1278,7 +1426,10 @@ class GameViewModel(
             vmScope.launch {
                 when (val res = backendSyncCoordinator.setTeamModeRemote(mode.name)) {
                     is BackendResult.Success -> applyWorldRequestsSnapshot(res.data)
-                    is BackendResult.Error -> _worldRequestFeedback.value = res.message
+                    is BackendResult.Error -> {
+                        _worldRequestFeedback.value = res.message
+                        _coopMatchFeedback.value = res.message
+                    }
                 }
             }
         }
@@ -1434,6 +1585,540 @@ class GameViewModel(
             else -> TeamMode.SOLO
         }
         _teamMode.value = mappedMode
+
+        val existingCoop = _coopCampaignState.value
+        val nextSelectedId = if (!snapshot.teamState.teamId.isNullOrBlank()) {
+            snapshot.teamState.selectedLevelId
+        } else {
+            _selectedLevelId.value
+        }
+        _coopCampaignState.value = existingCoop.copy(
+            teamState = snapshot.teamState,
+            selectedLevelId = nextSelectedId,
+            leaderId = snapshot.teamState.leaderId.ifBlank { existingCoop.leaderId }
+        )
+        // Non-leaders reflect leader's selected stage without unlocking it individually
+        if (!snapshot.teamState.teamId.isNullOrBlank() &&
+            snapshot.teamState.members.size > 1 &&
+            LevelRegistry.all.any { it.config.id == snapshot.teamState.selectedLevelId }
+        ) {
+            _selectedLevelId.value = snapshot.teamState.selectedLevelId
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 3: Campaign Co-op System (Features 20-22)
+    // -------------------------------------------------------------------------
+
+    fun clearCoopMatchFeedback() {
+        _coopMatchFeedback.value = null
+    }
+
+    fun clearCoopLastOutcome() {
+        _coopLastOutcome.value = null
+    }
+
+    private fun applyCoopCampaignState(state: CoopCampaignState) {
+        _coopCampaignState.value = state
+        _teamState.value = state.teamState
+        _teamMode.value = when (state.teamState.teamMode.uppercase()) {
+            "DUO" -> TeamMode.DUO
+            "SQUAD" -> TeamMode.SQUAD
+            else -> TeamMode.SOLO
+        }
+        val activeOrTeamLevel = state.activeMatch?.levelId ?: state.selectedLevelId
+        if (!state.teamState.teamId.isNullOrBlank() &&
+            LevelRegistry.all.any { it.config.id == activeOrTeamLevel }
+        ) {
+            _selectedLevelId.value = activeOrTeamLevel
+        }
+    }
+
+    fun refreshCoopCampaignState() {
+        if (!SupabaseConfig.current().isConfigured || !backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            return
+        }
+        vmScope.launch {
+            when (val res = backendSyncCoordinator.fetchCoopCampaignState()) {
+                is BackendResult.Success -> applyCoopCampaignState(res.data)
+                is BackendResult.Error -> _coopMatchFeedback.value = res.message
+            }
+        }
+    }
+
+    fun startAuthoritativeCoopMatch(
+        disconnectedUserIds: List<String> = emptyList(),
+        autoReadyMemberIds: List<String> = emptyList()
+    ) {
+        if (!requireStrictOnlineForGameplayAction("start campaign match")) return
+        if (!isCurrentPlayerTeamLeader()) {
+            _coopMatchFeedback.value = "Only the Team Leader can start the campaign match."
+            return
+        }
+        if (_coopCampaignState.value.activeMatch?.status in listOf("PREPARING", "ACTIVE")) {
+            _coopMatchFeedback.value = "You already have an active campaign match assignment."
+            return
+        }
+
+        vmScope.launch {
+            _coopMatchBusy.value = true
+            _coopMatchFeedback.value = null
+            when (val prep = backendSyncCoordinator.prepareCoopCampaignMatch(
+                levelId = _selectedLevelId.value,
+                disconnectedUserIds = disconnectedUserIds,
+                autoReadyMemberIds = autoReadyMemberIds
+            )) {
+                is BackendResult.Error -> {
+                    _coopMatchFeedback.value = prep.message
+                }
+                is BackendResult.Success -> {
+                    val preparedState = prep.data
+                    applyCoopCampaignState(preparedState)
+                    val match = preparedState.activeMatch
+                    if (match != null) {
+                        val allReady = match.participants.isNotEmpty() &&
+                            match.participants.all { it.connectionStatus == "READY" }
+                        if (allReady) {
+                            when (val started = backendSyncCoordinator.startCoopCampaignMatch(match.matchId)) {
+                                is BackendResult.Success -> {
+                                    applyCoopCampaignState(started.data)
+                                    launchStartedCoopMatchIfServerAvailable(started.data)
+                                }
+                                is BackendResult.Error -> {
+                                    _coopMatchFeedback.value = started.message
+                                    refreshCoopCampaignState()
+                                }
+                            }
+                        } else {
+                            _coopMatchFeedback.value = "Match ${match.matchId.take(8)} prepared (${match.teamMode}) — waiting for teammates to confirm readiness."
+                        }
+                    }
+                }
+            }
+            _coopMatchBusy.value = false
+        }
+    }
+
+    fun confirmCoopMatchReady() {
+        val match = _coopCampaignState.value.activeMatch ?: return
+        if (!requireStrictOnlineForGameplayAction("confirm match readiness")) return
+        vmScope.launch {
+            _coopMatchBusy.value = true
+            when (val res = backendSyncCoordinator.confirmCoopParticipantReady(match.matchId)) {
+                is BackendResult.Success -> {
+                    applyCoopCampaignState(res.data)
+                    _coopMatchFeedback.value = "Ready confirmed for match ${match.matchId.take(8)}."
+                }
+                is BackendResult.Error -> _coopMatchFeedback.value = res.message
+            }
+            _coopMatchBusy.value = false
+        }
+    }
+
+    fun markCoopPreparationDisconnected(
+        disconnectedUserId: String? = null,
+        reason: String = "PLAYER_DISCONNECTED_DURING_PREP"
+    ) {
+        val match = _coopCampaignState.value.activeMatch ?: return
+        vmScope.launch {
+            _coopMatchBusy.value = true
+            when (val res = backendSyncCoordinator.markCoopPrepDisconnected(
+                matchId = match.matchId,
+                disconnectedUserId = disconnectedUserId,
+                reason = reason
+            )) {
+                is BackendResult.Success -> {
+                    applyCoopCampaignState(res.data)
+                    _coopMatchFeedback.value = "Match preparation aborted safely after disconnect."
+                }
+                is BackendResult.Error -> _coopMatchFeedback.value = res.message
+            }
+            _coopMatchBusy.value = false
+        }
+    }
+
+    fun cancelActiveCoopMatchPreparation() {
+        val match = _coopCampaignState.value.activeMatch ?: return
+        vmScope.launch {
+            _coopMatchBusy.value = true
+            when (val res = backendSyncCoordinator.cancelCoopMatchPreparation(match.matchId)) {
+                is BackendResult.Success -> {
+                    applyCoopCampaignState(res.data)
+                    _coopMatchFeedback.value = "Match preparation cancelled."
+                }
+                is BackendResult.Error -> _coopMatchFeedback.value = res.message
+            }
+            _coopMatchBusy.value = false
+        }
+    }
+
+    private fun launchStartedCoopMatchIfServerAvailable(state: CoopCampaignState) {
+        val match = state.activeMatch ?: return
+        val hasServerEndpoint = !match.dedicatedServerRequired ||
+            !match.dedicatedServerUrl.isNullOrBlank() ||
+            MultiplayerEndpointConfig.current() != null
+        if (!hasServerEndpoint) {
+            // Honest blocker: never fake multiplayer locally or via Supabase Realtime
+            _coopMatchFeedback.value = "Match ${match.matchId.take(8)} (${match.teamMode}) started on Supabase with immutable snapshots, but live co-op gameplay is blocked until a dedicated game server endpoint is deployed."
+            return
+        }
+        enterMultiplayerMatchSession(match = match, lifecycleSnapshot = null)
+        val targetLevel = LevelRegistry.getById(match.levelId)
+        if (useLevelLoadingScreen) {
+            beginLevelLoading(targetLevel.config.id)
+        } else {
+            if (engine.currentLevel.config.id != targetLevel.config.id) {
+                engine.loadLevel(targetLevel)
+            } else {
+                engine.resetLevel()
+            }
+            val serverMaxHearts = computeServerValidatedMaxHearts()
+            engine.configureMaxHearts(serverMaxHearts)
+            enterLoadedLevelGameplay()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 4 Batch A: Match Lifecycle, Personal Pause, Leave Match & Reconnect
+    // -------------------------------------------------------------------------
+
+    private fun computeServerValidatedMaxHearts(): Int {
+        // Server rule: default 3 hearts; 4..5 only if character upgrades explicitly grant extra max hearts.
+        val eqCharId = _progressionState.value.equippedCharacterId
+        val charLevel = _progressionState.value.characterLevel(eqCharId)
+        return when {
+            charLevel >= 8 -> 5
+            charLevel >= 4 -> 4
+            else -> 3
+        }
+    }
+
+    private fun onCleanupMatchVoiceSession() {
+        // Hook overridden/invoked in Batch C for WebRTC room leave & audio release.
+    }
+
+    fun enterMultiplayerMatchSession(
+        match: CoopMatchAssignment,
+        lifecycleSnapshot: MatchLifecycleSnapshot? = null
+    ) {
+        val currentUserId = backendSyncCoordinator.sessionManager.current.userId
+            .ifBlank { match.mySnapshot?.userId ?: "" }
+            .ifBlank { "local_player" }
+        _isMultiplayerMatchActive.value = true
+        _leaveMatchDialogVisible.value = false
+        _leaveMatchBusy.value = false
+        _disconnectProtectionActive.value = false
+        _disconnectProtectionUntilIso.value = null
+        _isSpectating.value = false
+        _spectatingTargetUserId.value = null
+        _roundResult.value = lifecycleSnapshot?.roundResult
+        _matchLifecycleState.value = lifecycleSnapshot
+        val initialTick = maxOf(1L, lifecycleSnapshot?.serverTick ?: 1L)
+        _multiplayerClientTick.value = initialTick
+        activeMatchRecoveryStore.save(
+            ActiveMatchRecoveryRecord(
+                matchId = match.matchId,
+                userId = currentUserId,
+                teamId = match.teamId,
+                teamMode = match.teamMode,
+                levelId = match.levelId,
+                reconnectToken = "",
+                lastServerTick = initialTick,
+                explicitLeft = false
+            )
+        )
+    }
+
+    fun requestLeaveMatchConfirmation() {
+        if (!_isMultiplayerMatchActive.value || _leaveMatchBusy.value) return
+        clearHeldInputs()
+        _leaveMatchDialogVisible.value = true
+    }
+
+    fun cancelLeaveMatchConfirmation() {
+        if (_leaveMatchBusy.value) return
+        _leaveMatchDialogVisible.value = false
+    }
+
+    fun confirmLeaveMultiplayerMatch() {
+        if (_leaveMatchBusy.value) return
+        _leaveMatchBusy.value = true
+        val matchId = _coopCampaignState.value.activeMatch?.matchId
+            ?: _matchLifecycleState.value?.matchId
+            ?: activeMatchRecoveryStore.load()?.matchId
+        val clientTick = _multiplayerClientTick.value
+
+        // Permanently mark explicit leave BEFORE finishing network call so no race triggers auto-reconnect.
+        activeMatchRecoveryStore.markExplicitLeaveAndClear()
+        onCleanupMatchVoiceSession()
+
+        vmScope.launch {
+            var feedbackNotice = "Left multiplayer match."
+            if (!matchId.isNullOrBlank() &&
+                (SupabaseConfig.current().isConfigured || strictOnlineMode) &&
+                backendSyncCoordinator.sessionManager.current.isSignedIn
+            ) {
+                when (val res = backendSyncCoordinator.leaveMatchExplicitly(matchId, clientTick)) {
+                    is BackendResult.Success -> {
+                        if (res.data.idempotent) {
+                            feedbackNotice = "Match leave already recorded."
+                        }
+                    }
+                    is BackendResult.Error -> {
+                        // Even if network is momentarily degraded, local explicit leave still disconnects player safely.
+                        feedbackNotice = res.message.ifBlank { feedbackNotice }
+                    }
+                }
+            }
+            _leaveMatchDialogVisible.value = false
+            _isMultiplayerMatchActive.value = false
+            _disconnectProtectionActive.value = false
+            _disconnectProtectionUntilIso.value = null
+            _matchLifecycleState.value = null
+            _isSpectating.value = false
+            _spectatingTargetUserId.value = null
+            _roundResult.value = null
+            _multiplayerClientTick.value = 0L
+            _coopCampaignState.value = _coopCampaignState.value.copy(activeMatch = null)
+            _coopMatchFeedback.value = feedbackNotice
+            goHome(clearRecoveryRecord = true)
+            _leaveMatchBusy.value = false
+        }
+    }
+
+    fun onUnexpectedDisconnectDetected(reason: String? = null) {
+        if (_leaveMatchBusy.value) return
+        val rec = activeMatchRecoveryStore.load()
+        val matchId = _coopCampaignState.value.activeMatch?.matchId
+            ?: _matchLifecycleState.value?.matchId
+            ?: rec?.matchId
+        if (!_isMultiplayerMatchActive.value && matchId.isNullOrBlank()) return
+
+        activeMatchRecoveryStore.updateServerTick(_multiplayerClientTick.value)
+        _disconnectProtectionActive.value = true
+        clearHeldInputs()
+        _coopMatchFeedback.value = reason?.takeIf { it.isNotBlank() }
+            ?: "Connection lost — disconnect protection active while reconnecting."
+
+        if (!matchId.isNullOrBlank() &&
+            backendSyncCoordinator.sessionManager.current.isSignedIn &&
+            connectivityChecker.isNetworkAvailableNow()
+        ) {
+            vmScope.launch {
+                when (val res = backendSyncCoordinator.reportUnexpectedDisconnect(matchId, _multiplayerClientTick.value)) {
+                    is BackendResult.Success -> {
+                        _matchLifecycleState.value = res.data
+                        val me = res.data.participantById(backendSyncCoordinator.sessionManager.current.userId)
+                        _disconnectProtectionUntilIso.value = me?.protectedUntilIso
+                    }
+                    is BackendResult.Error -> Unit
+                }
+            }
+        }
+    }
+
+    fun attemptAutoReconnectIfEligible() {
+        vmScope.launch {
+            attemptAutoReconnectNow()
+        }
+    }
+
+    suspend fun attemptAutoReconnectNow(): Boolean {
+        if (_autoReconnectBusy.value || _leaveMatchBusy.value) return false
+        val rec = activeMatchRecoveryStore.load() ?: return false
+        if (rec.explicitLeft) return false
+
+        val signedInUserId = backendSyncCoordinator.sessionManager.current.userId
+        if (signedInUserId.isNotBlank() && rec.userId.isNotBlank() && signedInUserId != rec.userId) {
+            return false
+        }
+        if (strictOnlineMode && !connectivityChecker.isNetworkAvailableNow()) {
+            return false
+        }
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) {
+            return false
+        }
+
+        _autoReconnectBusy.value = true
+        val res = backendSyncCoordinator.attemptMatchReconnect(
+            matchId = rec.matchId,
+            reconnectToken = rec.reconnectToken.ifBlank { null },
+            lastClientTick = rec.lastServerTick
+        )
+        _autoReconnectBusy.value = false
+
+        return when (res) {
+            is BackendResult.Success -> {
+                applyAuthoritativeRestoredMatchState(res.data)
+                true
+            }
+            is BackendResult.Error -> {
+                val terminal = res.code in setOf(
+                    "EXPLICIT_LEAVE_FORBIDDEN",
+                    "MATCH_ALREADY_ENDED",
+                    "RECONNECT_WINDOW_EXPIRED",
+                    "MATCH_NOT_FOUND"
+                )
+                if (terminal) {
+                    activeMatchRecoveryStore.markExplicitLeaveAndClear()
+                    _isMultiplayerMatchActive.value = false
+                    _disconnectProtectionActive.value = false
+                    _disconnectProtectionUntilIso.value = null
+                    _matchLifecycleState.value = null
+                    _isSpectating.value = false
+                    _coopCampaignState.value = _coopCampaignState.value.copy(activeMatch = null)
+                    _coopMatchFeedback.value = res.message
+                } else {
+                    _disconnectProtectionActive.value = true
+                }
+                false
+            }
+        }
+    }
+
+    fun applyAuthoritativeRestoredMatchState(restored: AuthoritativeRestoredMatchState): Boolean {
+        val currentMatchId = _coopCampaignState.value.activeMatch?.matchId ?: _matchLifecycleState.value?.matchId
+        if (_isMultiplayerMatchActive.value &&
+            currentMatchId == restored.matchId &&
+            restored.serverTick < _multiplayerClientTick.value
+        ) {
+            // Feature 26: Reject stale / older state updates cleanly
+            return false
+        }
+        val level = LevelRegistry.getById(restored.levelId)
+        if (engine.currentLevel.config.id != level.config.id) {
+            engine.loadLevel(level)
+        }
+        val isEliminated = restored.lifeState.isSpectating || restored.heartsRemaining <= 0
+        engine.restoreAuthoritativeMultiplayerState(
+            posX = restored.posX,
+            posY = restored.posY,
+            checkpointId = restored.checkpointId,
+            heartsRemaining = restored.heartsRemaining,
+            validatedMaxHearts = restored.maxHearts,
+            lifeState = restored.lifeState.name
+        )
+
+        _isMultiplayerMatchActive.value = true
+        _disconnectProtectionActive.value = false
+        _disconnectProtectionUntilIso.value = null
+        _connectionLostState.value = null
+        _isPaused.value = false
+        _leaveMatchDialogVisible.value = false
+        _multiplayerClientTick.value = restored.serverTick
+        _matchLifecycleState.value = restored.lifecycleSnapshot
+        _roundResult.value = restored.lifecycleSnapshot?.roundResult
+
+        if (isEliminated) {
+            _isSpectating.value = true
+            val firstTarget = restored.spectatingTargetUserId
+                ?: restored.lifecycleSnapshot?.activeAliveSurvivors()?.firstOrNull { it.userId != restored.userId }?.userId
+            _spectatingTargetUserId.value = firstTarget
+            val targetParticipant = restored.lifecycleSnapshot?.participants?.firstOrNull { it.userId == firstTarget }
+            engine.enterSpectatorMode(
+                targetX = targetParticipant?.posX ?: restored.posX,
+                targetY = targetParticipant?.posY ?: restored.posY
+            )
+            clearHeldInputs()
+        } else {
+            _isSpectating.value = false
+            _spectatingTargetUserId.value = null
+        }
+
+        val existingRecord = activeMatchRecoveryStore.load()
+        activeMatchRecoveryStore.save(
+            ActiveMatchRecoveryRecord(
+                matchId = restored.matchId,
+                userId = restored.userId,
+                teamId = restored.lifecycleSnapshot?.teamId ?: existingRecord?.teamId,
+                teamMode = restored.teamMode,
+                levelId = restored.levelId,
+                reconnectToken = restored.reconnectToken ?: existingRecord?.reconnectToken.orEmpty(),
+                lastServerTick = restored.serverTick,
+                explicitLeft = false
+            )
+        )
+
+        val currentActiveMatch = _coopCampaignState.value.activeMatch
+        if (currentActiveMatch == null || currentActiveMatch.matchId != restored.matchId) {
+            _coopCampaignState.value = _coopCampaignState.value.copy(
+                activeMatch = CoopMatchAssignment(
+                    matchId = restored.matchId,
+                    teamId = restored.lifecycleSnapshot?.teamId ?: existingRecord?.teamId ?: "",
+                    leaderId = restored.lifecycleSnapshot?.leaderId ?: "",
+                    teamMode = restored.teamMode,
+                    levelId = restored.levelId,
+                    status = restored.lifecycleSnapshot?.status ?: "ACTIVE"
+                )
+            )
+        }
+
+        _hudState.value = engine.getHudSnapshot()
+        _screenMode.value = GameScreenMode.PLAYING
+        networkConnectionManager.onGameplaySessionStarted()
+        _coopMatchFeedback.value = if (isEliminated) {
+            "Reconnected as Spectator — match ${restored.matchId.take(8)} restored."
+        } else {
+            "Reconnected to match ${restored.matchId.take(8)}."
+        }
+        return true
+    }
+
+    private fun dispatchCoopMatchCompletionSync(
+        matchId: String,
+        starsEarned: Int,
+        heartsRemaining: Int,
+        coinsCollected: Int,
+        enemiesDefeated: Int,
+        bossDefeated: Boolean,
+        cratesBurned: Int,
+        braziersLit: Int,
+        runDurationSeconds: Int
+    ) {
+        if (!SupabaseConfig.current().isConfigured || !strictOnlineMode) return
+        if (!backendSyncCoordinator.sessionManager.current.isSignedIn) return
+        vmScope.launch {
+            val res = backendSyncCoordinator.completeCoopCampaignMatch(
+                matchId = matchId,
+                starsEarned = starsEarned,
+                heartsRemaining = heartsRemaining,
+                coinsCollected = coinsCollected,
+                enemiesDefeated = enemiesDefeated,
+                bossDefeated = bossDefeated,
+                cratesBurned = cratesBurned,
+                braziersLit = braziersLit,
+                runDurationSeconds = runDurationSeconds
+            )
+            when (res) {
+                is BackendResult.Success -> {
+                    val (outcome, nextState) = res.data
+                    _coopLastOutcome.value = outcome
+                    applyCoopCampaignState(nextState)
+                    if (outcome.unlockGranted && !outcome.unlockedLevelId.isNullOrBlank()) {
+                        _unlockedLevelIds.value = _unlockedLevelIds.value + outcome.unlockedLevelId
+                    }
+                    updateProgression { prog ->
+                        prog.copy(
+                            wallet = prog.wallet.copy(
+                                coins = outcome.walletCoins ?: (prog.wallet.coins + outcome.coinsGranted),
+                                gems = outcome.walletGems ?: (prog.wallet.gems + outcome.gemsGranted)
+                            )
+                        )
+                    }
+                    persistCurrentBundle()
+                    _coopMatchFeedback.value = if (outcome.unlockGranted && outcome.unlockedLevelId != null) {
+                        "Co-op Victory! Next stage unlocked (+${outcome.coinsGranted} coins)."
+                    } else if (!outcome.eligibleForUnlock) {
+                        "Co-op Victory! Participation rewards earned (+${outcome.coinsGranted} coins; stage locked in your progression)."
+                    } else {
+                        "Co-op Victory! Rewards earned (+${outcome.coinsGranted} coins)."
+                    }
+                }
+                is BackendResult.Error -> {
+                    _coopMatchFeedback.value = res.message
+                }
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -2078,7 +2763,9 @@ class GameViewModel(
         "Unable to connect to Dragon King servers. Please check your internet connection and try again."
 
     private fun handleRuntimeDisconnect(detail: String? = null) {
-        if (_screenMode.value == GameScreenMode.PLAYING) {
+        if (_isMultiplayerMatchActive.value) {
+            onUnexpectedDisconnectDetected(detail)
+        } else if (_screenMode.value == GameScreenMode.PLAYING) {
             _isPaused.value = true
             clearHeldInputs()
         }
@@ -2094,7 +2781,7 @@ class GameViewModel(
     }
 
     private suspend fun handleConfirmedSessionExpired(message: String) {
-        if (_screenMode.value == GameScreenMode.PLAYING) {
+        if (_screenMode.value == GameScreenMode.PLAYING && !_isMultiplayerMatchActive.value) {
             _isPaused.value = true
             clearHeldInputs()
         }
@@ -2114,6 +2801,10 @@ class GameViewModel(
         _connectionLostState.value = currentLost.copy(isRetrying = true, errorDetail = null)
         vmScope.launch {
             verifyActiveSessionAndConnection(syncOnSuccess = true)
+            val rec = activeMatchRecoveryStore.load()
+            if (_connectionLostState.value == null && rec != null && !rec.explicitLeft) {
+                attemptAutoReconnectNow()
+            }
         }
     }
 
@@ -2387,7 +3078,10 @@ class GameViewModel(
                             }
                             return
                         }
-                        _screenMode.value = GameScreenMode.HOME
+                        val reconnected = attemptAutoReconnectNow()
+                        if (!reconnected) {
+                            _screenMode.value = GameScreenMode.HOME
+                        }
                     }
                 }
             }
@@ -2476,14 +3170,53 @@ class GameViewModel(
     }
 
     fun selectLevel(levelId: String) {
-        if (levelId in _unlockedLevelIds.value && LevelRegistry.all.any { it.config.id == levelId }) {
-            _selectedLevelId.value = levelId
+        if (LevelRegistry.all.none { it.config.id == levelId }) return
+        if (!_teamState.value.teamId.isNullOrBlank() && !isCurrentPlayerTeamLeader()) {
+            _coopMatchFeedback.value = "Only the Team Leader can select the campaign level."
+            return
+        }
+        if (levelId !in _unlockedLevelIds.value) {
+            _coopMatchFeedback.value = "Selected campaign level is locked."
+            return
+        }
+        _selectedLevelId.value = levelId
+        _coopMatchFeedback.value = null
+        if (!_teamState.value.teamId.isNullOrBlank() &&
+            strictOnlineMode &&
+            SupabaseConfig.current().isConfigured &&
+            backendSyncCoordinator.sessionManager.current.isSignedIn
+        ) {
+            vmScope.launch {
+                when (val res = backendSyncCoordinator.selectCoopCampaignLevel(levelId)) {
+                    is BackendResult.Success -> applyCoopCampaignState(res.data)
+                    is BackendResult.Error -> _coopMatchFeedback.value = res.message
+                }
+            }
+        } else {
             syncEquipmentSelectionAsync(selectedLevelId = levelId)
         }
     }
 
     fun startGame() {
         if (!requireStrictOnlineForGameplayAction("start stage")) return
+        val inTeam = !_teamState.value.teamId.isNullOrBlank()
+        if (inTeam && !isCurrentPlayerTeamLeader()) {
+            _coopMatchFeedback.value = "Only the Team Leader can start the campaign match."
+            return
+        }
+        if (_coopCampaignState.value.activeMatch?.status in listOf("PREPARING", "ACTIVE")) {
+            _coopMatchFeedback.value = "You are already in an active campaign match."
+            return
+        }
+        val shouldUseRemoteCoop = (_teamMode.value != TeamMode.SOLO || inTeam) &&
+            strictOnlineMode &&
+            SupabaseConfig.current().isConfigured &&
+            backendSyncCoordinator.sessionManager.current.isSignedIn
+        if (shouldUseRemoteCoop) {
+            startAuthoritativeCoopMatch()
+            return
+        }
+
         val chosen = LevelRegistry.getById(_selectedLevelId.value)
         if (useLevelLoadingScreen) {
             beginLevelLoading(chosen.config.id)
@@ -2500,12 +3233,16 @@ class GameViewModel(
     private fun enterLoadedLevelGameplay() {
         runHadDeath = false
         clearHeldInputs()
+        if (_isMultiplayerMatchActive.value) {
+            engine.configureMaxHearts(computeServerValidatedMaxHearts())
+        }
         _isPaused.value = false
         _settingsOpen.value = false
         _hudEditorOpen.value = false
         _nextLevelNotice.value = false
         _hudState.value = engine.getHudSnapshot()
         _screenMode.value = GameScreenMode.PLAYING
+        networkConnectionManager.onGameplaySessionStarted()
         recordGameplayEventsForProgression(runsStartedDelta = 1)
         haptics.trigger(VibrationEventId.GAME_START, _settings.value.vibration)
     }
@@ -2563,8 +3300,21 @@ class GameViewModel(
         goHome()
     }
 
-    fun goHome() {
+    fun goHome(clearRecoveryRecord: Boolean = true) {
         levelLoadJob?.cancel()
+        networkConnectionManager.onGameplaySessionEnded()
+        if (clearRecoveryRecord) {
+            activeMatchRecoveryStore.markExplicitLeaveAndClear()
+            onCleanupMatchVoiceSession()
+        }
+        _isMultiplayerMatchActive.value = false
+        _leaveMatchDialogVisible.value = false
+        _disconnectProtectionActive.value = false
+        _disconnectProtectionUntilIso.value = null
+        _isSpectating.value = false
+        _spectatingTargetUserId.value = null
+        _roundResult.value = null
+        _matchLifecycleState.value = null
         if (hasLoadedInitialProgression || userModifiedProgression || userModifiedProfileStats || userModifiedStarsOrLevels) {
             persistCurrentBundle()
         }
@@ -2581,6 +3331,9 @@ class GameViewModel(
     fun togglePause() {
         val next = !_isPaused.value
         _isPaused.value = next
+        if (!next) {
+            _leaveMatchDialogVisible.value = false
+        }
         if (next) {
             clearHeldInputs()
             if (hasLoadedInitialProgression || userModifiedProgression || userModifiedProfileStats || userModifiedStarsOrLevels) {
@@ -2590,6 +3343,7 @@ class GameViewModel(
     }
 
     fun resumeGame() {
+        _leaveMatchDialogVisible.value = false
         _isPaused.value = false
     }
 
@@ -2624,6 +3378,23 @@ class GameViewModel(
 
     fun playNextLevel() {
         if (!requireStrictOnlineForGameplayAction("advance to next stage")) return
+        val activeCoop = _coopCampaignState.value.activeMatch
+        if (activeCoop != null && strictOnlineMode) {
+            // In co-op mode, only unlocked next stage (decided by server snapshot) can be entered by Team Leader
+            if (!isCurrentPlayerTeamLeader()) {
+                _coopMatchFeedback.value = "Only the Team Leader can select the next campaign stage."
+                return
+            }
+            val next = LevelRegistry.nextLevelAfter(engine.currentLevel.config.id)
+            if (next != null && next.config.id in _unlockedLevelIds.value) {
+                _selectedLevelId.value = next.config.id
+                goHome()
+            } else {
+                _nextLevelNotice.value = true
+            }
+            return
+        }
+
         val next = LevelRegistry.nextLevelAfter(engine.currentLevel.config.id)
         if (next != null) {
             userModifiedStarsOrLevels = true
@@ -3516,6 +4287,10 @@ class GameViewModel(
         _worldRequestsBusy.value = false
         _worldRequestFeedback.value = null
         _worldRequestTtlSeconds.value = 300
+        _coopCampaignState.value = CoopCampaignState()
+        _coopMatchFeedback.value = null
+        _coopMatchBusy.value = false
+        _coopLastOutcome.value = null
         _teamMode.value = TeamMode.SOLO
         _teamPanelExpanded.value = false
         _settingsOpen.value = false

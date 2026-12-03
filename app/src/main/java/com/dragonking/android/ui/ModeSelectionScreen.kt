@@ -54,6 +54,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -509,6 +510,9 @@ fun ModeSelectionPage(
     bestStarsByLevel: Map<String, Int>,
     onSelectLevel: (String) -> Unit,
     onClose: () -> Unit,
+    isTeamLeader: Boolean = true,
+    teamMode: TeamMode = TeamMode.SOLO,
+    teamSize: Int = 1,
     modifier: Modifier = Modifier
 ) {
     var showRoomDialog by remember { mutableStateOf(false) }
@@ -560,8 +564,13 @@ fun ModeSelectionPage(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Minimal Top Header: CLOSE (X) only
-                ModeSelectTopBar(onClose = onClose)
+                // Minimal Top Header: CLOSE (X) + Team Mode capacity / Leader lock indicator
+                ModeSelectTopBar(
+                    onClose = onClose,
+                    isTeamLeader = isTeamLeader,
+                    teamMode = teamMode,
+                    teamSize = teamSize
+                )
 
                 // Center Content: Refined Hexagonal Level Badges & Smooth Path Lines
                 Box(
@@ -576,6 +585,7 @@ fun ModeSelectionPage(
                         selectedLevelId = selectedLevel.config.id,
                         bestStarsByLevel = bestStarsByLevel,
                         pulse = subtleGlowPulse,
+                        isLeaderSelecting = isTeamLeader,
                         onSelectLevel = onSelectLevel
                     )
                 }
@@ -664,7 +674,10 @@ private fun WarmYellowBlockyBackdrop(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ModeSelectTopBar(
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    isTeamLeader: Boolean = true,
+    teamMode: TeamMode = TeamMode.SOLO,
+    teamSize: Int = 1
 ) {
     val closeDesc = stringResource(R.string.campaign_level_select_close)
 
@@ -689,8 +702,51 @@ private fun ModeSelectTopBar(
                 letterSpacing = 1.0.sp,
                 shadow = null
             ),
-            color = McObsidian
+            color = McObsidian,
+            modifier = Modifier.weight(1f)
         )
+        if (!isTeamLeader) {
+            Box(
+                modifier = Modifier
+                    .background(Color(0xD93E2307), RectangleShape)
+                    .border(1.dp, Color(0xFFFFB300), RectangleShape)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .semantics(mergeDescendants = true) {}
+                    .testTag("campaign_leader_lock_notice")
+            ) {
+                Text(
+                    text = stringResource(R.string.coop_leader_only_level_notice),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        shadow = null
+                    ),
+                    color = DragonGold,
+                    maxLines = 1
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .background(Color(0xD9101829), RectangleShape)
+                .border(1.dp, UiBorderGoldSoft, RectangleShape)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .semantics(mergeDescendants = true) {}
+                .testTag("mode_select_team_capacity_badge")
+        ) {
+            Text(
+                text = "${teamMode.label} $teamSize/${teamMode.maxCapacity}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.5.sp,
+                    shadow = null
+                ),
+                color = UiTextPrimary,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -701,6 +757,7 @@ private fun ZigzagHexLevelPath(
     selectedLevelId: String,
     bestStarsByLevel: Map<String, Int>,
     pulse: Float,
+    isLeaderSelecting: Boolean = true,
     onSelectLevel: (String) -> Unit
 ) {
     val scrollState = rememberScrollState()
@@ -811,6 +868,7 @@ private fun ZigzagHexLevelPath(
                         levelNumber = idx + 1,
                         isUnlocked = isUnlocked,
                         isSelected = isSelected,
+                        isLeaderSelecting = isLeaderSelecting,
                         stars = stars,
                         hexSize = hexSize,
                         pulse = pulse,
@@ -833,6 +891,7 @@ private fun CompactHexagonNode(
     levelNumber: Int,
     isUnlocked: Boolean,
     isSelected: Boolean,
+    isLeaderSelecting: Boolean = true,
     stars: Int,
     hexSize: Dp,
     pulse: Float,
@@ -859,7 +918,7 @@ private fun CompactHexagonNode(
             modifier = Modifier
                 .size(hexSize)
                 .clickable(
-                    enabled = isUnlocked,
+                    enabled = isUnlocked && isLeaderSelecting,
                     interactionSource = interactionSource,
                     indication = null,
                     onClick = onClick

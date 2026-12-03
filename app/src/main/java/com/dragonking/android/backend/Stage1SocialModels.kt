@@ -66,7 +66,8 @@ data class TeamMemberInfo(
     val username: String = "DragonHero",
     val avatarId: String = "avatar_red_dragon",
     val accountLevel: Int = 1,
-    val role: String = "MEMBER"
+    val role: String = "MEMBER",
+    val highestUnlockedLevel: Int = 1
 )
 
 data class PlayerTeamState(
@@ -76,7 +77,9 @@ data class PlayerTeamState(
     val status: String = "OPEN",
     val leaderId: String = "",
     val members: List<TeamMemberInfo> = emptyList(),
-    val hasActiveWorldRequest: Boolean = false
+    val hasActiveWorldRequest: Boolean = false,
+    val selectedLevelId: String = "level-1",
+    val activeMatchId: String? = null
 )
 
 data class WorldRequestItem(
@@ -225,7 +228,8 @@ internal object Stage1SocialParsers {
                         username = m.optNullableString("username") ?: "DragonHero",
                         avatarId = m.optNullableString("avatar_id") ?: "avatar_red_dragon",
                         accountLevel = m.optInt("account_level", 1).coerceAtLeast(1),
-                        role = m.optNullableString("role") ?: "MEMBER"
+                        role = m.optNullableString("role") ?: "MEMBER",
+                        highestUnlockedLevel = m.optInt("highest_unlocked_level", 1).coerceAtLeast(1)
                     )
                 )
             }
@@ -237,7 +241,9 @@ internal object Stage1SocialParsers {
             status = obj.optNullableString("status")?.uppercase() ?: "OPEN",
             leaderId = obj.optNullableString("leader_id") ?: "",
             members = members,
-            hasActiveWorldRequest = obj.optBoolean("has_active_world_request", false)
+            hasActiveWorldRequest = obj.optBoolean("has_active_world_request", false),
+            selectedLevelId = obj.optNullableString("selected_level_id") ?: "level-1",
+            activeMatchId = obj.optNullableString("active_match_id")
         )
     }
 

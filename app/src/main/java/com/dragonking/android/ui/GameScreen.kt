@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
 import com.dragonking.android.core.HudSnapshot
 import com.dragonking.android.graphics.PerformanceTelemetrySnapshot
+import com.dragonking.android.network.NetworkStateSnapshot
 import com.dragonking.android.settings.HudElementTransform
 import com.dragonking.android.settings.TargetFps
 import com.dragonking.android.ui.theme.DragonAmber
@@ -144,6 +145,14 @@ fun GameScreen(
     val teamState by gameViewModel.teamState.collectAsState()
     val worldRequestsBusy by gameViewModel.worldRequestsBusy.collectAsState()
     val worldRequestFeedback by gameViewModel.worldRequestFeedback.collectAsState()
+    val coopCampaignState by gameViewModel.coopCampaignState.collectAsState()
+    val coopMatchFeedback by gameViewModel.coopMatchFeedback.collectAsState()
+    val coopMatchBusy by gameViewModel.coopMatchBusy.collectAsState()
+    val isMultiplayerMatchActive by gameViewModel.isMultiplayerMatchActive.collectAsState()
+    val leaveMatchDialogVisible by gameViewModel.leaveMatchDialogVisible.collectAsState()
+    val leaveMatchBusy by gameViewModel.leaveMatchBusy.collectAsState()
+    val disconnectProtectionActive by gameViewModel.disconnectProtectionActive.collectAsState()
+    val autoReconnectBusy by gameViewModel.autoReconnectBusy.collectAsState()
     val context = LocalContext.current
     var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
     val frameTickState = remember { mutableLongStateOf(0L) }
@@ -292,9 +301,13 @@ fun GameScreen(
                             GameScreenMode.MAIL -> Unit
                         }
                         val shouldAdvanceFrameTick = when (screenMode) {
-                            GameScreenMode.PLAYING -> !(gameViewModel.isPaused.value ||
-                                gameViewModel.settingsOpen.value ||
-                                gameViewModel.hudEditorOpen.value)
+                            GameScreenMode.PLAYING -> if (gameViewModel.isMultiplayerMatchActive.value) {
+                                !(gameViewModel.settingsOpen.value || gameViewModel.hudEditorOpen.value)
+                            } else {
+                                !(gameViewModel.isPaused.value ||
+                                    gameViewModel.settingsOpen.value ||
+                                    gameViewModel.hudEditorOpen.value)
+                            }
                             else -> true
                         }
                         if (shouldAdvanceFrameTick) {
@@ -347,6 +360,8 @@ fun GameScreen(
                 if (!isDown && !isUp) return@onPreviewKeyEvent false
                 val isRepeatDown = isDown && keyEvent.nativeKeyEvent.repeatCount > 0
                 val gameplayInputsBlocked = gameViewModel.isPaused.value ||
+                    gameViewModel.leaveMatchDialogVisible.value ||
+                    gameViewModel.isSpectating.value ||
                     gameViewModel.engine.isDead ||
                     gameViewModel.engine.levelCleared
                 val pressed = isDown && !gameplayInputsBlocked
@@ -389,12 +404,18 @@ fun GameScreen(
                     }
                     KeyEvent.KEYCODE_P, KeyEvent.KEYCODE_ESCAPE -> {
                         if (isDown && !isRepeatDown && !gameViewModel.engine.isDead && !gameViewModel.engine.levelCleared) {
-                            gameViewModel.togglePause()
+                            if (gameViewModel.leaveMatchDialogVisible.value) {
+                                gameViewModel.cancelLeaveMatchConfirmation()
+                            } else {
+                                gameViewModel.togglePause()
+                            }
                         }
                         true
                     }
                     KeyEvent.KEYCODE_R -> {
-                        if (isDown && !isRepeatDown) gameViewModel.resetLevel()
+                        if (isDown && !isRepeatDown && !gameViewModel.isMultiplayerMatchActive.value && !gameViewModel.isSpectating.value) {
+                            gameViewModel.resetLevel()
+                        }
                         true
                     }
                     else -> false
@@ -551,7 +572,13 @@ fun GameScreen(
                     onCancelWorldRequest = { gameViewModel.cancelWorldRequest() },
                     onInstantJoinWorldRequest = { gameViewModel.joinWorldRequestInstant(it) },
                     onLeaveTeam = { gameViewModel.leaveTeam() },
-                    onClearWorldRequestFeedback = { gameViewModel.clearWorldRequestFeedback() }
+                    onClearWorldRequestFeedback = { gameViewModel.clearWorldRequestFeedback() },
+                    coopCampaignState = coopCampaignState,
+                    coopMatchFeedback = coopMatchFeedback,
+                    coopMatchBusy = coopMatchBusy,
+                    onClearCoopMatchFeedback = { gameViewModel.clearCoopMatchFeedback() },
+                    onConfirmCoopReady = { gameViewModel.confirmCoopMatchReady() },
+                    onCancelCoopMatchPrep = { gameViewModel.cancelActiveCoopMatchPreparation() }
                 )
             }
             GameScreenMode.PROFILE -> PlayerProfilePage(
@@ -626,7 +653,10 @@ fun GameScreen(
                 selectedLevelId = selectedLevelId,
                 bestStarsByLevel = bestStarsByLevel,
                 onSelectLevel = { gameViewModel.selectLevel(it) },
-                onClose = { gameViewModel.closeCampaignLevelSelection() }
+                onClose = { gameViewModel.closeCampaignLevelSelection() },
+                isTeamLeader = gameViewModel.isCurrentPlayerTeamLeader(),
+                teamMode = teamMode,
+                teamSize = teamState.members.size.coerceAtLeast(1)
             )
             GameScreenMode.RANDOM_PLAY_ENTRY -> RandomPlayEntryPage(
                 teamMode = teamMode,
@@ -850,7 +880,12 @@ private fun InventoryPageWrapper(
 private fun PlayingBackHandler(gameViewModel: GameViewModel) {
     BackHandler {
         when {
-            gameViewModel.engine.levelCleared || gameViewModel.engine.isDead -> gameViewModel.goHome()
+            gameViewModel.leaveMatchDialogVisible.value -> gameViewModel.cancelLeaveMatchConfirmation()
+            gameViewModel.engine.levelCleared || gameViewModel.engine.isDead -> {
+                if (!gameViewModel.isMultiplayerMatchActive.value) {
+                    gameViewModel.goHome()
+                }
+            }
             gameViewModel.isPaused.value -> gameViewModel.resumeGame()
             else -> gameViewModel.togglePause()
         }
@@ -863,6 +898,9 @@ private fun PlayingHudAndBannerLayer(
     pauseTransform: HudElementTransform
 ) {
     val hud by gameViewModel.hudState.collectAsState()
+    val networkState by gameViewModel.networkState.collectAsState()
+    val disconnectProtectionActive by gameViewModel.disconnectProtectionActive.collectAsState()
+    val autoReconnectBusy by gameViewModel.autoReconnectBusy.collectAsState()
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -871,6 +909,7 @@ private fun PlayingHudAndBannerLayer(
     ) {
         TopHudBar(
             hud = hud,
+            networkState = networkState,
             pauseTransform = pauseTransform,
             pauseAreaWidth = maxWidth,
             pauseAreaHeight = maxHeight,
@@ -881,6 +920,45 @@ private fun PlayingHudAndBannerLayer(
             },
             modifier = Modifier.align(Alignment.TopCenter)
         )
+
+        if ((autoReconnectBusy || disconnectProtectionActive) && !hud.levelCleared) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 46.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0xEB2A140B),
+                        bottomColor = Color(0xEB180B06),
+                        borderColor = DragonAmber,
+                        borderWidth = 1.dp
+                    )
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .testTag("multiplayer_reconnect_status_banner"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(if (autoReconnectBusy) DragonGold else DragonAmber)
+                )
+                Text(
+                    text = if (autoReconnectBusy) {
+                        stringResource(R.string.multiplayer_reconnecting_banner)
+                    } else {
+                        stringResource(R.string.multiplayer_disconnect_protected_banner)
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.8.sp
+                    ),
+                    color = DragonGold
+                )
+            }
+        }
 
         if (hud.checkpointActivatedRecently && !hud.isDead && !hud.levelCleared) {
             Row(
@@ -1227,6 +1305,8 @@ private fun PlayingTouchControlsLayer(
     blockedByModal: Boolean
 ) {
     val isPaused by gameViewModel.isPaused.collectAsState()
+    val leaveMatchDialogVisible by gameViewModel.leaveMatchDialogVisible.collectAsState()
+    val isSpectating by gameViewModel.isSpectating.collectAsState()
     val runEnded by remember(gameViewModel) {
         gameViewModel.hudState
             .map { it.isDead || it.levelCleared }
@@ -1243,23 +1323,25 @@ private fun PlayingTouchControlsLayer(
     val onFire = remember(gameViewModel) { gameViewModel.inputController::setTouchFire }
     val onAbility = remember(gameViewModel) { gameViewModel.inputController::setTouchAbility }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 24.dp, vertical = 16.dp)
-    ) {
-        GameTouchControls(
-            onLeftChanged = onLeft,
-            onRightChanged = onRight,
-            onJumpChanged = onJump,
-            onFireChanged = onFire,
-            controlsSettings = controlsSettings,
-            enabled = !isPaused && !runEnded && !blockedByModal,
-            abilitySlots = abilitySlots,
-            onAbilityChanged = onAbility,
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
+    if (!isSpectating) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 24.dp, vertical = 16.dp)
+        ) {
+            GameTouchControls(
+                onLeftChanged = onLeft,
+                onRightChanged = onRight,
+                onJumpChanged = onJump,
+                onFireChanged = onFire,
+                controlsSettings = controlsSettings,
+                enabled = !isPaused && !leaveMatchDialogVisible && !isSpectating && !runEnded && !blockedByModal,
+                abilitySlots = abilitySlots,
+                onAbilityChanged = onAbility,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
     }
 }
 
@@ -1273,6 +1355,9 @@ private fun PlayingStateOverlaysLayer(
 ) {
     val isPaused by gameViewModel.isPaused.collectAsState()
     val hud by gameViewModel.hudState.collectAsState()
+    val isMultiplayer by gameViewModel.isMultiplayerMatchActive.collectAsState()
+    val leaveDialogVisible by gameViewModel.leaveMatchDialogVisible.collectAsState()
+    val leaveBusy by gameViewModel.leaveMatchBusy.collectAsState()
 
     if (isPaused && !hud.isDead && !hud.levelCleared && !settingsOpen && !hudEditorOpen) {
         Box(
@@ -1285,13 +1370,23 @@ private fun PlayingStateOverlaysLayer(
         ) {
             PauseMenuOverlay(
                 soundEnabled = soundEnabled,
+                isMultiplayer = isMultiplayer,
                 onResume = { gameViewModel.resumeGame() },
                 onRestart = { gameViewModel.resetLevel() },
                 onToggleSound = { gameViewModel.toggleSound() },
                 onOpenSettings = { gameViewModel.openSettings() },
-                onHome = { gameViewModel.goHome() }
+                onHome = { gameViewModel.goHome() },
+                onLeaveMatch = { gameViewModel.requestLeaveMatchConfirmation() }
             )
         }
+    }
+
+    if (leaveDialogVisible && !settingsOpen && !hudEditorOpen) {
+        LeaveMatchConfirmationDialog(
+            busy = leaveBusy,
+            onConfirm = { gameViewModel.confirmLeaveMultiplayerMatch() },
+            onCancel = { gameViewModel.cancelLeaveMatchConfirmation() }
+        )
     }
 
     if (hud.levelCleared) {
@@ -1311,7 +1406,7 @@ private fun PlayingStateOverlaysLayer(
                 onNext = { gameViewModel.playNextLevel() }
             )
         }
-    } else if (hud.isDead) {
+    } else if (hud.isDead && !isMultiplayer) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1497,8 +1592,9 @@ private fun GraphicsNoticeBanner(
 }
 
 @Composable
-private fun TopHudBar(
+internal fun TopHudBar(
     hud: HudSnapshot,
+    networkState: NetworkStateSnapshot = NetworkStateSnapshot(),
     pauseTransform: HudElementTransform,
     pauseAreaWidth: androidx.compose.ui.unit.Dp,
     pauseAreaHeight: androidx.compose.ui.unit.Dp,
@@ -1514,8 +1610,9 @@ private fun TopHudBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top
     ) {
-        // Top-Left Group: Sleek translucent Pause button + Life Hearts capsule
+        // Top-Left Group: Pause button + Life Hearts capsule + Live Ping Indicator
         Row(
+            modifier = Modifier.weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1565,7 +1662,8 @@ private fun TopHudBar(
                         bottomColor = Color(0xBD0F1420),
                         borderColor = UiBorderSubtle
                     )
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 12.dp)
+                    .testTag("hearts_hud_card"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
@@ -1581,7 +1679,11 @@ private fun TopHudBar(
                     )
                 }
             }
+
+            LivePingIndicator(networkState = networkState)
         }
+
+        Spacer(modifier = Modifier.width(8.dp))
 
         // Top-Right Group: Sleek Coins + Run Timer HUD capsule
         Column(
@@ -1647,13 +1749,15 @@ private fun TopHudBar(
 }
 
 @Composable
-private fun PauseMenuOverlay(
+internal fun PauseMenuOverlay(
     soundEnabled: Boolean,
+    isMultiplayer: Boolean = false,
     onResume: () -> Unit,
     onRestart: () -> Unit,
     onToggleSound: () -> Unit,
     onOpenSettings: () -> Unit,
     onHome: () -> Unit,
+    onLeaveMatch: () -> Unit = onHome,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -1682,6 +1786,19 @@ private fun PauseMenuOverlay(
             ),
             color = DragonGold
         )
+        if (isMultiplayer) {
+            Text(
+                text = stringResource(R.string.multiplayer_pause_running_notice),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.6.sp
+                ),
+                color = DragonAmber,
+                modifier = Modifier.testTag("multiplayer_pause_running_notice")
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1703,16 +1820,18 @@ private fun PauseMenuOverlay(
             modifier = Modifier.fillMaxWidth()
         )
 
-        DragonTacticalButton(
-            label = stringResource(R.string.action_restart),
-            icon = PixelHudIconKind.RESET,
-            iconTint = UiTextPrimary,
-            fontSize = 13.sp,
-            cornerRadius = 0.dp,
-            tag = "restart_button",
-            onClick = onRestart,
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (!isMultiplayer) {
+            DragonTacticalButton(
+                label = stringResource(R.string.action_restart),
+                icon = PixelHudIconKind.RESET,
+                iconTint = UiTextPrimary,
+                fontSize = 13.sp,
+                cornerRadius = 0.dp,
+                tag = "restart_button",
+                onClick = onRestart,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
         DragonTacticalButton(
             label = if (soundEnabled) stringResource(R.string.sound_on) else stringResource(R.string.sound_off),
@@ -1739,15 +1858,94 @@ private fun PauseMenuOverlay(
         )
 
         DragonTacticalButton(
-            label = stringResource(R.string.action_home),
-            icon = PixelHudIconKind.HOME,
-            iconTint = DragonGold,
+            label = if (isMultiplayer) stringResource(R.string.action_leave_match) else stringResource(R.string.action_home),
+            icon = if (isMultiplayer) PixelHudIconKind.LOGOUT else PixelHudIconKind.HOME,
+            iconTint = if (isMultiplayer) DragonCrimson else DragonGold,
+            borderColor = if (isMultiplayer) DragonCrimson.copy(alpha = 0.7f) else UiBorderSubtle,
             fontSize = 13.sp,
             cornerRadius = 0.dp,
             tag = "pause_home_button",
-            onClick = onHome,
+            onClick = if (isMultiplayer) onLeaveMatch else onHome,
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@Composable
+internal fun LeaveMatchConfirmationDialog(
+    busy: Boolean,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xB805070B))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .clickable(enabled = false, onClick = {}),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(304.dp)
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = Color(0xF5251218),
+                    bottomColor = Color(0xF514090D),
+                    borderColor = DragonCrimson,
+                    borderWidth = 1.2.dp
+                )
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .testTag("leave_match_confirm_dialog"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.leave_match_confirm_title),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    letterSpacing = 1.2.sp
+                ),
+                color = UiCrimsonLight
+            )
+            Text(
+                text = stringResource(R.string.leave_match_confirm_body),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontSize = 12.sp
+                ),
+                color = UiTextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DragonTacticalButton(
+                    label = stringResource(R.string.leave_match_cancel_action),
+                    icon = PixelHudIconKind.CLOSE_X,
+                    iconTint = UiTextPrimary,
+                    fontSize = 12.5.sp,
+                    cornerRadius = 0.dp,
+                    tag = "leave_match_cancel_button",
+                    onClick = { if (!busy) onCancel() },
+                    modifier = Modifier.weight(1f)
+                )
+                DragonTacticalButton(
+                    label = stringResource(R.string.leave_match_confirm_action),
+                    icon = PixelHudIconKind.LOGOUT,
+                    iconTint = UiCrimsonLight,
+                    borderColor = DragonCrimson,
+                    fontSize = 12.5.sp,
+                    cornerRadius = 0.dp,
+                    tag = "leave_match_confirm_button",
+                    onClick = { if (!busy) onConfirm() },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     }
 }
 

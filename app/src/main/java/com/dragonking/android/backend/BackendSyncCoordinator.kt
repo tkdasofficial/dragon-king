@@ -488,6 +488,444 @@ class BackendSyncCoordinator(
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Stage 3: Campaign Co-op System (Features 20-22)
+    // -------------------------------------------------------------------------
+
+    suspend fun fetchCoopCampaignState(): BackendResult<CoopCampaignState> {
+        return when (val res = client.invokeFunction(
+            functionName = "campaign-coop",
+            method = "GET"
+        )) {
+            is BackendResult.Success -> BackendResult.Success(CoopCampaignParsers.parseCoopState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun selectCoopCampaignLevel(levelId: String): BackendResult<CoopCampaignState> {
+        val body = JSONObject()
+            .put("action", "SELECT_CAMPAIGN_LEVEL")
+            .put("level_id", levelId.trim())
+        return when (val res = client.invokeFunction("campaign-coop", body)) {
+            is BackendResult.Success -> BackendResult.Success(CoopCampaignParsers.parseCoopState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun prepareCoopCampaignMatch(
+        levelId: String? = null,
+        disconnectedUserIds: List<String> = emptyList(),
+        autoReadyMemberIds: List<String> = emptyList()
+    ): BackendResult<CoopCampaignState> {
+        val body = JSONObject()
+            .put("action", "PREPARE_CAMPAIGN_MATCH")
+            .apply {
+                if (!levelId.isNullOrBlank()) put("level_id", levelId.trim())
+                if (disconnectedUserIds.isNotEmpty()) {
+                    put("disconnected_user_ids", JSONArray(disconnectedUserIds))
+                }
+                if (autoReadyMemberIds.isNotEmpty()) {
+                    put("auto_ready_member_ids", JSONArray(autoReadyMemberIds))
+                }
+            }
+        return when (val res = client.invokeFunction("campaign-coop", body)) {
+            is BackendResult.Success -> BackendResult.Success(CoopCampaignParsers.parseCoopState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun confirmCoopParticipantReady(matchId: String): BackendResult<CoopCampaignState> {
+        val body = JSONObject()
+            .put("action", "CONFIRM_PARTICIPANT_READY")
+            .put("match_id", matchId.trim())
+        return when (val res = client.invokeFunction("campaign-coop", body)) {
+            is BackendResult.Success -> BackendResult.Success(CoopCampaignParsers.parseCoopState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun markCoopPrepDisconnected(
+        matchId: String,
+        disconnectedUserId: String? = null,
+        reason: String = "PLAYER_DISCONNECTED_DURING_PREP"
+    ): BackendResult<CoopCampaignState> {
+        val body = JSONObject()
+            .put("action", "MARK_PREP_DISCONNECTED")
+            .put("match_id", matchId.trim())
+            .put("reason", reason)
+            .apply {
+                if (!disconnectedUserId.isNullOrBlank()) {
+                    put("disconnected_user_id", disconnectedUserId.trim())
+                }
+            }
+        return when (val res = client.invokeFunction("campaign-coop", body)) {
+            is BackendResult.Success -> BackendResult.Success(CoopCampaignParsers.parseCoopState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun cancelCoopMatchPreparation(matchId: String): BackendResult<CoopCampaignState> {
+        val body = JSONObject()
+            .put("action", "CANCEL_MATCH_PREPARATION")
+            .put("match_id", matchId.trim())
+        return when (val res = client.invokeFunction("campaign-coop", body)) {
+            is BackendResult.Success -> BackendResult.Success(CoopCampaignParsers.parseCoopState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun startCoopCampaignMatch(matchId: String): BackendResult<CoopCampaignState> {
+        val body = JSONObject()
+            .put("action", "START_CAMPAIGN_MATCH")
+            .put("match_id", matchId.trim())
+        return when (val res = client.invokeFunction("campaign-coop", body)) {
+            is BackendResult.Success -> BackendResult.Success(CoopCampaignParsers.parseCoopState(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun completeCoopCampaignMatch(
+        matchId: String,
+        starsEarned: Int,
+        heartsRemaining: Int,
+        coinsCollected: Int,
+        enemiesDefeated: Int,
+        bossDefeated: Boolean,
+        cratesBurned: Int,
+        braziersLit: Int,
+        runDurationSeconds: Int,
+        idempotencyKey: String? = null
+    ): BackendResult<Pair<CoopCompletionOutcome, CoopCampaignState>> {
+        val key = idempotencyKey ?: "coop:${matchId.trim()}:${UUID.randomUUID()}"
+        val body = JSONObject()
+            .put("action", "COMPLETE_COOP_MATCH")
+            .put("match_id", matchId.trim())
+            .put("stars_earned", starsEarned.coerceIn(1, 3))
+            .put("hearts_remaining", heartsRemaining.coerceAtLeast(0))
+            .put("coins_collected", coinsCollected.coerceAtLeast(0))
+            .put("enemies_defeated", enemiesDefeated.coerceAtLeast(0))
+            .put("boss_defeated", bossDefeated)
+            .put("crates_burned", cratesBurned.coerceAtLeast(0))
+            .put("braziers_lit", braziersLit.coerceAtLeast(0))
+            .put("run_duration_seconds", runDurationSeconds.coerceAtLeast(5))
+            .put("idempotency_key", key)
+        return when (val res = client.invokeFunction("campaign-coop", body, idempotencyKey = key)) {
+            is BackendResult.Success -> {
+                val outcome = CoopCampaignParsers.parseCompletionOutcome(res.data)
+                val state = CoopCampaignParsers.parseCoopState(res.data)
+                BackendResult.Success(outcome to state)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 4: Match Lifecycle, Spectator & Team Voice (Features 23-39)
+    // -------------------------------------------------------------------------
+
+    suspend fun fetchMatchLifecycleState(matchId: String): BackendResult<MatchLifecycleSnapshot> {
+        val body = JSONObject()
+            .put("action", "GET_MATCH_STATE")
+            .put("match_id", matchId.trim())
+        return when (val res = client.invokeFunction("match-lifecycle", body)) {
+            is BackendResult.Success -> {
+                val parsed = Stage4BackendParsers.parseLifecycleSnapshot(res.data)
+                if (parsed != null) BackendResult.Success(parsed)
+                else BackendResult.Error("INVALID_LIFECYCLE", "Malformed lifecycle payload", 502)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun leaveMatchExplicitly(
+        matchId: String,
+        clientTick: Long = 0L
+    ): BackendResult<ExplicitLeaveResult> {
+        val body = JSONObject()
+            .put("action", "EXPLICIT_LEAVE")
+            .put("match_id", matchId.trim())
+            .put("client_tick", clientTick.coerceAtLeast(0L))
+        return when (val res = client.invokeFunction("match-lifecycle", body)) {
+            is BackendResult.Success -> {
+                val rr = res.data.optJSONObject("round_result")
+                BackendResult.Success(
+                    ExplicitLeaveResult(
+                        matchId = res.data.optString("match_id", matchId),
+                        userId = res.data.optString("user_id", sessionManager.current.userId),
+                        idempotent = res.data.optBoolean("idempotent", false),
+                        explicitLeave = res.data.optBoolean("explicit_leave", true),
+                        reconnectAllowed = res.data.optBoolean("reconnect_allowed", false),
+                        roundEnded = rr?.optBoolean("round_ended", false) ?: false,
+                        lifecycleSnapshot = Stage4BackendParsers.parseLifecycleSnapshot(res.data)
+                    )
+                )
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun reportUnexpectedDisconnect(
+        matchId: String,
+        clientTick: Long = 0L
+    ): BackendResult<MatchLifecycleSnapshot> {
+        val body = JSONObject()
+            .put("action", "UNEXPECTED_DISCONNECT")
+            .put("match_id", matchId.trim())
+            .put("client_tick", clientTick.coerceAtLeast(0L))
+        return when (val res = client.invokeFunction("match-lifecycle", body)) {
+            is BackendResult.Success -> {
+                val parsed = Stage4BackendParsers.parseLifecycleSnapshot(res.data)
+                if (parsed != null) BackendResult.Success(parsed)
+                else BackendResult.Error("INVALID_LIFECYCLE", "Malformed disconnect payload", 502)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun attemptMatchReconnect(
+        matchId: String,
+        reconnectToken: String? = null,
+        lastClientTick: Long = 0L
+    ): BackendResult<AuthoritativeRestoredMatchState> {
+        val body = JSONObject()
+            .put("action", "ATTEMPT_RECONNECT")
+            .put("match_id", matchId.trim())
+            .put("last_client_tick", lastClientTick.coerceAtLeast(0L))
+            .apply {
+                if (!reconnectToken.isNullOrBlank()) {
+                    put("reconnect_token", reconnectToken.trim())
+                }
+            }
+        return when (val res = client.invokeFunction("match-lifecycle", body)) {
+            is BackendResult.Success -> {
+                val parsed = Stage4BackendParsers.parseRestoredState(res.data)
+                if (parsed != null) BackendResult.Success(parsed)
+                else BackendResult.Error("INVALID_RESTORE", "Malformed authoritative restore payload", 502)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun reportMatchHeartChange(
+        matchId: String,
+        delta: Int = -1,
+        posX: Float? = null,
+        posY: Float? = null,
+        checkpointId: String? = null,
+        clientTick: Long = 0L
+    ): BackendResult<MatchHeartChangeResult> {
+        val body = JSONObject()
+            .put("action", "REPORT_HEART_CHANGE")
+            .put("match_id", matchId.trim())
+            .put("delta", delta)
+            .put("client_tick", clientTick.coerceAtLeast(0L))
+            .apply {
+                if (posX != null) put("pos_x", posX.toDouble())
+                if (posY != null) put("pos_y", posY.toDouble())
+                if (!checkpointId.isNullOrBlank()) put("checkpoint_id", checkpointId.trim())
+            }
+        return when (val res = client.invokeFunction("match-lifecycle", body)) {
+            is BackendResult.Success -> {
+                val rr = res.data.optJSONObject("round_result")
+                BackendResult.Success(
+                    MatchHeartChangeResult(
+                        matchId = res.data.optString("match_id", matchId),
+                        userId = res.data.optString("user_id", sessionManager.current.userId),
+                        heartsRemaining = res.data.optInt("hearts_remaining", 0).coerceIn(0, 5),
+                        maxHearts = res.data.optInt("max_hearts", 3).coerceIn(3, 5),
+                        lifeState = MatchParticipantLifeState.fromRaw(res.data.optString("life_state")),
+                        spectatingTargetUserId = res.data.optString("spectating_target_user_id")
+                            .takeIf { it.isNotBlank() && it != "null" },
+                        roundEnded = rr?.optBoolean("round_ended", false) ?: false,
+                        lifecycleSnapshot = Stage4BackendParsers.parseLifecycleSnapshot(res.data)
+                    )
+                )
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun switchSpectatorTarget(
+        matchId: String,
+        targetUserId: String
+    ): BackendResult<MatchLifecycleSnapshot> {
+        val body = JSONObject()
+            .put("action", "SWITCH_SPECTATOR_TARGET")
+            .put("match_id", matchId.trim())
+            .put("target_user_id", targetUserId.trim())
+        return when (val res = client.invokeFunction("match-lifecycle", body)) {
+            is BackendResult.Success -> {
+                val parsed = Stage4BackendParsers.parseLifecycleSnapshot(res.data)
+                if (parsed != null) BackendResult.Success(parsed)
+                else BackendResult.Error("INVALID_LIFECYCLE", "Malformed spectator switch payload", 502)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun validateSpectatorAction(
+        matchId: String,
+        commandType: String
+    ): BackendResult<Boolean> {
+        val body = JSONObject()
+            .put("action", "SPECTATOR_ACTION")
+            .put("match_id", matchId.trim())
+            .put("command_type", commandType.trim())
+        return when (val res = client.invokeFunction("match-lifecycle", body)) {
+            is BackendResult.Success -> BackendResult.Success(res.data.optBoolean("allowed", false))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun submitPlayerReport(
+        reportedUserId: String,
+        matchId: String? = null,
+        reason: PlayerReportReason = PlayerReportReason.TOXIC_BEHAVIOR,
+        details: String = ""
+    ): BackendResult<PlayerReportSubmissionResult> {
+        val body = JSONObject()
+            .put("action", "SUBMIT_PLAYER_REPORT")
+            .put("reported_user_id", reportedUserId.trim())
+            .put("reason_code", reason.code)
+            .put("details", details.trim().take(400))
+            .apply {
+                if (!matchId.isNullOrBlank()) put("match_id", matchId.trim())
+            }
+        return when (val res = client.invokeFunction("match-lifecycle", body)) {
+            is BackendResult.Success -> BackendResult.Success(
+                PlayerReportSubmissionResult(
+                    reportId = res.data.optString("report_id", ""),
+                    status = res.data.optString("status", "PENDING_REVIEW"),
+                    message = res.data.optString("message", "Report submitted for moderation review")
+                )
+            )
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun ensureVoiceRoom(
+        matchId: String? = null,
+        teamId: String? = null,
+        micEnabled: Boolean = false
+    ): BackendResult<VoiceRoomSnapshot> {
+        val body = JSONObject()
+            .put("action", "ENSURE_VOICE_ROOM")
+            .put("mic_enabled", micEnabled)
+            .apply {
+                if (!matchId.isNullOrBlank()) put("match_id", matchId.trim())
+                if (!teamId.isNullOrBlank()) put("team_id", teamId.trim())
+            }
+        return when (val res = client.invokeFunction("voice-signaling", body)) {
+            is BackendResult.Success -> {
+                val room = Stage4BackendParsers.parseVoiceRoom(res.data)
+                if (room != null) BackendResult.Success(room)
+                else BackendResult.Error("INVALID_VOICE_ROOM", "Malformed voice room response", 502)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun fetchVoiceRoom(roomId: String): BackendResult<VoiceRoomSnapshot> {
+        val body = JSONObject()
+            .put("action", "GET_VOICE_ROOM")
+            .put("room_id", roomId.trim())
+        return when (val res = client.invokeFunction("voice-signaling", body)) {
+            is BackendResult.Success -> {
+                val room = Stage4BackendParsers.parseVoiceRoom(res.data)
+                if (room != null) BackendResult.Success(room)
+                else BackendResult.Error("INVALID_VOICE_ROOM", "Malformed voice room response", 502)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun updateVoiceMicState(
+        roomId: String,
+        micEnabled: Boolean,
+        connectionStatus: VoiceConnectionStatus,
+        isSpeaking: Boolean = false,
+        audioRoute: VoiceAudioRoute = VoiceAudioRoute.SPEAKER
+    ): BackendResult<VoiceRoomSnapshot> {
+        val body = JSONObject()
+            .put("action", "SET_MIC_STATE")
+            .put("room_id", roomId.trim())
+            .put("mic_enabled", micEnabled)
+            .put("connection_state", connectionStatus.name)
+            .put("is_speaking", micEnabled && isSpeaking)
+            .put("audio_route", audioRoute.name)
+        return when (val res = client.invokeFunction("voice-signaling", body)) {
+            is BackendResult.Success -> {
+                val room = Stage4BackendParsers.parseVoiceRoom(res.data)
+                if (room != null) BackendResult.Success(room)
+                else BackendResult.Error("INVALID_VOICE_ROOM", "Malformed voice room response", 502)
+            }
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun setVoicePairwiseMute(
+        roomId: String,
+        peerUserId: String,
+        muted: Boolean
+    ): BackendResult<VoicePairwiseMuteResult> {
+        val body = JSONObject()
+            .put("action", "SET_PAIRWISE_MUTE")
+            .put("room_id", roomId.trim())
+            .put("peer_user_id", peerUserId.trim())
+            .put("muted", muted)
+        return when (val res = client.invokeFunction("voice-signaling", body)) {
+            is BackendResult.Success -> BackendResult.Success(
+                VoicePairwiseMuteResult(
+                    roomId = res.data.optString("room_id", roomId),
+                    userLowId = res.data.optString("user_low_id", ""),
+                    userHighId = res.data.optString("user_high_id", ""),
+                    muted = res.data.optBoolean("muted", muted),
+                    bidirectional = res.data.optBoolean("bidirectional", true),
+                    voiceRoom = Stage4BackendParsers.parseVoiceRoom(res.data)
+                )
+            )
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun sendVoiceSignal(
+        roomId: String,
+        targetUserId: String,
+        signalType: String,
+        payload: JSONObject
+    ): BackendResult<Long> {
+        val body = JSONObject()
+            .put("action", "SEND_SIGNAL")
+            .put("room_id", roomId.trim())
+            .put("target_user_id", targetUserId.trim())
+            .put("signal_type", signalType.trim().uppercase())
+            .put("payload", payload)
+        return when (val res = client.invokeFunction("voice-signaling", body)) {
+            is BackendResult.Success -> BackendResult.Success(res.data.optLong("signal_id", 0L))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun pollVoiceSignals(roomId: String): BackendResult<List<VoiceSignalMessage>> {
+        val body = JSONObject()
+            .put("action", "POLL_SIGNALS")
+            .put("room_id", roomId.trim())
+        return when (val res = client.invokeFunction("voice-signaling", body)) {
+            is BackendResult.Success -> BackendResult.Success(Stage4BackendParsers.parseVoiceSignals(res.data))
+            is BackendResult.Error -> res
+        }
+    }
+
+    suspend fun leaveVoiceRoom(roomId: String): BackendResult<Boolean> {
+        val body = JSONObject()
+            .put("action", "LEAVE_VOICE_ROOM")
+            .put("room_id", roomId.trim())
+        return when (val res = client.invokeFunction("voice-signaling", body)) {
+            is BackendResult.Success -> BackendResult.Success(res.data.optBoolean("ok", true))
+            is BackendResult.Error -> res
+        }
+    }
+
     fun hydrateFromBootstrapJson(
         root: JSONObject,
         currentBundle: PersistedPlayerBundle

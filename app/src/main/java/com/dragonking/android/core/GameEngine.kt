@@ -82,7 +82,15 @@ class GameEngine(
         private set
     private var ambientMouthTimer = 0f
     private var ambientSparkAccum = 0f
+    var maxHp = GameConstants.MAX_HP
+        private set
     var hp = GameConstants.MAX_HP
+        private set
+    var isSpectatingMode = false
+        private set
+    var spectatorTargetX = 32f
+        private set
+    var spectatorTargetY = 140f
         private set
     var invulnTimer = 0f
         private set
@@ -230,6 +238,91 @@ class GameEngine(
         abilityCooldowns.fill(0f)
     }
 
+    fun configureMaxHearts(validatedMaxHearts: Int) {
+        val clamped = validatedMaxHearts.coerceIn(GameConstants.MAX_HP, 5)
+        maxHp = clamped
+        if (!isDead && !isSpectatingMode) {
+            hp = clamped
+        } else {
+            hp = hp.coerceIn(0, clamped)
+        }
+    }
+
+    fun enterSpectatorMode(
+        targetX: Float = dragonX,
+        targetY: Float = dragonY,
+        virtualWidth: Int = lastVirtualWidth,
+        virtualHeight: Int = lastVirtualHeight
+    ) {
+        hp = 0
+        isDead = true
+        isSpectatingMode = true
+        spectatorTargetX = targetX
+        spectatorTargetY = targetY
+        playerController.markDead()
+        pendingJumpPress = false
+        pendingJumpRelease = false
+        pendingFirePress = false
+        pendingAbilityPressMask = 0
+        snapCameraToTarget(targetX, targetY, virtualWidth, virtualHeight)
+    }
+
+    fun updateSpectatorCamera(
+        targetX: Float,
+        targetY: Float,
+        virtualWidth: Int = lastVirtualWidth,
+        virtualHeight: Int = lastVirtualHeight,
+        dt: Float = GameConstants.FIXED_DT
+    ) {
+        spectatorTargetX = targetX
+        spectatorTargetY = targetY
+        val maxCamX = max(0f, worldWidth - virtualWidth)
+        val maxCamY = max(0f, worldHeight - virtualHeight)
+        val desiredCamX = (targetX + GameConstants.DRAGON_WIDTH * 0.5f - virtualWidth * 0.45f)
+            .coerceIn(0f, maxCamX)
+        val desiredCamY = if (virtualHeight >= worldHeight) {
+            0f
+        } else {
+            (targetY + GameConstants.DRAGON_HEIGHT * 0.5f - virtualHeight * 0.55f).coerceIn(0f, maxCamY)
+        }
+        val lerpAlpha = min(1f, dt * 8.5f)
+        cameraX = (cameraX + (desiredCamX - cameraX) * lerpAlpha).coerceIn(0f, maxCamX)
+        cameraY = (cameraY + (desiredCamY - cameraY) * lerpAlpha).coerceIn(0f, maxCamY)
+        renderPrevCameraX = cameraX
+        renderPrevCameraY = cameraY
+    }
+
+    fun restoreAuthoritativeMultiplayerState(
+        posX: Float,
+        posY: Float,
+        checkpointId: String?,
+        heartsRemaining: Int,
+        validatedMaxHearts: Int,
+        lifeState: String
+    ) {
+        maxHp = validatedMaxHearts.coerceIn(GameConstants.MAX_HP, 5)
+        mapManager.gateManager.restoreCheckpointById(grid, levelRows, levelCols, checkpointId)
+        val eliminated = lifeState.equals("ELIMINATED", ignoreCase = true) ||
+            lifeState.equals("SPECTATOR", ignoreCase = true) ||
+            heartsRemaining <= 0
+        if (eliminated) {
+            enterSpectatorMode(posX, posY, lastVirtualWidth, lastVirtualHeight)
+            return
+        }
+        isSpectatingMode = false
+        isDead = false
+        levelCleared = false
+        hp = heartsRemaining.coerceIn(1, maxHp)
+        invulnTimer = 0f
+        playerController.respawnAt(
+            spawnX = posX.coerceIn(0f, max(0f, worldWidth - GameConstants.DRAGON_WIDTH)),
+            spawnY = posY.coerceIn(0f, max(0f, worldHeight - GameConstants.DRAGON_HEIGHT))
+        )
+        renderPrevDragonX = dragonX
+        renderPrevDragonY = dragonY
+        snapCameraToTarget(dragonX, dragonY, lastVirtualWidth, lastVirtualHeight)
+    }
+
     fun resetLevel() {
         mapManager.loadLevel(currentLevel)
         sessionManager.beginSession(currentLevel.config.id)
@@ -259,7 +352,11 @@ class GameEngine(
         ambientMouthOpen = false
         ambientMouthTimer = 0f
         ambientSparkAccum = 0f
-        hp = GameConstants.MAX_HP
+        maxHp = GameConstants.MAX_HP
+        hp = maxHp
+        isSpectatingMode = false
+        spectatorTargetX = mapManager.gateManager.spawnX
+        spectatorTargetY = mapManager.gateManager.spawnY
         invulnTimer = 0f
         animTime = 0f
         runTimeSeconds = 0f
@@ -286,9 +383,9 @@ class GameEngine(
      * checkpoints, and world state to prevent duplicate coin rewards or lost progress.
      */
     fun respawnAtCheckpoint() {
-        if (levelCleared) return
+        if (levelCleared || isSpectatingMode) return
         isDead = false
-        hp = GameConstants.MAX_HP
+        hp = maxHp
         val sx = mapManager.gateManager.spawnX
         val sy = mapManager.gateManager.spawnY
         playerController.respawnAt(sx, sy)
@@ -429,6 +526,12 @@ class GameEngine(
             quality = graphicsQuality,
             isAbyssBiome = currentLevel.config.biome == LevelBiome.SHATTERED_ABYSS
         )
+
+        if (isSpectatingMode) {
+            updateSpectatorCamera(spectatorTargetX, spectatorTargetY, virtualWidth, virtualHeight, dt)
+            runTimeSeconds += dt
+            return
+        }
 
         if (isDead || levelCleared) {
             return
@@ -1237,15 +1340,26 @@ class GameEngine(
     }
 
     private fun snapCameraToPlayer(virtualWidth: Int, virtualHeight: Int) {
-        val targetCamX = (dragonX + GameConstants.DRAGON_WIDTH * 0.5f + smoothedCamLead - virtualWidth * 0.42f)
-            .coerceIn(0f, max(0f, worldWidth - virtualWidth))
+        snapCameraToTarget(dragonX, dragonY, virtualWidth, virtualHeight)
+    }
+
+    private fun snapCameraToTarget(
+        targetX: Float,
+        targetY: Float,
+        virtualWidth: Int,
+        virtualHeight: Int
+    ) {
+        val maxCamX = max(0f, worldWidth - virtualWidth)
+        val maxCamY = max(0f, worldHeight - virtualHeight)
+        val targetCamX = (targetX + GameConstants.DRAGON_WIDTH * 0.5f + smoothedCamLead - virtualWidth * 0.42f)
+            .coerceIn(0f, maxCamX)
         cameraX = targetCamX
         renderPrevCameraX = targetCamX
         cameraY = if (virtualHeight == worldHeight.toInt()) {
             0f
         } else if (virtualHeight < worldHeight) {
-            (dragonY + GameConstants.DRAGON_HEIGHT * 0.5f - virtualHeight * 0.58f)
-                .coerceIn(0f, (worldHeight - virtualHeight).coerceAtLeast(0f))
+            (targetY + GameConstants.DRAGON_HEIGHT * 0.5f - virtualHeight * 0.58f)
+                .coerceIn(0f, maxCamY)
         } else {
             (worldHeight - virtualHeight) * 0.72f
         }
@@ -1299,7 +1413,7 @@ class GameEngine(
             gems = gemsCollected,
             totalGems = totalGems,
             hp = hp,
-            maxHp = GameConstants.MAX_HP,
+            maxHp = maxHp,
             elapsedSeconds = elapsed,
             parTimeSeconds = currentLevel.config.parTimeSeconds
         )
@@ -1322,7 +1436,7 @@ class GameEngine(
                 gems = gemsCollected,
                 totalGems = totalGems,
                 hp = hp,
-                maxHp = GameConstants.MAX_HP,
+                maxHp = maxHp,
                 elapsedSeconds = elapsed,
                 parTimeSeconds = currentLevel.config.parTimeSeconds
             )
@@ -1365,7 +1479,7 @@ class GameEngine(
         }
         return HudSnapshot(
             hp = hp,
-            maxHp = GameConstants.MAX_HP,
+            maxHp = maxHp,
             gems = gemsCollected,
             totalGems = totalGems,
             cratesBurned = cratesBurned,
