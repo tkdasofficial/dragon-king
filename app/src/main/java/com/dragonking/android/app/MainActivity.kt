@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -20,7 +21,16 @@ import com.dragonking.android.settings.TargetFps
 import com.dragonking.android.ui.GameScreen
 import com.dragonking.android.ui.GameViewModel
 import com.dragonking.android.ui.theme.DragonKingTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.math.abs
+
+private data class DisplayPerfHintState(
+    val targetFps: TargetFps,
+    val useHdrPipeline: Boolean,
+    val supports90HzPlus: Boolean,
+    val isPhysicalHdrDisplay: Boolean
+)
 
 class MainActivity : ComponentActivity() {
     private val gameViewModel by lazy { GameViewModel(applicationContext) }
@@ -37,17 +47,36 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             DragonKingTheme {
-                val settings by gameViewModel.settings.collectAsState()
-                val deviceCaps by gameViewModel.deviceCapabilities.collectAsState()
-                LaunchedEffect(
-                    settings.graphics.targetFps,
-                    settings.graphics.effectiveUseHdrPipeline,
-                    deviceCaps.supports90HzPlus,
-                    deviceCaps.isPhysicalHdrDisplay
-                ) {
+                val gfxHintFlow = remember(gameViewModel) {
+                    gameViewModel.settings
+                        .map { it.graphics.targetFps to it.graphics.effectiveUseHdrPipeline }
+                        .distinctUntilChanged()
+                }
+                val capsHintFlow = remember(gameViewModel) {
+                    gameViewModel.deviceCapabilities
+                        .map { it.supports90HzPlus to it.isPhysicalHdrDisplay }
+                        .distinctUntilChanged()
+                }
+                val (targetFps, useHdrPipeline) = gfxHintFlow.collectAsState(
+                    initial = gameViewModel.settings.value.graphics.let {
+                        it.targetFps to it.effectiveUseHdrPipeline
+                    }
+                ).value
+                val (supports90HzPlus, isPhysicalHdr) = capsHintFlow.collectAsState(
+                    initial = gameViewModel.deviceCapabilities.value.let {
+                        it.supports90HzPlus to it.isPhysicalHdrDisplay
+                    }
+                ).value
+                val hintState = DisplayPerfHintState(
+                    targetFps = targetFps,
+                    useHdrPipeline = useHdrPipeline,
+                    supports90HzPlus = supports90HzPlus,
+                    isPhysicalHdrDisplay = isPhysicalHdr
+                )
+                LaunchedEffect(hintState) {
                     applyDisplayPerformanceHints(
-                        targetFps = settings.graphics.targetFps,
-                        useHdrPipeline = settings.graphics.effectiveUseHdrPipeline
+                        targetFps = hintState.targetFps,
+                        useHdrPipeline = hintState.useHdrPipeline
                     )
                 }
                 GameScreen(gameViewModel = gameViewModel)
@@ -90,7 +119,9 @@ class MainActivity : ComponentActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onLowMemory() {
+        @Suppress("DEPRECATION")
         super.onLowMemory()
+        @Suppress("DEPRECATION")
         gameViewModel.trimGraphicsMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
     }
 

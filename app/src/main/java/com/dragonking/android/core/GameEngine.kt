@@ -86,12 +86,6 @@ class GameEngine(
         private set
     var hp = GameConstants.MAX_HP
         private set
-    var isSpectatingMode = false
-        private set
-    var spectatorTargetX = 32f
-        private set
-    var spectatorTargetY = 140f
-        private set
     var invulnTimer = 0f
         private set
     var animTime = 0f
@@ -175,10 +169,18 @@ class GameEngine(
         private set
 
     val isGoalLocked: Boolean
-        get() = (currentLevel.config.requireEliteDefeat &&
-            (eliteEnemies.any { !it.isPermanentlyDead } ||
-                enemies.any { it.isElite && !it.isPermanentlyDead })) ||
-            (currentLevel.config.requireBossDefeat && vorakBoss?.isPermanentlyDefeated != true)
+        get() {
+            if (currentLevel.config.requireEliteDefeat) {
+                for (i in eliteEnemies.indices) {
+                    if (!eliteEnemies[i].isPermanentlyDead) return true
+                }
+                for (i in enemies.indices) {
+                    val e = enemies[i]
+                    if (e.isElite && !e.isPermanentlyDead) return true
+                }
+            }
+            return currentLevel.config.requireBossDefeat && vorakBoss?.isPermanentlyDefeated != true
+        }
 
     private var accumulator: Double = 0.0
     private var renderPrevDragonX = 32f
@@ -193,6 +195,10 @@ class GameEngine(
     private var prevFireHeldInStep = false
     private var pendingAbilityPressMask = 0
     private var prevAbilityHeldMaskInStep = 0
+    private var cachedStepInput: InputState = InputState()
+    private var lastHudSnapshot: HudSnapshot? = null
+    private var lastHudLevelId: String = ""
+    private var lastHudAbilityProfile: CharacterAbilityProfile? = null
     private val rng = Random(42)
 
     val renderAlpha: Float
@@ -243,110 +249,11 @@ class GameEngine(
     fun configureMaxHearts(validatedMaxHearts: Int) {
         val clamped = validatedMaxHearts.coerceIn(GameConstants.MAX_HP, 5)
         maxHp = clamped
-        if (!isDead && !isSpectatingMode) {
+        if (!isDead) {
             hp = clamped
         } else {
             hp = hp.coerceIn(0, clamped)
         }
-    }
-
-    fun syncAuthoritativeHearts(
-        heartsRemaining: Int,
-        validatedMaxHearts: Int,
-        lifeState: String = "ALIVE"
-    ) {
-        val clampedMax = validatedMaxHearts.coerceIn(GameConstants.MAX_HP, 5)
-        maxHp = clampedMax
-        val eliminated = lifeState.equals("ELIMINATED", ignoreCase = true) ||
-            lifeState.equals("SPECTATOR", ignoreCase = true) ||
-            heartsRemaining <= 0
-        if (eliminated) {
-            if (!isSpectatingMode) {
-                enterSpectatorMode(spectatorTargetX, spectatorTargetY, lastVirtualWidth, lastVirtualHeight)
-            } else {
-                hp = 0
-                isDead = true
-            }
-        } else {
-            isSpectatingMode = false
-            isDead = false
-            hp = heartsRemaining.coerceIn(1, clampedMax)
-        }
-    }
-
-    fun enterSpectatorMode(
-        targetX: Float = dragonX,
-        targetY: Float = dragonY,
-        virtualWidth: Int = lastVirtualWidth,
-        virtualHeight: Int = lastVirtualHeight
-    ) {
-        hp = 0
-        isDead = true
-        isSpectatingMode = true
-        spectatorTargetX = targetX
-        spectatorTargetY = targetY
-        playerController.markDead()
-        pendingJumpPress = false
-        pendingJumpRelease = false
-        pendingFirePress = false
-        pendingAbilityPressMask = 0
-        snapCameraToTarget(targetX, targetY, virtualWidth, virtualHeight)
-    }
-
-    fun updateSpectatorCamera(
-        targetX: Float,
-        targetY: Float,
-        virtualWidth: Int = lastVirtualWidth,
-        virtualHeight: Int = lastVirtualHeight,
-        dt: Float = GameConstants.FIXED_DT
-    ) {
-        spectatorTargetX = targetX
-        spectatorTargetY = targetY
-        val maxCamX = max(0f, worldWidth - virtualWidth)
-        val maxCamY = max(0f, worldHeight - virtualHeight)
-        val desiredCamX = (targetX + GameConstants.DRAGON_WIDTH * 0.5f - virtualWidth * 0.45f)
-            .coerceIn(0f, maxCamX)
-        val desiredCamY = if (virtualHeight >= worldHeight) {
-            0f
-        } else {
-            (targetY + GameConstants.DRAGON_HEIGHT * 0.5f - virtualHeight * 0.55f).coerceIn(0f, maxCamY)
-        }
-        val lerpAlpha = min(1f, dt * 8.5f)
-        cameraX = (cameraX + (desiredCamX - cameraX) * lerpAlpha).coerceIn(0f, maxCamX)
-        cameraY = (cameraY + (desiredCamY - cameraY) * lerpAlpha).coerceIn(0f, maxCamY)
-        renderPrevCameraX = cameraX
-        renderPrevCameraY = cameraY
-    }
-
-    fun restoreAuthoritativeMultiplayerState(
-        posX: Float,
-        posY: Float,
-        checkpointId: String?,
-        heartsRemaining: Int,
-        validatedMaxHearts: Int,
-        lifeState: String
-    ) {
-        maxHp = validatedMaxHearts.coerceIn(GameConstants.MAX_HP, 5)
-        mapManager.gateManager.restoreCheckpointById(grid, levelRows, levelCols, checkpointId)
-        val eliminated = lifeState.equals("ELIMINATED", ignoreCase = true) ||
-            lifeState.equals("SPECTATOR", ignoreCase = true) ||
-            heartsRemaining <= 0
-        if (eliminated) {
-            enterSpectatorMode(posX, posY, lastVirtualWidth, lastVirtualHeight)
-            return
-        }
-        isSpectatingMode = false
-        isDead = false
-        levelCleared = false
-        hp = heartsRemaining.coerceIn(1, maxHp)
-        invulnTimer = 0f
-        playerController.respawnAt(
-            spawnX = posX.coerceIn(0f, max(0f, worldWidth - GameConstants.DRAGON_WIDTH)),
-            spawnY = posY.coerceIn(0f, max(0f, worldHeight - GameConstants.DRAGON_HEIGHT))
-        )
-        renderPrevDragonX = dragonX
-        renderPrevDragonY = dragonY
-        snapCameraToTarget(dragonX, dragonY, lastVirtualWidth, lastVirtualHeight)
     }
 
     fun resetLevel() {
@@ -380,9 +287,6 @@ class GameEngine(
         ambientSparkAccum = 0f
         maxHp = GameConstants.MAX_HP
         hp = maxHp
-        isSpectatingMode = false
-        spectatorTargetX = mapManager.gateManager.spawnX
-        spectatorTargetY = mapManager.gateManager.spawnY
         invulnTimer = 0f
         animTime = 0f
         runTimeSeconds = 0f
@@ -409,7 +313,7 @@ class GameEngine(
      * checkpoints, and world state to prevent duplicate coin rewards or lost progress.
      */
     fun respawnAtCheckpoint() {
-        if (levelCleared || isSpectatingMode) return
+        if (levelCleared) return
         isDead = false
         hp = maxHp
         val sx = mapManager.gateManager.spawnX
@@ -468,32 +372,20 @@ class GameEngine(
         lastVirtualHeight = virtualHeight
         val clampedDt = min(rawDeltaSeconds, GameConstants.MAX_FRAME_DELTA).toDouble()
         accumulator += clampedDt
-        if (isSpectatingMode) {
-            pendingJumpPress = false
-            pendingJumpRelease = false
-            pendingFirePress = false
-            prevFireHeldInStep = false
-            pendingAbilityPressMask = 0
-            prevAbilityHeldMaskInStep = 0
-        } else {
-            if (input.jumpJustPressed) pendingJumpPress = true
-            if (input.jumpJustReleased) pendingJumpRelease = true
-            if (input.fireJustPressed || (input.fireHeld && !prevFireHeldInStep)) {
-                pendingFirePress = true
-            }
-            prevFireHeldInStep = input.fireHeld
+        if (input.jumpJustPressed) pendingJumpPress = true
+        if (input.jumpJustReleased) pendingJumpRelease = true
+        if (input.fireJustPressed || (input.fireHeld && !prevFireHeldInStep)) {
+            pendingFirePress = true
         }
+        prevFireHeldInStep = input.fireHeld
 
-        val heldAbilityMask = if (isSpectatingMode) 0 else (input.abilityHeldMask or (if (input.fireHeld) 1 else 0))
-        val risingAbilityMask = if (isSpectatingMode) 0 else (
+        val heldAbilityMask = input.abilityHeldMask or (if (input.fireHeld) 1 else 0)
+        val risingAbilityMask =
             input.abilityJustPressedMask or
                 (heldAbilityMask and prevAbilityHeldMaskInStep.inv()) or
                 (if (input.fireJustPressed) 1 else 0)
-            )
-        if (!isSpectatingMode) {
-            pendingAbilityPressMask = pendingAbilityPressMask or risingAbilityMask
-            prevAbilityHeldMaskInStep = heldAbilityMask
-        }
+        pendingAbilityPressMask = pendingAbilityPressMask or risingAbilityMask
+        prevAbilityHeldMaskInStep = heldAbilityMask
 
         while (accumulator + FIXED_DT_EPSILON >= FIXED_DT_D) {
             renderPrevDragonX = dragonX
@@ -507,13 +399,41 @@ class GameEngine(
             debrisPool.snapshotRenderPositions()
             vorakBoss?.snapshotRenderPositions()
 
-            val stepInput = input.copy(
-                jumpJustPressed = pendingJumpPress,
-                jumpJustReleased = pendingJumpRelease,
-                fireJustPressed = pendingFirePress,
-                abilityHeldMask = heldAbilityMask,
-                abilityJustPressedMask = pendingAbilityPressMask
-            )
+            val stepInput = if (
+                input.jumpJustPressed == pendingJumpPress &&
+                input.jumpJustReleased == pendingJumpRelease &&
+                input.fireJustPressed == pendingFirePress &&
+                input.abilityHeldMask == heldAbilityMask &&
+                input.abilityJustPressedMask == pendingAbilityPressMask
+            ) {
+                input
+            } else {
+                val prevInput = cachedStepInput
+                if (prevInput.moveLeft == input.moveLeft &&
+                    prevInput.moveRight == input.moveRight &&
+                    prevInput.jumpHeld == input.jumpHeld &&
+                    prevInput.jumpJustPressed == pendingJumpPress &&
+                    prevInput.jumpJustReleased == pendingJumpRelease &&
+                    prevInput.fireHeld == input.fireHeld &&
+                    prevInput.fireJustPressed == pendingFirePress &&
+                    prevInput.abilityHeldMask == heldAbilityMask &&
+                    prevInput.abilityJustPressedMask == pendingAbilityPressMask
+                ) {
+                    prevInput
+                } else {
+                    InputState(
+                        moveLeft = input.moveLeft,
+                        moveRight = input.moveRight,
+                        jumpHeld = input.jumpHeld,
+                        jumpJustPressed = pendingJumpPress,
+                        jumpJustReleased = pendingJumpRelease,
+                        fireHeld = input.fireHeld,
+                        fireJustPressed = pendingFirePress,
+                        abilityHeldMask = heldAbilityMask,
+                        abilityJustPressedMask = pendingAbilityPressMask
+                    ).also { cachedStepInput = it }
+                }
+            }
             pendingJumpPress = false
             pendingJumpRelease = false
             pendingFirePress = false
@@ -565,12 +485,6 @@ class GameEngine(
             quality = graphicsQuality,
             isAbyssBiome = currentLevel.config.biome == LevelBiome.SHATTERED_ABYSS
         )
-
-        if (isSpectatingMode) {
-            updateSpectatorCamera(spectatorTargetX, spectatorTargetY, virtualWidth, virtualHeight, dt)
-            runTimeSeconds += dt
-            return
-        }
 
         if (isDead || levelCleared) {
             return
@@ -805,9 +719,9 @@ class GameEngine(
         }
 
         // 10. Centralized Combat & Enemy AI Update
-        for (enemy in enemies) {
+        for (i in enemies.indices) {
             mapManager.combatManager.resolveFlameHitsOnEnemy(
-                enemy = enemy,
+                enemy = enemies[i],
                 particles = particles,
                 session = sessionManager,
                 onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) },
@@ -833,9 +747,9 @@ class GameEngine(
             dragonAttacking = anyDragonAttack
         )
 
-        for (elite in eliteEnemies) {
+        for (i in eliteEnemies.indices) {
             mapManager.combatManager.resolveFlameHitsOnEliteEnemy(
-                enemy = elite,
+                enemy = eliteEnemies[i],
                 particles = particles,
                 session = sessionManager,
                 onShake = { shake -> screenShakeTimer = max(screenShakeTimer, shake) },
@@ -1482,41 +1396,162 @@ class GameEngine(
         } else {
             0
         }
-        val aliveElites = eliteEnemies.filter { !it.isPermanentlyDead }
-        val legacyEliteEnemy = enemies.firstOrNull { it.isElite && !it.isPermanentlyDead }
+
         val eliteTotal = eliteEnemies.size
-        val eliteActive = aliveElites.isNotEmpty() || legacyEliteEnemy != null
-        val eliteHpSum = if (aliveElites.isNotEmpty()) aliveElites.sumOf { it.hp } else (legacyEliteEnemy?.hp ?: 0)
-        val eliteMaxHpSum = if (aliveElites.isNotEmpty()) eliteEnemies.sumOf { it.maxHp } else (legacyEliteEnemy?.maxHp ?: 0)
-        val eliteHudTitle = when {
-            !eliteActive -> ""
-            currentLevel.config.id == "level-2" -> "OBSIDIAN CHAMPION"
-            currentLevel.config.id == "level-3" -> if (eliteTotal > 1) "CITADEL WARDENS (${aliveElites.size}/$eliteTotal)" else "CITADEL WARDEN"
-            currentLevel.config.id == "level-4" -> "ABYSSAL VANGUARD (${aliveElites.size}/$eliteTotal)"
-            currentLevel.config.id == "level-5" -> "CRUCIBLE ENFORCERS (${aliveElites.size}/$eliteTotal)"
-            eliteTotal > 1 -> "ELITE GUARD (${aliveElites.size}/$eliteTotal)"
-            else -> "CITADEL WARDEN"
-        }
-        val boss = vorakBoss
-        val abilitySlotSnapshots = abilityProfile.unlockedAbilities.map { def ->
-            val rem = abilityCooldowns[def.slotIndex]
-            val active = when (def.id) {
-                DragonAbilityRegistry.NORMAL_FIRE_BREATH.id -> fireTimer > 0f
-                DragonAbilityRegistry.TAIL_SWIPE.id -> tailSwipeTimer > 0f
-                DragonAbilityRegistry.DRAGON_FIRE_BLAST.id -> fireBlastTimer > 0f
-                else -> false
+        var aliveEliteCount = 0
+        var aliveEliteHpSum = 0
+        var totalEliteMaxHpSum = 0
+        for (i in 0 until eliteTotal) {
+            val e = eliteEnemies[i]
+            totalEliteMaxHpSum += e.maxHp
+            if (!e.isPermanentlyDead) {
+                aliveEliteCount++
+                aliveEliteHpSum += e.hp
             }
-            HudAbilitySlotSnapshot(
-                abilityId = def.id,
-                slotIndex = def.slotIndex,
-                name = def.name,
-                iconKind = def.iconKind,
-                cooldownTotal = def.cooldownSeconds,
-                cooldownRemaining = rem,
-                isActive = active
-            )
         }
-        return HudSnapshot(
+        var legacyEliteEnemy: BasicEnemy? = null
+        if (aliveEliteCount == 0) {
+            for (i in enemies.indices) {
+                val e = enemies[i]
+                if (e.isElite && !e.isPermanentlyDead) {
+                    legacyEliteEnemy = e
+                    break
+                }
+            }
+        }
+        val eliteActive = aliveEliteCount > 0 || legacyEliteEnemy != null
+        val eliteHpSum = if (aliveEliteCount > 0) aliveEliteHpSum else (legacyEliteEnemy?.hp ?: 0)
+        val eliteMaxHpSum = if (aliveEliteCount > 0) totalEliteMaxHpSum else (legacyEliteEnemy?.maxHp ?: 0)
+
+        val boss = vorakBoss
+        val levelId = currentLevel.config.id
+        val bossActive = boss != null && boss.hasAwakened && !boss.isPermanentlyDefeated
+        val bossName = boss?.config?.displayName ?: ""
+        val bossTitle = boss?.phaseTitle ?: ""
+        val bossHp = boss?.hp ?: 0
+        val bossMaxHp = boss?.maxHp ?: 0
+        val bossPhase = boss?.currentPhase ?: 1
+        val goalLocked = isGoalLocked
+        val checkpointRecent = checkpointBannerTimer > 0f
+        val underwater = playerController.isUnderwater
+        val oxygenRatio = playerController.oxygenRatio
+        val gliding = playerController.isGliding
+        val freefalling = playerController.isFreefalling
+        val windForceX = playerController.currentWindForceX
+        val windWarning = playerController.currentWindWarning
+
+        val profile = abilityProfile
+        val unlocked = profile.unlockedAbilities
+        val prev = lastHudSnapshot
+        var slotsChanged = prev == null ||
+            lastHudAbilityProfile !== profile ||
+            prev.abilitySlots.size != unlocked.size
+        if (!slotsChanged && prev != null) {
+            val prevSlots = prev.abilitySlots
+            for (i in unlocked.indices) {
+                val def = unlocked[i]
+                val rem = abilityCooldowns[def.slotIndex]
+                val active = when (def.id) {
+                    DragonAbilityRegistry.NORMAL_FIRE_BREATH.id -> fireTimer > 0f
+                    DragonAbilityRegistry.TAIL_SWIPE.id -> tailSwipeTimer > 0f
+                    DragonAbilityRegistry.DRAGON_FIRE_BLAST.id -> fireBlastTimer > 0f
+                    else -> false
+                }
+                val pSlot = prevSlots[i]
+                if (pSlot.abilityId != def.id ||
+                    pSlot.cooldownRemaining.toRawBits() != rem.toRawBits() ||
+                    pSlot.isActive != active
+                ) {
+                    slotsChanged = true
+                    break
+                }
+            }
+        }
+
+        if (!slotsChanged && prev != null &&
+            lastHudLevelId == levelId &&
+            prev.hp == hp &&
+            prev.maxHp == maxHp &&
+            prev.gems == gemsCollected &&
+            prev.totalGems == totalGems &&
+            prev.cratesBurned == cratesBurned &&
+            prev.braziersLit == braziersLit &&
+            prev.slimesDefeated == slimesDefeated &&
+            prev.isDead == isDead &&
+            prev.levelCleared == levelCleared &&
+            prev.distancePercent == progress &&
+            prev.elapsedSeconds == elapsed &&
+            prev.victoryStars == stars &&
+            prev.hasCheckpoint == hasActiveCheckpoint &&
+            prev.checkpointActivatedRecently == checkpointRecent &&
+            prev.goalLocked == goalLocked &&
+            prev.eliteActive == eliteActive &&
+            prev.eliteRemainingCount == aliveEliteCount &&
+            prev.eliteTotalCount == eliteTotal &&
+            prev.eliteHp == eliteHpSum &&
+            prev.eliteMaxHp == eliteMaxHpSum &&
+            prev.bossActive == bossActive &&
+            prev.bossName == bossName &&
+            prev.bossTitle == bossTitle &&
+            prev.bossHp == bossHp &&
+            prev.bossMaxHp == bossMaxHp &&
+            prev.bossPhase == bossPhase &&
+            prev.isUnderwater == underwater &&
+            prev.oxygenRatio.toRawBits() == oxygenRatio.toRawBits() &&
+            prev.isGliding == gliding &&
+            prev.isFreefalling == freefalling &&
+            prev.windForceX.toRawBits() == windForceX.toRawBits() &&
+            prev.windWarning.toRawBits() == windWarning.toRawBits() &&
+            prev.tailSwipeTimer.toRawBits() == tailSwipeTimer.toRawBits()
+        ) {
+            return prev
+        }
+
+        val abilitySlotSnapshots = if (!slotsChanged && prev != null) {
+            prev.abilitySlots
+        } else {
+            List(unlocked.size) { i ->
+                val def = unlocked[i]
+                val rem = abilityCooldowns[def.slotIndex]
+                val active = when (def.id) {
+                    DragonAbilityRegistry.NORMAL_FIRE_BREATH.id -> fireTimer > 0f
+                    DragonAbilityRegistry.TAIL_SWIPE.id -> tailSwipeTimer > 0f
+                    DragonAbilityRegistry.DRAGON_FIRE_BLAST.id -> fireBlastTimer > 0f
+                    else -> false
+                }
+                HudAbilitySlotSnapshot(
+                    abilityId = def.id,
+                    slotIndex = def.slotIndex,
+                    name = def.name,
+                    iconKind = def.iconKind,
+                    cooldownTotal = def.cooldownSeconds,
+                    cooldownRemaining = rem,
+                    isActive = active
+                )
+            }
+        }
+
+        val eliteHudTitle = if (!eliteActive) {
+            ""
+        } else if (prev != null &&
+            lastHudLevelId == levelId &&
+            prev.eliteActive &&
+            prev.eliteRemainingCount == aliveEliteCount &&
+            prev.eliteTotalCount == eliteTotal
+        ) {
+            prev.eliteTitle
+        } else {
+            when {
+                levelId == "level-2" -> "OBSIDIAN CHAMPION"
+                levelId == "level-3" -> if (eliteTotal > 1) "CITADEL WARDENS ($aliveEliteCount/$eliteTotal)" else "CITADEL WARDEN"
+                levelId == "level-4" -> "ABYSSAL VANGUARD ($aliveEliteCount/$eliteTotal)"
+                levelId == "level-5" -> "CRUCIBLE ENFORCERS ($aliveEliteCount/$eliteTotal)"
+                eliteTotal > 1 -> "ELITE GUARD ($aliveEliteCount/$eliteTotal)"
+                else -> "CITADEL WARDEN"
+            }
+        }
+
+        val snapshot = HudSnapshot(
             hp = hp,
             maxHp = maxHp,
             gems = gemsCollected,
@@ -1530,30 +1565,34 @@ class GameEngine(
             elapsedSeconds = elapsed,
             victoryStars = stars,
             hasCheckpoint = hasActiveCheckpoint,
-            checkpointActivatedRecently = checkpointBannerTimer > 0f,
-            goalLocked = isGoalLocked,
+            checkpointActivatedRecently = checkpointRecent,
+            goalLocked = goalLocked,
             eliteActive = eliteActive,
             eliteTitle = eliteHudTitle,
-            eliteRemainingCount = aliveElites.size,
+            eliteRemainingCount = aliveEliteCount,
             eliteTotalCount = eliteTotal,
             eliteHp = eliteHpSum,
             eliteMaxHp = eliteMaxHpSum,
-            bossActive = boss != null && boss.hasAwakened && !boss.isPermanentlyDefeated,
-            bossName = boss?.config?.displayName ?: "",
-            bossTitle = boss?.phaseTitle ?: "",
-            bossHp = boss?.hp ?: 0,
-            bossMaxHp = boss?.maxHp ?: 0,
-            bossPhase = boss?.currentPhase ?: 1,
-            isUnderwater = playerController.isUnderwater,
-            oxygenRatio = playerController.oxygenRatio,
-            isGliding = playerController.isGliding,
-            isFreefalling = playerController.isFreefalling,
-            windForceX = playerController.currentWindForceX,
-            windWarning = playerController.currentWindWarning,
+            bossActive = bossActive,
+            bossName = bossName,
+            bossTitle = bossTitle,
+            bossHp = bossHp,
+            bossMaxHp = bossMaxHp,
+            bossPhase = bossPhase,
+            isUnderwater = underwater,
+            oxygenRatio = oxygenRatio,
+            isGliding = gliding,
+            isFreefalling = freefalling,
+            windForceX = windForceX,
+            windWarning = windWarning,
             tailSwipeTimer = tailSwipeTimer,
             tailSwipeDuration = GameConstants.TAIL_SWIPE_DURATION,
             abilitySlots = abilitySlotSnapshots
         )
+        lastHudLevelId = levelId
+        lastHudAbilityProfile = profile
+        lastHudSnapshot = snapshot
+        return snapshot
     }
 
     private companion object {

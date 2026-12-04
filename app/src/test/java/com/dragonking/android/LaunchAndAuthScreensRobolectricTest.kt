@@ -4,29 +4,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.dragonking.android.backup.BackupPreferencesState
+import com.dragonking.android.backup.BackupRestorePayload
+import com.dragonking.android.backup.BackupRestorePreview
+import com.dragonking.android.backup.BackupUiState
+import com.dragonking.android.backup.PendingFolderBackupDecision
 import com.dragonking.android.core.MainLoadingUiState
 import com.dragonking.android.core.StartupBannerUiState
 import com.dragonking.android.core.StartupLoadingStep
-import com.dragonking.android.ui.AuthSelectionScreen
+import com.dragonking.android.progression.PersistedPlayerBundle
+import com.dragonking.android.settings.GameSettings
+import com.dragonking.android.ui.BackupStorageSetupScreen
 import com.dragonking.android.ui.DragonKingBannerScreen
 import com.dragonking.android.ui.MainGameLoadingScreen
 import com.dragonking.android.ui.theme.DragonKingTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -83,83 +85,82 @@ class LaunchAndAuthScreensRobolectricTest {
 
     @Config(qualifiers = "w800dp-h400dp-land")
     @Test
-    fun `auth screen renders corner branding floating white-blue stack equal guest-more buttons and independent checkboxes`() {
-        var guestClicks = 0
+    fun `backup storage setup screen renders offline prompt, create or select actions, and existing backup restore dialog`() {
+        var createClicks = 0
+        var selectClicks = 0
+        var continueWithoutClicks = 0
+        var restoreClicks = 0
+        var linkKeepClicks = 0
+
+        var backupState by mutableStateOf(
+            BackupUiState(
+                preferences = BackupPreferencesState()
+            )
+        )
 
         composeRule.setContent {
             DragonKingTheme {
-                AuthSelectionScreen(
-                    onContinueAsGuest = { guestClicks++ }
+                BackupStorageSetupScreen(
+                    playerUsername = "DragonHero",
+                    playerId = "12345678-aaaa-4bbb-8ccc-111122223333",
+                    backupState = backupState,
+                    onCreateAutomatically = { createClicks++ },
+                    onSelectFolder = { selectClicks++ },
+                    onContinueWithoutFolder = { continueWithoutClicks++ },
+                    onConfirmRestoreFolder = { restoreClicks++ },
+                    onConfirmLinkFolderWithoutOverwrite = { linkKeepClicks++ },
+                    onDismissFolderDecision = {
+                        backupState = backupState.copy(pendingFolderBackupDecision = null)
+                    },
+                    onClearFeedback = {}
                 )
             }
         }
 
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("auth_selection_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_dragon_background").assertExists()
-        composeRule.onNodeWithTag("auth_version_badge").assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_brand_wordmark").assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_heaven_button").assertIsDisplayed().assertTextEquals("Sign in with HEAVEN")
-        composeRule.onNodeWithTag("auth_google_button").assertIsDisplayed().assertTextEquals("Sign in with Google")
-        composeRule.onNodeWithTag("auth_guest_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_help_support_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_terms_checkbox").assertIsOff()
-        composeRule.onNodeWithTag("auth_privacy_checkbox").assertIsOff()
+        composeRule.onNodeWithTag("backup_storage_setup_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("backup_setup_create_auto_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("backup_setup_select_folder_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("backup_setup_skip_button").assertIsDisplayed().performClick()
 
-        // Verify HEAVEN and Google are full-width and equal, while Guest and More are equal half-width side-by-side
-        val heavenBounds = composeRule.onNodeWithTag("auth_heaven_button").getUnclippedBoundsInRoot()
-        val googleBounds = composeRule.onNodeWithTag("auth_google_button").getUnclippedBoundsInRoot()
-        val guestBounds = composeRule.onNodeWithTag("auth_guest_button").getUnclippedBoundsInRoot()
-        val moreBounds = composeRule.onNodeWithTag("auth_help_support_button").getUnclippedBoundsInRoot()
-        val termsBounds = composeRule.onNodeWithTag("auth_terms_row").getUnclippedBoundsInRoot()
+        assertEquals(1, createClicks)
+        assertEquals(1, selectClicks)
+        assertEquals(1, continueWithoutClicks)
 
-        val heavenW = heavenBounds.right.value - heavenBounds.left.value
-        val googleW = googleBounds.right.value - googleBounds.left.value
-        val guestW = guestBounds.right.value - guestBounds.left.value
-        val guestH = guestBounds.bottom.value - guestBounds.top.value
-        val moreW = moreBounds.right.value - moreBounds.left.value
-        val moreH = moreBounds.bottom.value - moreBounds.top.value
-
-        assertTrue(abs(heavenW - googleW) < 1f)
-        assertTrue(abs(guestW - moreW) < 1f)
-        assertTrue(abs(guestH - moreH) < 1f)
-        assertTrue(heavenW > guestW)
-        // Bottom-left checkboxes do not overlap the centered button stack
-        assertTrue(termsBounds.right.value <= guestBounds.left.value + 1f)
-
-        // Clicking Guest before accepting BOTH Terms & Privacy triggers warning without continuing
-        composeRule.onNodeWithTag("auth_guest_button").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0, guestClicks)
-        composeRule.onNodeWithTag("auth_policy_warning").assertIsDisplayed()
-
-        // Checkboxes toggle independently
-        composeRule.onNodeWithTag("auth_terms_checkbox").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_terms_checkbox").assertIsOn()
-        composeRule.onNodeWithTag("auth_privacy_checkbox").assertIsOff()
-
-        // Still blocked with only one checkbox checked
-        composeRule.onNodeWithTag("auth_guest_button").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0, guestClicks)
-
-        composeRule.onNodeWithTag("auth_privacy_checkbox").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_terms_checkbox").assertIsOn()
-        composeRule.onNodeWithTag("auth_privacy_checkbox").assertIsOn()
-
-        // More button opens Help & Support dialog
-        composeRule.onNodeWithTag("auth_help_support_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_frontend_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_frontend_dialog_close").performClick()
+        val payload = BackupRestorePayload(
+            bundle = PersistedPlayerBundle(progression = com.dragonking.android.progression.PlayerProgressionState()),
+            settings = GameSettings(),
+            createdAtEpochMillis = 1764400000000L,
+            appVersion = "1.0"
+        )
+        val preview = BackupRestorePreview(
+            username = "RestoredKing",
+            playerId = "12345678-aaaa-4bbb-8ccc-111122223333",
+            accountLevel = 5,
+            coins = 800,
+            gems = 25,
+            stagesCleared = 2,
+            unlockedStages = 3,
+            royalePityCount = 0,
+            dragonPassTier = 1,
+            dragonPassXp = 0,
+            hasPremiumPass = false,
+            createdAtEpochMillis = 1764400000000L
+        )
+        backupState = backupState.copy(
+            pendingFolderBackupDecision = PendingFolderBackupDecision(
+                treeUri = "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FDragonKing",
+                preview = preview,
+                payload = payload
+            )
+        )
         composeRule.waitForIdle()
 
-        // Guest button triggers online Guest Sign-In once policies are accepted
-        composeRule.onNodeWithTag("auth_guest_button").performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, guestClicks)
+        composeRule.onNodeWithTag("backup_folder_restore_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("backup_folder_link_keep_button").performClick()
+        composeRule.onNodeWithTag("backup_folder_restore_button").performClick()
+        assertEquals(1, linkKeepClicks)
+        assertEquals(1, restoreClicks)
     }
 }

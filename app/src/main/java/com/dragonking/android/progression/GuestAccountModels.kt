@@ -1,118 +1,75 @@
 package com.dragonking.android.progression
 
-import java.util.Locale
 import java.util.UUID
 
-/**
- * Supported authentication providers.
- * [GOOGLE] and [EMAIL] are reserved for future online account linking without changing
- * the stable local [LocalPlayerAccount.playerId] or player progression structure.
- */
 enum class AuthProvider {
     NONE,
-    GUEST,
-    GOOGLE,
-    EMAIL
+    LOCAL
 }
 
 data class LocalPlayerAccount(
     val playerId: String = "",
     val username: String = "",
     val age: Int = 0,
-    val accountCreated: Boolean = false,
     val authProvider: AuthProvider = AuthProvider.NONE,
+    val accountCreated: Boolean = false,
     val createdAtEpochMillis: Long = 0L,
-    val usernameClaimed: Boolean = true,
-    val maskedEmail: String = "",
-    val createdAtIso: String = "",
-    val lastLoginAtIso: String = ""
+    val lastLoginAtEpochMillis: Long = 0L
 ) {
     val hasValidAccount: Boolean
         get() = accountCreated &&
             playerId.isNotBlank() &&
             username.isNotBlank() &&
-            (age == 0 || age in GuestAccountValidator.MIN_AGE..GuestAccountValidator.MAX_AGE) &&
             authProvider != AuthProvider.NONE
 }
 
-sealed interface FieldValidationResult {
-    data object Valid : FieldValidationResult
-    data class Invalid(val message: String) : FieldValidationResult
-
-    val isValid: Boolean get() = this is Valid
-    val errorOrNull: String? get() = (this as? Invalid)?.message
+sealed interface UsernameValidationResult {
+    data object Valid : UsernameValidationResult
+    data class Invalid(val message: String) : UsernameValidationResult
 }
 
-data class GuestAccountFormState(
-    val usernameInput: String = "",
-    val ageInput: String = "",
-    val usernameError: String? = null,
-    val ageError: String? = null,
-    val isSubmitting: Boolean = false
-)
+sealed interface AgeValidationResult {
+    data class Valid(val age: Int) : AgeValidationResult
+    data class Invalid(val message: String) : AgeValidationResult
+}
 
 object GuestAccountValidator {
-    const val MIN_USERNAME_LENGTH = 3
-    const val MAX_USERNAME_LENGTH = 16
-    const val MIN_AGE = 5
-    const val MAX_AGE = 120
+    private val usernameRegex = Regex("^[A-Za-z0-9]{3,16}$")
 
-    fun validateUsername(
-        rawInput: String,
-        existingNormalizedUsernames: Set<String> = emptySet()
-    ): FieldValidationResult {
-        if (rawInput.isEmpty()) {
-            return FieldValidationResult.Invalid("Player username cannot be empty.")
+    fun normalizeUsername(raw: String): String = raw.trim()
+
+    fun validateUsername(raw: String): UsernameValidationResult {
+        val trimmed = normalizeUsername(raw)
+        return when {
+            trimmed.isEmpty() ->
+                UsernameValidationResult.Invalid("Please enter a player username.")
+            trimmed.length < 3 ->
+                UsernameValidationResult.Invalid("Username must be at least 3 characters.")
+            trimmed.length > 16 ->
+                UsernameValidationResult.Invalid("Username must be 16 characters or fewer.")
+            !usernameRegex.matches(trimmed) ->
+                UsernameValidationResult.Invalid("Use letters and numbers only (no spaces or special characters).")
+            else -> UsernameValidationResult.Valid
         }
-        if (rawInput.any { it.isWhitespace() }) {
-            return FieldValidationResult.Invalid(
-                "Spaces are not allowed. Use letters and numbers only (A-Z, a-z, 0-9)."
-            )
-        }
-        val hasDisallowedChar = rawInput.any { ch ->
-            !(ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9')
-        }
-        if (hasDisallowedChar) {
-            return FieldValidationResult.Invalid(
-                "Only letters (A-Z, a-z) and numbers (0-9) are allowed."
-            )
-        }
-        if (rawInput.length < MIN_USERNAME_LENGTH) {
-            return FieldValidationResult.Invalid(
-                "Username must be at least $MIN_USERNAME_LENGTH characters."
-            )
-        }
-        if (rawInput.length > MAX_USERNAME_LENGTH) {
-            return FieldValidationResult.Invalid(
-                "Username must be $MAX_USERNAME_LENGTH characters or fewer."
-            )
-        }
-        val normalized = rawInput.lowercase(Locale.US)
-        if (normalized in existingNormalizedUsernames) {
-            return FieldValidationResult.Invalid(
-                "That username is already taken. Please choose another."
-            )
-        }
-        return FieldValidationResult.Valid
     }
 
-    fun validateAge(rawInput: String): FieldValidationResult {
-        if (rawInput.isEmpty()) {
-            return FieldValidationResult.Invalid("Age is required.")
+    fun validateAge(raw: String): AgeValidationResult {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            return AgeValidationResult.Invalid("Please enter your age.")
         }
-        if (rawInput.any { it !in '0'..'9' }) {
-            return FieldValidationResult.Invalid("Enter a valid numeric age using digits only.")
+        val parsed = trimmed.toIntOrNull()
+            ?: return AgeValidationResult.Invalid("Age must be a valid whole number.")
+        return if (parsed !in 5..120) {
+            AgeValidationResult.Invalid("Please enter an age between 5 and 120.")
+        } else {
+            AgeValidationResult.Valid(parsed)
         }
-        val parsed = rawInput.toIntOrNull()
-            ?: return FieldValidationResult.Invalid("Enter a valid numeric age between $MIN_AGE and $MAX_AGE.")
-        if (parsed !in MIN_AGE..MAX_AGE) {
-            return FieldValidationResult.Invalid("Enter a realistic age between $MIN_AGE and $MAX_AGE.")
-        }
-        return FieldValidationResult.Valid
     }
 
-    fun generateStablePlayerId(): String {
-        val raw = UUID.randomUUID().toString().replace("-", "").take(8).uppercase(Locale.US)
-        return "DK-$raw"
-    }
+    /**
+     * Generates a cryptographically random RFC 4122 v4 UUID for the local offline profile.
+     * Never derived from hardware identifiers, IMEI, MAC address, or Android ID.
+     */
+    fun generateStablePlayerId(): String = UUID.randomUUID().toString()
 }

@@ -264,6 +264,28 @@ class PlayerDataRepository(
         }
     }
 
+    /**
+     * Atomically replaces all local Room persistence tables with a validated backup bundle,
+     * preserving the restored player_id UUID and clearing any previous profile rows.
+     */
+    suspend fun replaceBundleFromRestoreAwait(bundle: PersistedPlayerBundle) {
+        memoryBundle.value = bundle
+        val localDao = dao ?: return
+        withContext(Dispatchers.IO) {
+            dbMutex.withLock {
+                legacyMigrationChecked = true
+                val snap = LocalDbMapper.toEntities(bundle)
+                localDao.replaceAllDataFromRestore(
+                    account = snap.account,
+                    progression = snap.progression,
+                    stats = snap.stats,
+                    levels = snap.levels,
+                    usernames = snap.usernames
+                )
+            }
+        }
+    }
+
     suspend fun clearAccountForSwitch() {
         memoryBundle.value = defaultInitialBundle()
         val localDao = dao ?: return

@@ -74,7 +74,7 @@ class SettingsTest {
                 SettingsCategory.SOUND,
                 SettingsCategory.VIBRATION,
                 SettingsCategory.NOTIFICATIONS,
-                SettingsCategory.ACCOUNT
+                SettingsCategory.BACKUP
             ),
             SettingsCategory.entries
         )

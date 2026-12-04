@@ -20,15 +20,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,10 +33,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dragonking.android.backend.RemoteServerCatalogSnapshot
-import com.dragonking.android.backend.RoyaleSpinOutcome
-import com.dragonking.android.backend.SupportTicketViewModel
+import com.dragonking.android.progression.LocalLiveOpsCatalogSnapshot
 import com.dragonking.android.progression.PlayerWallet
+import com.dragonking.android.progression.RoyaleSpinOutcome
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
@@ -66,7 +59,7 @@ internal fun StoreCatalogDialog(
     wallet: PlayerWallet,
     ownedItemIds: Set<String>,
     equippedCosmeticId: String?,
-    catalog: RemoteServerCatalogSnapshot,
+    catalog: LocalLiveOpsCatalogSnapshot,
     feedbackMessage: String?,
     onClearFeedback: () -> Unit,
     onBuyOrEquip: (String) -> Unit,
@@ -192,7 +185,7 @@ internal fun StoreCatalogDialog(
 @Composable
 internal fun LuckRoyaleDialog(
     wallet: PlayerWallet,
-    catalog: RemoteServerCatalogSnapshot,
+    catalog: LocalLiveOpsCatalogSnapshot,
     pityCount: Int,
     lastOutcome: RoyaleSpinOutcome?,
     feedbackMessage: String?,
@@ -363,7 +356,7 @@ internal fun LuckRoyaleDialog(
 @Composable
 internal fun DragonPassDialog(
     wallet: PlayerWallet,
-    catalog: RemoteServerCatalogSnapshot,
+    catalog: LocalLiveOpsCatalogSnapshot,
     feedbackMessage: String?,
     onClaimTier: (Int, String) -> Unit,
     onUnlockPremium: () -> Unit,
@@ -624,169 +617,6 @@ internal fun CurrencyOverviewDialog(
                 tag = "currency_open_store_button",
                 modifier = Modifier.weight(1f).height(48.dp)
             )
-        }
-    }
-}
-
-@Composable
-internal fun SupportTicketFormDialog(
-    tickets: List<SupportTicketViewModel>,
-    busy: Boolean,
-    errorMessage: String?,
-    statusMessage: String?,
-    onSubmitTicket: (category: String, subject: String, description: String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var category by rememberSaveable { mutableStateOf("BUG") }
-    var subject by rememberSaveable { mutableStateOf("") }
-    var description by rememberSaveable { mutableStateOf("") }
-
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedTextColor = UiTextPrimary,
-        unfocusedTextColor = UiTextPrimary,
-        focusedContainerColor = UiGlassInset,
-        unfocusedContainerColor = UiGlassInset,
-        focusedBorderColor = DragonGold,
-        unfocusedBorderColor = UiBorderSubtle,
-        focusedLabelColor = DragonGold,
-        unfocusedLabelColor = UiTextSecondary
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x9E04060B))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            )
-            .padding(16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .widthIn(min = 300.dp, max = 460.dp)
-                .fillMaxWidth(0.92f)
-                .heightIn(max = 420.dp)
-                .dragonGlassPanel(
-                    cornerRadius = 0.dp,
-                    topColor = UiGlassTop,
-                    bottomColor = UiGlassBottom,
-                    borderColor = UiBorderGoldSoft,
-                    borderWidth = 1.dp
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
-                .padding(14.dp)
-                .verticalScroll(rememberScrollState())
-                .testTag("support_ticket_dialog"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "PLAYER SUPPORT",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    ),
-                    color = DragonGold
-                )
-                DragonCloseIconButton(
-                    onClick = onDismiss,
-                    visualSize = 30.dp,
-                    iconSize = 12.dp,
-                    contentDesc = "Close support",
-                    tag = "support_close_button"
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf("BUG", "ACCOUNT", "REWARD").forEach { cat ->
-                    DragonTacticalButton(
-                        label = cat,
-                        fontSize = 10.sp,
-                        textColor = if (category == cat) DragonGold else UiTextSecondary,
-                        borderColor = if (category == cat) DragonGold else UiBorderSubtle,
-                        onClick = { category = cat },
-                        tag = "support_cat_${cat.lowercase()}",
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = subject,
-                onValueChange = { subject = it },
-                label = { Text("Subject") },
-                singleLine = true,
-                colors = fieldColors,
-                shape = RectangleShape,
-                modifier = Modifier.fillMaxWidth().testTag("support_subject_input")
-            )
-
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text("Describe the issue") },
-                minLines = 2,
-                maxLines = 4,
-                colors = fieldColors,
-                shape = RectangleShape,
-                modifier = Modifier.fillMaxWidth().testTag("support_description_input")
-            )
-
-            errorMessage?.let { LiveOpsBanner(text = it, isPositive = false) }
-            statusMessage?.let { LiveOpsBanner(text = it, isPositive = true) }
-
-            DragonGoldActionButton(
-                label = if (busy) "SENDING..." else "SUBMIT TICKET",
-                onClick = { if (!busy) onSubmitTicket(category, subject, description) },
-                tag = "support_submit_button",
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            )
-
-            if (tickets.isNotEmpty()) {
-                Text(
-                    text = "RECENT TICKETS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DragonAmber
-                )
-                tickets.take(3).forEach { t ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(UiGlassInset, RectangleShape)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "${t.category}: ${t.subject}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
-                            color = UiTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = t.status,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                            color = McXpGreen
-                        )
-                    }
-                }
-            }
         }
     }
 }

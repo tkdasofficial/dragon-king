@@ -1,9 +1,15 @@
 package com.dragonking.android.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,25 +42,26 @@ import androidx.compose.runtime.LongState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -64,8 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dragonking.android.R
 import com.dragonking.android.core.HudSnapshot
+import com.dragonking.android.entities.dragons.reddragon.RedDragonNative3DStageView
 import com.dragonking.android.graphics.PerformanceTelemetrySnapshot
-import com.dragonking.android.network.NetworkStateSnapshot
 import com.dragonking.android.settings.HudElementTransform
 import com.dragonking.android.settings.TargetFps
 import com.dragonking.android.ui.theme.DragonAmber
@@ -84,9 +91,13 @@ import com.dragonking.android.ui.theme.UiTextMuted
 import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
 import com.dragonking.android.world.LevelRegistry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -98,90 +109,69 @@ fun GameScreen(
     val settings by gameViewModel.settings.collectAsState()
     val settingsOpen by gameViewModel.settingsOpen.collectAsState()
     val hudEditorOpen by gameViewModel.hudEditorOpen.collectAsState()
-    val activeSettingsCategory by gameViewModel.activeSettingsCategory.collectAsState()
-    val bestStarsByLevel by gameViewModel.bestStarsByLevel.collectAsState()
-    val profileStats by gameViewModel.profileStats.collectAsState()
-    val nextLevelNotice by gameViewModel.nextLevelNotice.collectAsState()
-    val selectedLevelId by gameViewModel.selectedLevelId.collectAsState()
-    val unlockedLevelIds by gameViewModel.unlockedLevelIds.collectAsState()
-    val progressionState by gameViewModel.progressionState.collectAsState()
-    val heavenLogoAlpha by gameViewModel.heavenLogoAlpha.collectAsState()
-    val startupBannerState by gameViewModel.startupBannerState.collectAsState()
-    val mainLoadingState by gameViewModel.mainLoadingState.collectAsState()
-    val levelLoadingState by gameViewModel.levelLoadingState.collectAsState()
-    val guestAccount by gameViewModel.guestAccount.collectAsState()
-    val guestFormState by gameViewModel.guestFormState.collectAsState()
-    val deviceCapabilities by gameViewModel.deviceCapabilities.collectAsState()
-    val benchmarkRunning by gameViewModel.benchmarkRunning.collectAsState()
-    val benchmarkProgress by gameViewModel.benchmarkProgress.collectAsState()
-    val soundEnabled by gameViewModel.soundEnabled.collectAsState()
-    val authSessionState by gameViewModel.authSessionState.collectAsState()
-    val cloudSyncStatus by gameViewModel.cloudSyncStatus.collectAsState()
-    val remoteCatalogSnapshot by gameViewModel.remoteCatalogSnapshot.collectAsState()
-    val leaderboardEntries by gameViewModel.leaderboardEntries.collectAsState()
-    val supportTickets by gameViewModel.supportTickets.collectAsState()
-    val royaleLastOutcome by gameViewModel.royaleLastOutcome.collectAsState()
-    val royalePityCount by gameViewModel.royalePityCount.collectAsState()
-    val liveOpsFeedback by gameViewModel.liveOpsFeedback.collectAsState()
-    val authActionBusy by gameViewModel.authActionBusy.collectAsState()
-    val authActionError by gameViewModel.authActionError.collectAsState()
-    val authActionMessage by gameViewModel.authActionMessage.collectAsState()
-    val heavenOtpState by gameViewModel.heavenOtpState.collectAsState()
-    val googleUsernamePrompt by gameViewModel.googleUsernamePrompt.collectAsState()
-    val connectionLostState by gameViewModel.connectionLostState.collectAsState()
-    val authMetaInfo by gameViewModel.authMetaInfo.collectAsState()
-    val teamMode by gameViewModel.teamMode.collectAsState()
-    val teamPanelExpanded by gameViewModel.teamPanelExpanded.collectAsState()
-    val friendsPanelOpen by gameViewModel.friendsPanelOpen.collectAsState()
-    val friendsList by gameViewModel.friendsList.collectAsState()
-    val incomingFriendRequests by gameViewModel.incomingFriendRequests.collectAsState()
-    val socialSearchResults by gameViewModel.socialSearchResults.collectAsState()
-    val socialSearchQuery by gameViewModel.socialSearchQuery.collectAsState()
-    val socialBusy by gameViewModel.socialBusy.collectAsState()
-    val socialFeedbackMessage by gameViewModel.socialFeedbackMessage.collectAsState()
-    val inspectedPlayerProfile by gameViewModel.inspectedPlayerProfile.collectAsState()
-    val inspectedPlayerBusy by gameViewModel.inspectedPlayerBusy.collectAsState()
-    val worldRequestsPanelOpen by gameViewModel.worldRequestsPanelOpen.collectAsState()
-    val worldRequests by gameViewModel.worldRequests.collectAsState()
-    val teamState by gameViewModel.teamState.collectAsState()
-    val worldRequestsBusy by gameViewModel.worldRequestsBusy.collectAsState()
-    val worldRequestFeedback by gameViewModel.worldRequestFeedback.collectAsState()
-    val coopCampaignState by gameViewModel.coopCampaignState.collectAsState()
-    val coopMatchFeedback by gameViewModel.coopMatchFeedback.collectAsState()
-    val coopMatchBusy by gameViewModel.coopMatchBusy.collectAsState()
-    val isMultiplayerMatchActive by gameViewModel.isMultiplayerMatchActive.collectAsState()
-    val leaveMatchDialogVisible by gameViewModel.leaveMatchDialogVisible.collectAsState()
-    val leaveMatchBusy by gameViewModel.leaveMatchBusy.collectAsState()
-    val disconnectProtectionActive by gameViewModel.disconnectProtectionActive.collectAsState()
-    val autoReconnectBusy by gameViewModel.autoReconnectBusy.collectAsState()
-    val voicePreferredMicEnabled by gameViewModel.voicePreferredMicEnabled.collectAsState()
-    val voiceTeamAudioPanelOpen by gameViewModel.voiceTeamAudioPanelOpen.collectAsState()
-    val voiceConnectionStatus by gameViewModel.voiceConnectionStatus.collectAsState()
-    val voiceSpeakingUserIds by gameViewModel.voiceSpeakingUserIds.collectAsState()
-    val voicePermissionFeedback by gameViewModel.voicePermissionFeedback.collectAsState()
-    val networkState by gameViewModel.networkState.collectAsState()
-    val pvpState by gameViewModel.pvpState.collectAsState()
-    val pvpBusy by gameViewModel.pvpBusy.collectAsState()
-    val pvpFeedback by gameViewModel.pvpFeedback.collectAsState()
-    val pvpMatchHistory by gameViewModel.pvpMatchHistory.collectAsState()
-    val pvpResultsOverlayOpen by gameViewModel.pvpResultsOverlayOpen.collectAsState()
-    val pvpHistorySheetOpen by gameViewModel.pvpHistorySheetOpen.collectAsState()
-    val activePvpConfirmation = pvpState.activeMatch?.takeIf {
-        it.status == com.dragonking.android.backend.PvpMatchStatus.CONFIRMING
-    }
-    val requestToggleVoiceMic = rememberVoiceMicPermissionRequester { granted ->
-        gameViewModel.toggleTeamVoiceMic(granted)
-    }
-    val context = LocalContext.current
-    var activeLobbyPlaceholder by remember { androidx.compose.runtime.mutableStateOf<LobbyPlaceholderSection?>(null) }
+    var activeLobbyPlaceholder by remember { mutableStateOf<LobbyPlaceholderSection?>(null) }
     val frameTickState = remember { mutableLongStateOf(0L) }
     val focusRequester = remember { FocusRequester() }
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val uiVisualQualityProfile = remember(settings.graphics) {
+        settings.graphics.toUiVisualQualityProfile()
+    }
+
+    val backupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, flags)
+            }
+            gameViewModel.onBackupFolderSelected(uri.toString())
+        }
+    }
+
+    val exportBackupZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        gameViewModel.exportBackupZip(out)
+                    }
+                }
+            }
+        }
+    }
+
+    val importBackupZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val bytes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    }.getOrNull()
+                }
+                gameViewModel.inspectBackupZip(ByteArrayInputStream(bytes ?: ByteArray(0)))
+            }
+        }
+    }
+
+    val launchFolderPicker: (Boolean) -> Unit = { preferDocuments ->
+        val initialUri = if (preferDocuments && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADocuments")
+            }.getOrNull()
+        } else {
+            null
+        }
+        backupFolderLauncher.launch(initialUri)
+    }
 
     LaunchedEffect(screenMode) {
         gameViewModel.syncDailyDateIfNeeded()
-        if (screenMode == GameScreenMode.PROFILE) {
-            gameViewModel.refreshLeaderboard()
-        }
     }
 
     DisposableEffect(gameViewModel.renderer) {
@@ -200,10 +190,6 @@ fun GameScreen(
         PlayingBackHandler(gameViewModel = gameViewModel)
     }
 
-    androidx.activity.compose.BackHandler(enabled = inspectedPlayerProfile != null) {
-        gameViewModel.dismissPlayerProfile()
-    }
-
     LaunchedEffect(screenMode, settings.graphics.targetFps) {
         withFrameNanos { }
         runCatching { focusRequester.requestFocus() }
@@ -212,12 +198,9 @@ fun GameScreen(
             GameScreenMode.STARTUP_HEAVEN,
             GameScreenMode.STARTUP_BANNER,
             GameScreenMode.STARTUP_MAIN_LOADING,
-            GameScreenMode.AUTH_SELECTION,
-            GameScreenMode.GUEST_ACCOUNT_CREATION,
+            GameScreenMode.BACKUP_STORAGE_SETUP,
             GameScreenMode.LEVEL_LOADING,
-            GameScreenMode.MODE_SELECT,
             GameScreenMode.CAMPAIGN_LEVEL_SELECT,
-            GameScreenMode.RANDOM_PLAY_ENTRY,
             GameScreenMode.EVENTS,
             GameScreenMode.MAIL -> return@LaunchedEffect
             GameScreenMode.HOME,
@@ -253,12 +236,9 @@ fun GameScreen(
                         GameScreenMode.STARTUP_HEAVEN,
                         GameScreenMode.STARTUP_BANNER,
                         GameScreenMode.STARTUP_MAIN_LOADING,
-                        GameScreenMode.AUTH_SELECTION,
-                        GameScreenMode.GUEST_ACCOUNT_CREATION,
+                        GameScreenMode.BACKUP_STORAGE_SETUP,
                         GameScreenMode.LEVEL_LOADING,
-                        GameScreenMode.MODE_SELECT,
                         GameScreenMode.CAMPAIGN_LEVEL_SELECT,
-                        GameScreenMode.RANDOM_PLAY_ENTRY,
                         GameScreenMode.EVENTS,
                         GameScreenMode.MAIL -> Unit
                     }
@@ -310,23 +290,16 @@ fun GameScreen(
                             GameScreenMode.STARTUP_HEAVEN,
                             GameScreenMode.STARTUP_BANNER,
                             GameScreenMode.STARTUP_MAIN_LOADING,
-                            GameScreenMode.AUTH_SELECTION,
-                            GameScreenMode.GUEST_ACCOUNT_CREATION,
+                            GameScreenMode.BACKUP_STORAGE_SETUP,
                             GameScreenMode.LEVEL_LOADING,
-                            GameScreenMode.MODE_SELECT,
                             GameScreenMode.CAMPAIGN_LEVEL_SELECT,
-                            GameScreenMode.RANDOM_PLAY_ENTRY,
                             GameScreenMode.EVENTS,
                             GameScreenMode.MAIL -> Unit
                         }
                         val shouldAdvanceFrameTick = when (screenMode) {
-                            GameScreenMode.PLAYING -> if (gameViewModel.isMultiplayerMatchActive.value) {
-                                !(gameViewModel.settingsOpen.value || gameViewModel.hudEditorOpen.value)
-                            } else {
-                                !(gameViewModel.isPaused.value ||
-                                    gameViewModel.settingsOpen.value ||
-                                    gameViewModel.hudEditorOpen.value)
-                            }
+                            GameScreenMode.PLAYING -> !(gameViewModel.isPaused.value ||
+                                gameViewModel.settingsOpen.value ||
+                                gameViewModel.hudEditorOpen.value)
                             else -> true
                         }
                         if (shouldAdvanceFrameTick) {
@@ -347,568 +320,518 @@ fun GameScreen(
         McObsidian
     }
 
-    CompositionLocalProvider(LocalGraphicsSettings provides settings.graphics) {
+    CompositionLocalProvider(
+        LocalGraphicsSettings provides settings.graphics,
+        LocalUiVisualQualityProfile provides uiVisualQualityProfile
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(rootBackgroundColor)
                 .focusRequester(focusRequester)
                 .focusable()
-            .onPreviewKeyEvent { keyEvent ->
-                if (settingsOpen || hudEditorOpen || connectionLostState != null) {
-                    return@onPreviewKeyEvent false
-                }
-                if (screenMode != GameScreenMode.HOME && screenMode != GameScreenMode.PLAYING) {
-                    return@onPreviewKeyEvent false
-                }
-                if (screenMode == GameScreenMode.HOME) {
-                    if (activeLobbyPlaceholder == null &&
-                        keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
-                        (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
-                            keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_SPACE)
-                    ) {
-                        if (keyEvent.nativeKeyEvent.repeatCount == 0) {
-                            gameViewModel.startGame()
-                        }
-                        return@onPreviewKeyEvent true
+                .onPreviewKeyEvent { keyEvent ->
+                    if (settingsOpen || hudEditorOpen) {
+                        return@onPreviewKeyEvent false
                     }
-                    return@onPreviewKeyEvent false
-                }
-                val isDown = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN
-                val isUp = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP
-                if (!isDown && !isUp) return@onPreviewKeyEvent false
-                val isRepeatDown = isDown && keyEvent.nativeKeyEvent.repeatCount > 0
-                val gameplayInputsBlocked = gameViewModel.isPaused.value ||
-                    gameViewModel.leaveMatchDialogVisible.value ||
-                    gameViewModel.voiceTeamAudioPanelOpen.value ||
-                    gameViewModel.isSpectating.value ||
-                    gameViewModel.engine.isDead ||
-                    gameViewModel.engine.levelCleared
-                val pressed = isDown && !gameplayInputsBlocked
-                when (keyEvent.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
-                        if (!isRepeatDown || gameplayInputsBlocked) {
-                            gameViewModel.inputController.setKeyLeft(pressed)
-                        }
-                        true
+                    if (screenMode != GameScreenMode.HOME && screenMode != GameScreenMode.PLAYING) {
+                        return@onPreviewKeyEvent false
                     }
-                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> {
-                        if (!isRepeatDown || gameplayInputsBlocked) {
-                            gameViewModel.inputController.setKeyRight(pressed)
+                    if (screenMode == GameScreenMode.HOME) {
+                        if (activeLobbyPlaceholder == null &&
+                            keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
+                            (keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
+                                keyEvent.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_SPACE)
+                        ) {
+                            if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                                gameViewModel.startGame()
+                            }
+                            return@onPreviewKeyEvent true
                         }
-                        true
+                        return@onPreviewKeyEvent false
                     }
-                    KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_Z -> {
-                        if (!isRepeatDown || gameplayInputsBlocked) {
-                            gameViewModel.inputController.setKeyJump(pressed)
+                    val isDown = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN
+                    val isUp = keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP
+                    if (!isDown && !isUp) return@onPreviewKeyEvent false
+                    val isRepeatDown = isDown && keyEvent.nativeKeyEvent.repeatCount > 0
+                    val gameplayInputsBlocked = gameViewModel.isPaused.value ||
+                        gameViewModel.engine.isDead ||
+                        gameViewModel.engine.levelCleared
+                    val pressed = isDown && !gameplayInputsBlocked
+                    when (keyEvent.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> {
+                            if (!isRepeatDown || gameplayInputsBlocked) {
+                                gameViewModel.inputController.setKeyLeft(pressed)
+                            }
+                            true
                         }
-                        true
-                    }
-                    KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_ENTER -> {
-                        if (!isRepeatDown || gameplayInputsBlocked) {
-                            gameViewModel.inputController.setKeyFire(pressed)
+                        KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> {
+                            if (!isRepeatDown || gameplayInputsBlocked) {
+                                gameViewModel.inputController.setKeyRight(pressed)
+                            }
+                            true
                         }
-                        true
-                    }
-                    KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_L -> {
-                        if (!isRepeatDown || gameplayInputsBlocked) {
-                            gameViewModel.inputController.setKeyAbility(1, pressed)
+                        KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_Z -> {
+                            if (!isRepeatDown || gameplayInputsBlocked) {
+                                gameViewModel.inputController.setKeyJump(pressed)
+                            }
+                            true
                         }
-                        true
-                    }
-                    KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_U -> {
-                        if (!isRepeatDown || gameplayInputsBlocked) {
-                            gameViewModel.inputController.setKeyAbility(2, pressed)
+                        KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_ENTER -> {
+                            if (!isRepeatDown || gameplayInputsBlocked) {
+                                gameViewModel.inputController.setKeyFire(pressed)
+                            }
+                            true
                         }
-                        true
-                    }
-                    KeyEvent.KEYCODE_P, KeyEvent.KEYCODE_ESCAPE -> {
-                        if (isDown && !isRepeatDown && !gameViewModel.engine.isDead && !gameViewModel.engine.levelCleared) {
-                            if (gameViewModel.leaveMatchDialogVisible.value) {
-                                gameViewModel.cancelLeaveMatchConfirmation()
-                            } else {
+                        KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_L -> {
+                            if (!isRepeatDown || gameplayInputsBlocked) {
+                                gameViewModel.inputController.setKeyAbility(1, pressed)
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_U -> {
+                            if (!isRepeatDown || gameplayInputsBlocked) {
+                                gameViewModel.inputController.setKeyAbility(2, pressed)
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_P, KeyEvent.KEYCODE_ESCAPE -> {
+                            if (isDown && !isRepeatDown && !gameViewModel.engine.isDead && !gameViewModel.engine.levelCleared) {
                                 gameViewModel.togglePause()
                             }
+                            true
                         }
-                        true
-                    }
-                    KeyEvent.KEYCODE_R -> {
-                        if (isDown && !isRepeatDown && !gameViewModel.isMultiplayerMatchActive.value && !gameViewModel.isSpectating.value) {
-                            gameViewModel.resetLevel()
+                        KeyEvent.KEYCODE_R -> {
+                            if (isDown && !isRepeatDown) {
+                                gameViewModel.resetLevel()
+                            }
+                            true
                         }
-                        true
+                        else -> false
                     }
-                    else -> false
                 }
-            }
-    ) {
-        val showsFullScreenStageCanvas = screenMode == GameScreenMode.HOME ||
-            screenMode == GameScreenMode.PROFILE ||
-            screenMode == GameScreenMode.CHARACTERS ||
-            screenMode == GameScreenMode.PLAYING
-        if (showsFullScreenStageCanvas) {
-            StageCanvasLayer(
-                screenMode = screenMode,
-                gameViewModel = gameViewModel,
-                frameTickState = frameTickState,
-                cosmeticAuraId = progressionState.equippedCosmeticId
-            )
-        }
-
-        when (screenMode) {
-            GameScreenMode.STARTUP_BLACK -> InitialBlackScreen()
-            GameScreenMode.STARTUP_HEAVEN -> HeavenSplashScreen(targetAlpha = heavenLogoAlpha)
-            GameScreenMode.STARTUP_BANNER -> DragonKingBannerScreen(
-                state = startupBannerState,
-                onRetry = { gameViewModel.retryStartupBanner() }
-            )
-            GameScreenMode.STARTUP_MAIN_LOADING -> MainGameLoadingScreen(
-                state = mainLoadingState,
-                onRetry = { gameViewModel.retryMainLoading() }
-            )
-            GameScreenMode.AUTH_SELECTION,
-            GameScreenMode.GUEST_ACCOUNT_CREATION -> AuthSelectionScreen(
-                onContinueAsGuest = { gameViewModel.signInAsGuestOnline() },
-                authBusy = authActionBusy,
-                authErrorMessage = authActionError,
-                authStatusMessage = authActionMessage,
-                supportTickets = supportTickets,
-                onOpenHeavenOtp = { gameViewModel.openHeavenOtpPopup(isUpgradeFromGuest = false) },
-                onGoogleSignIn = { gameViewModel.signInWithGoogle(context) },
-                onSubmitSupportTicket = { cat, subj, desc ->
-                    gameViewModel.submitSupportTicket(cat, subj, desc)
-                },
-                onClearAuthFeedback = { gameViewModel.clearAuthFeedback() }
-            )
-            GameScreenMode.LEVEL_LOADING -> LevelLoadingScreen(
-                state = levelLoadingState,
-                onRetry = { gameViewModel.retryLevelLoading() },
-                onBackToLobby = { gameViewModel.cancelLevelLoadingToLobby() }
-            )
-            GameScreenMode.HOME -> {
-                val allLevels = LevelRegistry.all
-                val levelIndex = allLevels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
-                val selectedLevel = allLevels.getOrNull(levelIndex) ?: LevelRegistry.defaultLevel
-                val bestStars = bestStarsByLevel[selectedLevel.config.id] ?: 0
-                MainLobbyOverlay(
-                    selectedLevelNumber = levelIndex + 1,
-                    stageName = selectedLevel.config.name,
-                    bestStars = bestStars,
-                    soundEnabled = soundEnabled,
-                    playerName = guestAccount.username,
-                    accountLevel = profileStats.accountLevel,
-                    accountXpProgress = profileStats.xpProgress,
-                    walletCoins = progressionState.wallet.coins,
-                    walletGems = progressionState.wallet.gems,
-                    unreadMailCount = gameViewModel.unreadMailCount(progressionState),
-                    hasEventsNotification = gameViewModel.hasEventsNotification(progressionState),
-                    activePlaceholder = activeLobbyPlaceholder,
-                    onSelectPlaceholder = { activeLobbyPlaceholder = it },
-                    onDismissPlaceholder = { activeLobbyPlaceholder = null },
-                    onToggleSound = { gameViewModel.toggleSound() },
-                    onOpenSettings = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.openSettings()
-                    },
-                    settingsOpen = settingsOpen,
-                    onOpenProfile = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.openProfile()
-                    },
-                    onOpenCharacters = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.openCharacters()
-                    },
-                    onOpenInventory = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.openInventory()
-                    },
-                    onOpenEvents = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.openEvents()
-                    },
-                    onOpenMail = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.openMail()
-                    },
-                    onOpenModeSelection = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.openModeSelection()
-                    },
-                    onStartGame = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.startGame()
-                    },
-                    onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
-                    onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
-                    onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
-                    wallet = progressionState.wallet,
-                    ownedItemIds = progressionState.ownedItemIds,
-                    equippedCosmeticId = progressionState.equippedCosmeticId,
-                    remoteCatalog = remoteCatalogSnapshot,
-                    royalePityCount = royalePityCount,
-                    royaleLastOutcome = royaleLastOutcome,
-                    liveOpsFeedback = liveOpsFeedback,
-                    onClearLiveOpsFeedback = { gameViewModel.clearLiveOpsFeedback() },
-                    onClearRoyaleOutcome = { gameViewModel.clearRoyaleOutcome() },
-                    onPurchaseStoreOffer = { gameViewModel.purchaseStoreOffer(it) },
-                    onSpinRoyale = { gameViewModel.spinLuckRoyale(it) },
-                    onClaimPassTier = { tier, track -> gameViewModel.claimDragonPassTier(tier, track) },
-                    onUnlockPassPremium = { gameViewModel.unlockDragonPassPremium() },
-                    selectedTeamMode = teamMode,
-                    teamPanelExpanded = teamPanelExpanded,
-                    onToggleTeamPanel = { gameViewModel.toggleTeamPanel() },
-                    onSelectTeamMode = { gameViewModel.selectTeamMode(it) },
-                    friendsPanelOpen = friendsPanelOpen,
-                    friendsList = friendsList,
-                    incomingFriendRequests = incomingFriendRequests,
-                    socialSearchResults = socialSearchResults,
-                    socialSearchQuery = socialSearchQuery,
-                    socialBusy = socialBusy,
-                    socialFeedbackMessage = socialFeedbackMessage,
-                    onOpenFriendsPanel = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.openFriendsPanel()
-                    },
-                    onCloseFriendsPanel = { gameViewModel.closeFriendsPanel() },
-                    onSocialSearchQueryChange = { gameViewModel.updateSocialSearchQuery(it) },
-                    onSocialSearchSubmit = { gameViewModel.searchSocialPlayers(it) },
-                    onAcceptFriendRequest = { gameViewModel.acceptFriendRequest(it) },
-                    onRejectFriendRequest = { gameViewModel.rejectFriendRequest(it) },
-                    onSendFriendRequest = { gameViewModel.sendFriendRequest(it) },
-                    onInspectPlayerProfile = { gameViewModel.viewPlayerProfile(it) },
-                    onClearSocialFeedback = { gameViewModel.clearSocialFeedback() },
-                    worldRequestsPanelOpen = worldRequestsPanelOpen,
-                    worldRequests = worldRequests,
-                    teamState = teamState,
-                    currentUserId = authSessionState.userId,
-                    worldRequestsBusy = worldRequestsBusy,
-                    worldRequestFeedback = worldRequestFeedback,
-                    onOpenWorldRequestsPanel = {
-                        activeLobbyPlaceholder = null
-                        gameViewModel.openWorldRequestsPanel()
-                    },
-                    onCloseWorldRequestsPanel = { gameViewModel.closeWorldRequestsPanel() },
-                    onCreateWorldRequest = { gameViewModel.createWorldRequest() },
-                    onCancelWorldRequest = { gameViewModel.cancelWorldRequest() },
-                    onInstantJoinWorldRequest = { gameViewModel.joinWorldRequestInstant(it) },
-                    onLeaveTeam = { gameViewModel.leaveTeam() },
-                    onClearWorldRequestFeedback = { gameViewModel.clearWorldRequestFeedback() },
-                    coopCampaignState = coopCampaignState,
-                    coopMatchFeedback = coopMatchFeedback,
-                    coopMatchBusy = coopMatchBusy,
-                    onClearCoopMatchFeedback = { gameViewModel.clearCoopMatchFeedback() },
-                    onConfirmCoopReady = { gameViewModel.confirmCoopMatchReady() },
-                    onCancelCoopMatchPrep = { gameViewModel.cancelActiveCoopMatchPreparation() },
-                    voiceMicEnabled = voicePreferredMicEnabled,
-                    voiceConnectionStatus = voiceConnectionStatus,
-                    voiceIsSpeaking = authSessionState.userId.isNotBlank() && authSessionState.userId in voiceSpeakingUserIds,
-                    onToggleVoiceMic = requestToggleVoiceMic
+        ) {
+            val showsFullScreenStageCanvas = screenMode == GameScreenMode.HOME ||
+                screenMode == GameScreenMode.PROFILE ||
+                screenMode == GameScreenMode.CHARACTERS ||
+                screenMode == GameScreenMode.PLAYING
+            if (showsFullScreenStageCanvas) {
+                StageCanvasRoute(
+                    screenMode = screenMode,
+                    gameViewModel = gameViewModel,
+                    frameTickState = frameTickState
                 )
             }
-            GameScreenMode.PROFILE -> PlayerProfilePage(
-                stats = profileStats,
-                levels = LevelRegistry.all,
-                unlockedLevelIds = unlockedLevelIds,
-                selectedLevelId = selectedLevelId,
-                bestStarsByLevel = bestStarsByLevel,
-                onClose = { gameViewModel.closeProfile() },
-                playerName = guestAccount.username,
-                walletCoins = progressionState.wallet.coins,
-                walletGems = progressionState.wallet.gems,
-                onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
-                onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
-                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
-                achievements = gameViewModel.effectiveAchievements(),
-                leaderboardEntries = leaderboardEntries,
-                onClaimAchievement = { gameViewModel.claimAchievement(it) },
-                onRefreshLeaderboard = { gameViewModel.refreshLeaderboard(it) },
-                currentUserId = authSessionState.userId,
-                onInspectPlayerProfile = { gameViewModel.viewPlayerProfile(it) }
-            )
-            GameScreenMode.CHARACTERS -> CharactersPage(
-                progression = progressionState,
-                onEquipCharacter = { gameViewModel.equipCharacter(it) },
-                onClose = { gameViewModel.closeCharacters() },
-                onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
-                onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
-                onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
-                graphicsSettings = settings.graphics
-            )
-            GameScreenMode.INVENTORY -> {
-                InventoryPageWrapper(
-                    frameTickState = frameTickState,
-                    progression = progressionState,
+
+            when (screenMode) {
+                GameScreenMode.STARTUP_BLACK -> InitialBlackScreen()
+                GameScreenMode.STARTUP_HEAVEN -> {
+                    val heavenLogoAlpha by gameViewModel.heavenLogoAlpha.collectAsState()
+                    HeavenSplashScreen(targetAlpha = heavenLogoAlpha)
+                }
+                GameScreenMode.STARTUP_BANNER -> {
+                    val startupBannerState by gameViewModel.startupBannerState.collectAsState()
+                    DragonKingBannerScreen(
+                        state = startupBannerState,
+                        onRetry = { gameViewModel.retryStartupBanner() }
+                    )
+                }
+                GameScreenMode.STARTUP_MAIN_LOADING -> {
+                    val mainLoadingState by gameViewModel.mainLoadingState.collectAsState()
+                    MainGameLoadingScreen(
+                        state = mainLoadingState,
+                        onRetry = { gameViewModel.retryMainLoading() }
+                    )
+                }
+                GameScreenMode.BACKUP_STORAGE_SETUP -> BackupStorageSetupRoute(
+                    gameViewModel = gameViewModel,
+                    onCreateAutomatically = { launchFolderPicker(true) },
+                    onSelectFolder = { launchFolderPicker(false) }
+                )
+                GameScreenMode.LEVEL_LOADING -> {
+                    val levelLoadingState by gameViewModel.levelLoadingState.collectAsState()
+                    LevelLoadingScreen(
+                        state = levelLoadingState,
+                        onRetry = { gameViewModel.retryLevelLoading() },
+                        onBackToLobby = { gameViewModel.cancelLevelLoadingToLobby() }
+                    )
+                }
+                GameScreenMode.HOME -> HomeLobbyRoute(
+                    gameViewModel = gameViewModel,
+                    settingsOpen = settingsOpen,
+                    activeLobbyPlaceholder = activeLobbyPlaceholder,
+                    onSelectPlaceholder = { activeLobbyPlaceholder = it },
+                    onDismissPlaceholder = { activeLobbyPlaceholder = null }
+                )
+                GameScreenMode.PROFILE -> ProfileRoute(gameViewModel = gameViewModel)
+                GameScreenMode.CHARACTERS -> CharactersRoute(
                     gameViewModel = gameViewModel,
                     graphicsSettings = settings.graphics
                 )
-            }
-            GameScreenMode.EVENTS -> EventsPage(
-                progression = progressionState,
-                dailyMissions = gameViewModel.dailyMissionsForState(progressionState),
-                dailyLoginState = gameViewModel.dailyLoginForState(progressionState),
-                onClaimDailyLogin = { gameViewModel.claimDailyLoginReward() },
-                onClaimDailyMission = { gameViewModel.claimDailyMission(it) },
-                onClose = { gameViewModel.closeEvents() }
-            )
-            GameScreenMode.MAIL -> MailPage(
-                mails = gameViewModel.mailsForState(progressionState),
-                onMarkRead = { gameViewModel.markMailRead(it) },
-                onClaimMail = { gameViewModel.claimMailReward(it) },
-                onClaimAllMails = { gameViewModel.claimAllMailRewards() },
-                onDeleteMail = { gameViewModel.deleteMail(it) },
-                onClose = { gameViewModel.closeMail() }
-            )
-            GameScreenMode.MODE_SELECT -> {
-                val allLevels = LevelRegistry.all
-                val levelIndex = allLevels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
-                ModeSelectionHubPage(
-                    selectedLevelNumber = levelIndex + 1,
-                    unlockedCount = allLevels.count { it.config.id in unlockedLevelIds }.coerceAtLeast(1),
-                    totalLevels = allLevels.size,
-                    teamMode = teamMode,
-                    onOpenLevelMode = { gameViewModel.openCampaignLevelSelection() },
-                    onOpenRandomPlay = { gameViewModel.openRandomPlayEntry() },
-                    onClose = { gameViewModel.closeModeSelection() }
-                )
-            }
-            GameScreenMode.CAMPAIGN_LEVEL_SELECT -> ModeSelectionPage(
-                levels = LevelRegistry.all,
-                unlockedLevelIds = unlockedLevelIds,
-                selectedLevelId = selectedLevelId,
-                bestStarsByLevel = bestStarsByLevel,
-                onSelectLevel = { gameViewModel.selectLevel(it) },
-                onClose = { gameViewModel.closeCampaignLevelSelection() },
-                isTeamLeader = gameViewModel.isCurrentPlayerTeamLeader(),
-                teamMode = teamMode,
-                teamSize = teamState.members.size.coerceAtLeast(1)
-            )
-            GameScreenMode.RANDOM_PLAY_ENTRY -> RandomPlayEntryPage(
-                teamMode = teamMode,
-                teamState = teamState,
-                pvpState = pvpState,
-                pvpBusy = pvpBusy,
-                pvpFeedback = pvpFeedback,
-                measuredLatencyMs = networkState.latencyMs,
-                accountLevel = profileStats.accountLevel,
-                accountXpProgress = profileStats.xpProgress,
-                voiceMicEnabled = voicePreferredMicEnabled,
-                voiceConnectionStatus = voiceConnectionStatus,
-                onSelectMode = { gameViewModel.selectTeamMode(it) },
-                onEnterQueue = { gameViewModel.enterPvpQueue() },
-                onCancelQueue = { gameViewModel.cancelPvpQueue() },
-                onToggleVoiceMic = requestToggleVoiceMic,
-                onOpenHistory = { gameViewModel.openPvpHistorySheet() },
-                onClearFeedback = { gameViewModel.clearPvpFeedback() },
-                onClose = { gameViewModel.closeRandomPlayEntry() }
-            )
-            GameScreenMode.PLAYING -> {
-                PlayingHudAndBannerLayer(
+                GameScreenMode.INVENTORY -> InventoryPageWrapper(
+                    frameTickState = frameTickState,
                     gameViewModel = gameViewModel,
-                    pauseTransform = settings.controls.hudLayout.pauseButton,
-                    onToggleVoiceMic = requestToggleVoiceMic
+                    graphicsSettings = settings.graphics
                 )
-                PlayingSpectatorLayer(gameViewModel = gameViewModel)
-                PlayingTouchControlsLayer(
+                GameScreenMode.EVENTS -> EventsRoute(gameViewModel = gameViewModel)
+                GameScreenMode.MAIL -> MailRoute(gameViewModel = gameViewModel)
+                GameScreenMode.CAMPAIGN_LEVEL_SELECT -> CampaignLevelSelectRoute(gameViewModel = gameViewModel)
+                GameScreenMode.PLAYING -> PlayingRoute(
                     gameViewModel = gameViewModel,
                     controlsSettings = settings.controls,
-                    blockedByModal = settingsOpen ||
-                        hudEditorOpen ||
-                        connectionLostState != null ||
-                        voiceTeamAudioPanelOpen ||
-                        activePvpConfirmation != null ||
-                        pvpResultsOverlayOpen ||
-                        pvpHistorySheetOpen
-                )
-                PlayingStateOverlaysLayer(
-                    gameViewModel = gameViewModel,
-                    soundEnabled = soundEnabled,
                     settingsOpen = settingsOpen,
-                    hudEditorOpen = hudEditorOpen,
-                    nextLevelNotice = nextLevelNotice,
-                    onToggleVoiceMic = requestToggleVoiceMic
+                    hudEditorOpen = hudEditorOpen
                 )
             }
-        }
 
-        PerformanceOverlayAndNoticeLayer(
-            gameViewModel = gameViewModel,
-            screenMode = screenMode,
-            showPerformanceOverlay = settings.graphics.showPerformanceOverlay
-        )
+            PerformanceOverlayAndNoticeLayer(
+                gameViewModel = gameViewModel,
+                screenMode = screenMode,
+                showPerformanceOverlay = settings.graphics.showPerformanceOverlay
+            )
 
-        if ((screenMode == GameScreenMode.HOME || screenMode == GameScreenMode.PLAYING) &&
-            !voicePermissionFeedback.isNullOrBlank() &&
-            !voiceTeamAudioPanelOpen
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = 60.dp)
-                    .dragonGlassPanel(
-                        cornerRadius = 0.dp,
-                        topColor = Color(0xEB2A140B),
-                        bottomColor = Color(0xEB180B06),
-                        borderColor = DragonAmber,
-                        borderWidth = 1.dp
-                    )
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .testTag("voice_permission_feedback_banner")
-            ) {
-                Text(
-                    text = voicePermissionFeedback.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.5.sp
-                    ),
-                    color = DragonGold
+            if (settingsOpen) {
+                SettingsOverlayRoute(
+                    gameViewModel = gameViewModel,
+                    settings = settings,
+                    onSelectBackupFolder = { launchFolderPicker(false) },
+                    onExportBackupZip = {
+                        exportBackupZipLauncher.launch(gameViewModel.suggestBackupZipFilename())
+                    },
+                    onImportBackupZip = {
+                        importBackupZipLauncher.launch(
+                            arrayOf("application/zip", "application/octet-stream")
+                        )
+                    }
                 )
             }
-        }
 
-        if (settingsOpen) {
-            val performanceTelemetry by gameViewModel.performanceTelemetry.collectAsState()
-            SettingsWindowOverlay(
-                settings = settings,
-                activeCategory = activeSettingsCategory,
-                onSelectCategory = { gameViewModel.selectSettingsCategory(it) },
-                onClose = { gameViewModel.closeSettings() },
-                onOpenHudEditor = { gameViewModel.openHudEditor() },
-                onControlModeChange = { gameViewModel.setControlMode(it) },
-                onJoystickModeChange = { gameViewModel.setJoystickMode(it) },
-                onJumpInputModeChange = { gameViewModel.setJumpInputMode(it) },
-                onViewDistanceChange = { gameViewModel.setViewDistance(it) },
-                onControlOpacityChange = { gameViewModel.setControlOpacity(it) },
-                onResetControls = { gameViewModel.resetControls() },
-                onGraphicsQualityChange = { gameViewModel.setGraphicsQuality(it) },
-                onTargetFpsChange = { gameViewModel.setTargetFps(it) },
-                onShadowsEnabledChange = { gameViewModel.setShadowsEnabled(it) },
-                onMasterSoundChange = { gameViewModel.setMasterSoundEnabled(it) },
-                onMasterVolumeChange = { gameViewModel.setMasterVolume(it) },
-                onSoundChannelToggle = { ch, en -> gameViewModel.setSoundChannelEnabled(ch, en) },
-                onSoundChannelVolume = { ch, vol -> gameViewModel.setSoundChannelVolume(ch, vol) },
-                onMasterVibrationChange = { gameViewModel.setMasterVibrationEnabled(it) },
-                onVibrationIntensityChange = { gameViewModel.setVibrationIntensity(it) },
-                onVibrationEventToggle = { ev, en -> gameViewModel.setVibrationEventEnabled(ev, en) },
-                onMasterNotificationsChange = { gameViewModel.setMasterNotificationsEnabled(it) },
-                onNotificationTypeToggle = { t, en -> gameViewModel.setNotificationTypeEnabled(t, en) },
-                deviceCapabilities = deviceCapabilities,
-                performanceTelemetry = performanceTelemetry,
-                benchmarkRunning = benchmarkRunning,
-                benchmarkProgress = benchmarkProgress,
-                onEvaluateCompatibility = { gameViewModel.evaluateCompatibility(it) },
-                onApplyGraphicsSettings = { gameViewModel.applyGraphicsSettings(it) },
-                onResetGraphicsToDefault = { gameViewModel.resetGraphicsToDefault() },
-                onApplyRecommendedGraphics = { gameViewModel.applyRecommendedGraphics() },
-                onRunGraphicsBenchmark = { gameViewModel.runGraphicsBenchmark() },
-                playerAccount = guestAccount,
-                authSession = authSessionState,
-                authMetaInfo = authMetaInfo,
-                cloudSyncStatus = cloudSyncStatus,
-                authBusy = authActionBusy,
-                authErrorMessage = authActionError,
-                authStatusMessage = authActionMessage,
-                supportTickets = supportTickets,
-                onManualCloudSync = { gameViewModel.triggerManualCloudSync() },
-                onOpenHeavenOtpUpgrade = { gameViewModel.openHeavenOtpPopup(isUpgradeFromGuest = true) },
-                onLinkGuestWithGoogle = { gameViewModel.linkGuestWithGoogle(context) },
-                onSubmitSupportTicket = { cat, subj, desc ->
-                    gameViewModel.submitSupportTicket(cat, subj, desc)
-                },
-                onSwitchOrSignOut = { gameViewModel.switchOrSignOutAccount() },
-                onClearAuthFeedback = { gameViewModel.clearAuthFeedback() }
-            )
-        }
-
-        if (hudEditorOpen) {
-            CustomHudEditorOverlay(
-                initialLayout = settings.controls.hudLayout,
-                controlMode = settings.controls.controlMode,
-                controlOpacity = settings.controls.clampedOpacity,
-                onSave = { layout ->
-                    gameViewModel.updateHudLayout(layout)
-                    gameViewModel.closeHudEditor()
-                },
-                onCancel = { gameViewModel.closeHudEditor() }
-            )
-        }
-
-        if (heavenOtpState.visible) {
-            HeavenEmailOtpDialog(
-                state = heavenOtpState,
-                onEmailChange = { gameViewModel.updateHeavenEmailInput(it) },
-                onRequestOtp = { gameViewModel.submitHeavenEmailOtpRequest() },
-                onOtpDigitChange = { idx, value -> gameViewModel.updateHeavenOtpDigit(idx, value) },
-                onPasteOtp = { code, startIdx -> gameViewModel.pasteHeavenOtpCode(code, startIdx) },
-                onResendOtp = { gameViewModel.resendHeavenEmailOtp() },
-                onVerifyOtp = { gameViewModel.submitHeavenOtpVerification() },
-                onBackToEmail = { gameViewModel.openHeavenOtpPopup(heavenOtpState.isUpgradeFromGuest) },
-                onUsernameChange = { gameViewModel.updateHeavenUsernameInput(it) },
-                onSubmitUsername = { gameViewModel.submitHeavenUsernameCreation() },
-                onDismiss = { gameViewModel.closeHeavenOtpPopup() }
-            )
-        }
-
-        if (googleUsernamePrompt.visible) {
-            GoogleUsernamePromptDialog(
-                state = googleUsernamePrompt,
-                onUsernameChange = { gameViewModel.updateGooglePromptUsername(it) },
-                onSubmit = { gameViewModel.submitGooglePromptUsername() },
-                onCancelSignOut = { gameViewModel.dismissGooglePrompt() }
-            )
-        }
-
-        inspectedPlayerProfile?.let { profile ->
-            OtherPlayerProfileDialog(
-                profile = profile,
-                isBusy = inspectedPlayerBusy || socialBusy,
-                feedbackMessage = socialFeedbackMessage,
-                onSendFriendRequest = { gameViewModel.sendFriendRequest(it) },
-                onAcceptRequest = { gameViewModel.acceptFriendRequest(it) },
-                onDeleteFriend = { gameViewModel.deleteFriend(it) },
-                onLikePlayer = { gameViewModel.likeInspectedPlayer(it) },
-                onDismiss = { gameViewModel.dismissPlayerProfile() }
-            )
-        }
-
-        activePvpConfirmation?.let { confirmingMatch ->
-            PvpMatchConfirmationOverlay(
-                match = confirmingMatch,
-                currentUserId = authSessionState.userId,
-                busy = pvpBusy,
-                onConfirm = { matchId -> gameViewModel.confirmPvpMatch(matchId) },
-                onDecline = { matchId -> gameViewModel.declinePvpMatch(matchId) }
-            )
-        }
-
-        if (pvpResultsOverlayOpen) {
-            pvpState.activeMatch?.takeIf { it.result != null }?.let { finishedMatch ->
-                PvpResultsOverlay(
-                    match = finishedMatch,
-                    currentUserId = authSessionState.userId,
-                    onClose = { gameViewModel.closePvpResultsOverlay() }
+            if (hudEditorOpen) {
+                CustomHudEditorOverlay(
+                    initialLayout = settings.controls.hudLayout,
+                    controlMode = settings.controls.controlMode,
+                    controlOpacity = settings.controls.clampedOpacity,
+                    onSave = { layout ->
+                        gameViewModel.updateHudLayout(layout)
+                        gameViewModel.closeHudEditor()
+                    },
+                    onCancel = { gameViewModel.closeHudEditor() }
                 )
             }
-        }
-
-        if (pvpHistorySheetOpen) {
-            PvpMatchHistoryDialog(
-                entries = pvpMatchHistory,
-                onClose = { gameViewModel.closePvpHistorySheet() }
-            )
-        }
-
-        connectionLostState?.let { lost ->
-            ConnectionLostBlockingOverlay(
-                message = lost.message,
-                retrying = lost.isRetrying,
-                onRetry = { gameViewModel.retryActiveConnection() }
-            )
-        }
         }
     }
+}
+
+@Composable
+private fun StageCanvasRoute(
+    screenMode: GameScreenMode,
+    gameViewModel: GameViewModel,
+    frameTickState: LongState
+) {
+    val cosmeticFlow = remember(gameViewModel) {
+        gameViewModel.progressionState
+            .map { it.equippedCosmeticId }
+            .distinctUntilChanged()
+    }
+    val cosmeticAuraId by cosmeticFlow.collectAsState(
+        initial = gameViewModel.progressionState.value.equippedCosmeticId
+    )
+    StageCanvasLayer(
+        screenMode = screenMode,
+        gameViewModel = gameViewModel,
+        frameTickState = frameTickState,
+        cosmeticAuraId = cosmeticAuraId
+    )
+}
+
+@Composable
+private fun BackupStorageSetupRoute(
+    gameViewModel: GameViewModel,
+    onCreateAutomatically: () -> Unit,
+    onSelectFolder: () -> Unit
+) {
+    val guestAccount by gameViewModel.guestAccount.collectAsState()
+    val backupState by gameViewModel.backupUiState.collectAsState()
+    BackupStorageSetupScreen(
+        playerUsername = guestAccount.username,
+        playerId = guestAccount.playerId,
+        backupState = backupState,
+        onCreateAutomatically = onCreateAutomatically,
+        onSelectFolder = onSelectFolder,
+        onContinueWithoutFolder = { gameViewModel.continueWithoutBackupFolder() },
+        onConfirmRestoreFolder = { gameViewModel.confirmRestoreFromFolder() },
+        onConfirmLinkFolderWithoutOverwrite = { gameViewModel.confirmLinkFolderWithoutOverwrite() },
+        onDismissFolderDecision = { gameViewModel.dismissFolderBackupDecision() },
+        onClearFeedback = { gameViewModel.clearBackupFeedback() }
+    )
+}
+
+@Composable
+private fun HomeLobbyRoute(
+    gameViewModel: GameViewModel,
+    settingsOpen: Boolean,
+    activeLobbyPlaceholder: LobbyPlaceholderSection?,
+    onSelectPlaceholder: (LobbyPlaceholderSection) -> Unit,
+    onDismissPlaceholder: () -> Unit
+) {
+    val selectedLevelId by gameViewModel.selectedLevelId.collectAsState()
+    val bestStarsByLevel by gameViewModel.bestStarsByLevel.collectAsState()
+    val soundEnabled by gameViewModel.soundEnabled.collectAsState()
+    val guestAccount by gameViewModel.guestAccount.collectAsState()
+    val profileStats by gameViewModel.profileStats.collectAsState()
+    val progressionState by gameViewModel.progressionState.collectAsState()
+    val localCatalogSnapshot by gameViewModel.localCatalogSnapshot.collectAsState()
+    val royalePityCount by gameViewModel.royalePityCount.collectAsState()
+    val royaleLastOutcome by gameViewModel.royaleLastOutcome.collectAsState()
+    val liveOpsFeedback by gameViewModel.liveOpsFeedback.collectAsState()
+
+    val allLevels = LevelRegistry.all
+    val levelIndex = allLevels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
+    val selectedLevel = allLevels.getOrNull(levelIndex) ?: LevelRegistry.defaultLevel
+    val bestStars = bestStarsByLevel[selectedLevel.config.id] ?: 0
+    MainLobbyOverlay(
+        selectedLevelNumber = levelIndex + 1,
+        stageName = selectedLevel.config.name,
+        bestStars = bestStars,
+        soundEnabled = soundEnabled,
+        playerName = guestAccount.username,
+        accountLevel = profileStats.accountLevel,
+        accountXpProgress = profileStats.xpProgress,
+        walletCoins = progressionState.wallet.coins,
+        walletGems = progressionState.wallet.gems,
+        unreadMailCount = gameViewModel.unreadMailCount(progressionState),
+        hasEventsNotification = gameViewModel.hasEventsNotification(progressionState),
+        activePlaceholder = activeLobbyPlaceholder,
+        onSelectPlaceholder = onSelectPlaceholder,
+        onDismissPlaceholder = onDismissPlaceholder,
+        onToggleSound = { gameViewModel.toggleSound() },
+        onOpenSettings = {
+            onDismissPlaceholder()
+            gameViewModel.openSettings()
+        },
+        settingsOpen = settingsOpen,
+        onOpenProfile = {
+            onDismissPlaceholder()
+            gameViewModel.openProfile()
+        },
+        onOpenCharacters = {
+            onDismissPlaceholder()
+            gameViewModel.openCharacters()
+        },
+        onOpenInventory = {
+            onDismissPlaceholder()
+            gameViewModel.openInventory()
+        },
+        onOpenEvents = {
+            onDismissPlaceholder()
+            gameViewModel.openEvents()
+        },
+        onOpenMail = {
+            onDismissPlaceholder()
+            gameViewModel.openMail()
+        },
+        onOpenModeSelection = {
+            onDismissPlaceholder()
+            gameViewModel.openModeSelection()
+        },
+        onStartGame = {
+            onDismissPlaceholder()
+            gameViewModel.startGame()
+        },
+        onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
+        onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
+        onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+        wallet = progressionState.wallet,
+        ownedItemIds = progressionState.ownedItemIds,
+        equippedCosmeticId = progressionState.equippedCosmeticId,
+        localCatalog = localCatalogSnapshot,
+        royalePityCount = royalePityCount,
+        royaleLastOutcome = royaleLastOutcome,
+        liveOpsFeedback = liveOpsFeedback,
+        onClearLiveOpsFeedback = { gameViewModel.clearLiveOpsFeedback() },
+        onClearRoyaleOutcome = { gameViewModel.clearRoyaleOutcome() },
+        onPurchaseStoreOffer = { gameViewModel.purchaseStoreOffer(it) },
+        onSpinRoyale = { gameViewModel.spinLuckRoyale(it) },
+        onClaimPassTier = { tier, track -> gameViewModel.claimDragonPassTier(tier, track) },
+        onUnlockPassPremium = { gameViewModel.unlockDragonPassPremium() }
+    )
+}
+
+@Composable
+private fun ProfileRoute(gameViewModel: GameViewModel) {
+    val profileStats by gameViewModel.profileStats.collectAsState()
+    val unlockedLevelIds by gameViewModel.unlockedLevelIds.collectAsState()
+    val selectedLevelId by gameViewModel.selectedLevelId.collectAsState()
+    val bestStarsByLevel by gameViewModel.bestStarsByLevel.collectAsState()
+    val guestAccount by gameViewModel.guestAccount.collectAsState()
+    val progressionState by gameViewModel.progressionState.collectAsState()
+    PlayerProfilePage(
+        stats = profileStats,
+        levels = LevelRegistry.all,
+        unlockedLevelIds = unlockedLevelIds,
+        selectedLevelId = selectedLevelId,
+        bestStarsByLevel = bestStarsByLevel,
+        onClose = { gameViewModel.closeProfile() },
+        playerName = guestAccount.username,
+        walletCoins = progressionState.wallet.coins,
+        walletGems = progressionState.wallet.gems,
+        onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
+        onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
+        onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+        achievements = gameViewModel.effectiveAchievements(),
+        onClaimAchievement = { gameViewModel.claimAchievement(it) }
+    )
+}
+
+@Composable
+private fun CharactersRoute(
+    gameViewModel: GameViewModel,
+    graphicsSettings: com.dragonking.android.settings.GraphicsSettingsState
+) {
+    val progressionState by gameViewModel.progressionState.collectAsState()
+    CharactersPage(
+        progression = progressionState,
+        onEquipCharacter = { gameViewModel.equipCharacter(it) },
+        onClose = { gameViewModel.closeCharacters() },
+        onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
+        onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
+        onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
+        graphicsSettings = graphicsSettings
+    )
+}
+
+@Composable
+private fun EventsRoute(gameViewModel: GameViewModel) {
+    val progressionState by gameViewModel.progressionState.collectAsState()
+    EventsPage(
+        progression = progressionState,
+        dailyMissions = gameViewModel.dailyMissionsForState(progressionState),
+        dailyLoginState = gameViewModel.dailyLoginForState(progressionState),
+        onClaimDailyLogin = { gameViewModel.claimDailyLoginReward() },
+        onClaimDailyMission = { gameViewModel.claimDailyMission(it) },
+        onClose = { gameViewModel.closeEvents() }
+    )
+}
+
+@Composable
+private fun MailRoute(gameViewModel: GameViewModel) {
+    val progressionState by gameViewModel.progressionState.collectAsState()
+    MailPage(
+        mails = gameViewModel.mailsForState(progressionState),
+        onMarkRead = { gameViewModel.markMailRead(it) },
+        onClaimMail = { gameViewModel.claimMailReward(it) },
+        onClaimAllMails = { gameViewModel.claimAllMailRewards() },
+        onDeleteMail = { gameViewModel.deleteMail(it) },
+        onClose = { gameViewModel.closeMail() }
+    )
+}
+
+@Composable
+private fun CampaignLevelSelectRoute(gameViewModel: GameViewModel) {
+    val unlockedLevelIds by gameViewModel.unlockedLevelIds.collectAsState()
+    val selectedLevelId by gameViewModel.selectedLevelId.collectAsState()
+    val bestStarsByLevel by gameViewModel.bestStarsByLevel.collectAsState()
+    ModeSelectionPage(
+        levels = LevelRegistry.all,
+        unlockedLevelIds = unlockedLevelIds,
+        selectedLevelId = selectedLevelId,
+        bestStarsByLevel = bestStarsByLevel,
+        onSelectLevel = { gameViewModel.selectLevel(it) },
+        onClose = { gameViewModel.closeCampaignLevelSelection() }
+    )
+}
+
+@Composable
+private fun PlayingRoute(
+    gameViewModel: GameViewModel,
+    controlsSettings: com.dragonking.android.settings.ControlsSettingsState,
+    settingsOpen: Boolean,
+    hudEditorOpen: Boolean
+) {
+    val soundEnabled by gameViewModel.soundEnabled.collectAsState()
+    val nextLevelNotice by gameViewModel.nextLevelNotice.collectAsState()
+
+    PlayingHudAndBannerLayer(
+        gameViewModel = gameViewModel,
+        pauseTransform = controlsSettings.hudLayout.pauseButton
+    )
+    PlayingTouchControlsLayer(
+        gameViewModel = gameViewModel,
+        controlsSettings = controlsSettings,
+        blockedByModal = settingsOpen || hudEditorOpen
+    )
+    PlayingStateOverlaysLayer(
+        gameViewModel = gameViewModel,
+        soundEnabled = soundEnabled,
+        settingsOpen = settingsOpen,
+        hudEditorOpen = hudEditorOpen,
+        nextLevelNotice = nextLevelNotice
+    )
+}
+
+@Composable
+private fun SettingsOverlayRoute(
+    gameViewModel: GameViewModel,
+    settings: com.dragonking.android.settings.GameSettings,
+    onSelectBackupFolder: () -> Unit,
+    onExportBackupZip: () -> Unit,
+    onImportBackupZip: () -> Unit
+) {
+    val activeSettingsCategory by gameViewModel.activeSettingsCategory.collectAsState()
+    val deviceCapabilities by gameViewModel.deviceCapabilities.collectAsState()
+    val performanceTelemetry by gameViewModel.performanceTelemetry.collectAsState()
+    val benchmarkRunning by gameViewModel.benchmarkRunning.collectAsState()
+    val benchmarkProgress by gameViewModel.benchmarkProgress.collectAsState()
+    val guestAccount by gameViewModel.guestAccount.collectAsState()
+    val backupState by gameViewModel.backupUiState.collectAsState()
+    SettingsWindowOverlay(
+        settings = settings,
+        activeCategory = activeSettingsCategory,
+        onSelectCategory = { gameViewModel.selectSettingsCategory(it) },
+        onClose = { gameViewModel.closeSettings() },
+        onOpenHudEditor = { gameViewModel.openHudEditor() },
+        onControlModeChange = { gameViewModel.setControlMode(it) },
+        onJoystickModeChange = { gameViewModel.setJoystickMode(it) },
+        onJumpInputModeChange = { gameViewModel.setJumpInputMode(it) },
+        onViewDistanceChange = { gameViewModel.setViewDistance(it) },
+        onControlOpacityChange = { gameViewModel.setControlOpacity(it) },
+        onResetControls = { gameViewModel.resetControls() },
+        onGraphicsQualityChange = { gameViewModel.setGraphicsQuality(it) },
+        onTargetFpsChange = { gameViewModel.setTargetFps(it) },
+        onShadowsEnabledChange = { gameViewModel.setShadowsEnabled(it) },
+        onMasterSoundChange = { gameViewModel.setMasterSoundEnabled(it) },
+        onMasterVolumeChange = { gameViewModel.setMasterVolume(it) },
+        onSoundChannelToggle = { ch, en -> gameViewModel.setSoundChannelEnabled(ch, en) },
+        onSoundChannelVolume = { ch, vol -> gameViewModel.setSoundChannelVolume(ch, vol) },
+        onMasterVibrationChange = { gameViewModel.setMasterVibrationEnabled(it) },
+        onVibrationIntensityChange = { gameViewModel.setVibrationIntensity(it) },
+        onVibrationEventToggle = { ev, en -> gameViewModel.setVibrationEventEnabled(ev, en) },
+        onMasterNotificationsChange = { gameViewModel.setMasterNotificationsEnabled(it) },
+        onNotificationTypeToggle = { t, en -> gameViewModel.setNotificationTypeEnabled(t, en) },
+        deviceCapabilities = deviceCapabilities,
+        performanceTelemetry = performanceTelemetry,
+        benchmarkRunning = benchmarkRunning,
+        benchmarkProgress = benchmarkProgress,
+        onEvaluateCompatibility = { gameViewModel.evaluateCompatibility(it) },
+        onApplyGraphicsSettings = { gameViewModel.applyGraphicsSettings(it) },
+        onResetGraphicsToDefault = { gameViewModel.resetGraphicsToDefault() },
+        onApplyRecommendedGraphics = { gameViewModel.applyRecommendedGraphics() },
+        onRunGraphicsBenchmark = { gameViewModel.runGraphicsBenchmark() },
+        playerAccount = guestAccount,
+        backupState = backupState,
+        onSaveUsername = { gameViewModel.saveLocalUsername(it) },
+        onSelectBackupFolder = onSelectBackupFolder,
+        onSyncBackupFolderNow = { gameViewModel.syncBackupFolderNow() },
+        onToggleAutoSyncFolder = { gameViewModel.setAutoSyncEnabled(it) },
+        onExportBackupZip = onExportBackupZip,
+        onImportBackupZip = onImportBackupZip,
+        onConfirmZipRestore = { gameViewModel.confirmRestoreFromZip() },
+        onDismissZipRestore = { gameViewModel.dismissZipRestorePreview() },
+        onConfirmFolderRestore = { gameViewModel.confirmRestoreFromFolder() },
+        onConfirmLinkFolderWithoutOverwrite = { gameViewModel.confirmLinkFolderWithoutOverwrite() },
+        onDismissFolderRestore = { gameViewModel.dismissFolderBackupDecision() },
+        onClearBackupFeedback = { gameViewModel.clearBackupFeedback() }
+    )
 }
 
 @Composable
@@ -918,42 +841,82 @@ private fun StageCanvasLayer(
     frameTickState: LongState,
     cosmeticAuraId: String?
 ) {
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("game_canvas")
-    ) {
-        // Deferred state read inside Canvas draw scope: skips Compose recomposition every frame!
-        @Suppress("UNUSED_VARIABLE")
-        val tick = frameTickState.longValue
-        val w = size.width.toInt().coerceAtLeast(1)
-        val h = size.height.toInt().coerceAtLeast(1)
-        drawIntoCanvas { canvas ->
-            if (screenMode == GameScreenMode.HOME ||
-                screenMode == GameScreenMode.PROFILE ||
-                screenMode == GameScreenMode.CHARACTERS
-            ) {
-                val stageCenterXRatio = when (screenMode) {
-                    GameScreenMode.PROFILE -> 0.345f
-                    GameScreenMode.CHARACTERS -> 0.44f
-                    else -> 0.5f
+    val isLobbyMode = screenMode == GameScreenMode.HOME ||
+        screenMode == GameScreenMode.PROFILE ||
+        screenMode == GameScreenMode.CHARACTERS
+    val stageCenterXRatio = when (screenMode) {
+        GameScreenMode.PROFILE -> 0.345f
+        GameScreenMode.CHARACTERS -> 0.44f
+        else -> 0.5f
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 1. World / Lobby stage background rendered by PixelRenderer (no Red Dragon drawn here)
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("game_canvas")
+        ) {
+            // Deferred state read inside Canvas draw scope: skips Compose recomposition every frame!
+            @Suppress("UNUSED_VARIABLE")
+            val tick = frameTickState.longValue
+            val w = size.width.toInt().coerceAtLeast(1)
+            val h = size.height.toInt().coerceAtLeast(1)
+            drawIntoCanvas { canvas ->
+                if (isLobbyMode) {
+                    gameViewModel.renderer.renderLobbyStageOnly(
+                        engine = gameViewModel.engine,
+                        targetCanvas = canvas.nativeCanvas,
+                        targetWidth = w,
+                        targetHeight = h,
+                        stageCenterXRatio = stageCenterXRatio,
+                        cosmeticAuraId = cosmeticAuraId
+                    )
+                } else {
+                    gameViewModel.renderer.renderWorldBackground(
+                        engine = gameViewModel.engine,
+                        targetCanvas = canvas.nativeCanvas,
+                        targetWidth = w,
+                        targetHeight = h
+                    )
                 }
-                gameViewModel.renderer.renderLobby(
-                    engine = gameViewModel.engine,
-                    targetCanvas = canvas.nativeCanvas,
-                    targetWidth = w,
-                    targetHeight = h,
-                    dragonYawRad = gameViewModel.lobbyDragonYaw,
-                    stageCenterXRatio = stageCenterXRatio,
-                    cosmeticAuraId = cosmeticAuraId
-                )
-            } else {
-                gameViewModel.renderer.render(
-                    engine = gameViewModel.engine,
-                    targetCanvas = canvas.nativeCanvas,
-                    targetWidth = w,
-                    targetHeight = h
-                )
+            }
+        }
+
+        // 2. Pure native Android OpenGL ES 2.0 3D Red Dragon character (independent of PixelRenderer)
+        RedDragonNative3DStageView(
+            isLobbyMode = isLobbyMode,
+            stageCenterXRatio = stageCenterXRatio,
+            dragonYawRad = gameViewModel.lobbyDragonYaw,
+            cosmeticAuraId = cosmeticAuraId,
+            engine = gameViewModel.engine,
+            viewDistance = gameViewModel.renderer.viewDistance,
+            graphicsSettings = gameViewModel.renderer.graphicsSettings,
+            dynamicResolutionScale = gameViewModel.renderer.dynamicResolutionScale,
+            frameTickState = frameTickState,
+            dragonYawProvider = { gameViewModel.lobbyDragonYaw },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 3. Gameplay foreground overlays (front gate jambs, water basins, fire particles, weather)
+        if (!isLobbyMode) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("game_foreground_canvas")
+            ) {
+                @Suppress("UNUSED_VARIABLE")
+                val tick = frameTickState.longValue
+                val w = size.width.toInt().coerceAtLeast(1)
+                val h = size.height.toInt().coerceAtLeast(1)
+                drawIntoCanvas { canvas ->
+                    gameViewModel.renderer.renderWorldForeground(
+                        engine = gameViewModel.engine,
+                        targetCanvas = canvas.nativeCanvas,
+                        targetWidth = w,
+                        targetHeight = h
+                    )
+                }
             }
         }
     }
@@ -962,12 +925,10 @@ private fun StageCanvasLayer(
 @Composable
 private fun InventoryPageWrapper(
     frameTickState: LongState,
-    progression: com.dragonking.android.progression.PlayerProgressionState,
     gameViewModel: GameViewModel,
     graphicsSettings: com.dragonking.android.settings.GraphicsSettingsState
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val tickRead = frameTickState.longValue
+    val progression by gameViewModel.progressionState.collectAsState()
     InventoryPage(
         progression = progression,
         dragonModel = gameViewModel.engine.dragonModel,
@@ -979,7 +940,10 @@ private fun InventoryPageWrapper(
         onDragonDragStart = { gameViewModel.startLobbyDragonDrag() },
         onDragonDrag = { deltaYawRad -> gameViewModel.rotateLobbyDragon(deltaYawRad) },
         onDragonDragEnd = { gameViewModel.endLobbyDragonDrag() },
-        graphicsSettings = graphicsSettings
+        graphicsSettings = graphicsSettings,
+        frameTickState = frameTickState,
+        dragonYawProvider = { gameViewModel.lobbyDragonYaw },
+        animTimeProvider = { gameViewModel.engine.animTime }
     )
 }
 
@@ -987,15 +951,7 @@ private fun InventoryPageWrapper(
 private fun PlayingBackHandler(gameViewModel: GameViewModel) {
     BackHandler {
         when {
-            gameViewModel.leaveMatchDialogVisible.value -> gameViewModel.cancelLeaveMatchConfirmation()
-            gameViewModel.voiceTeamAudioPanelOpen.value -> gameViewModel.closeTeamAudioPanel()
-            gameViewModel.spectatorReportDialogOpen.value -> gameViewModel.dismissSpectatorReportDialog()
-            gameViewModel.roundResult.value != null -> Unit
-            gameViewModel.engine.levelCleared || (gameViewModel.engine.isDead && !gameViewModel.isSpectating.value) -> {
-                if (!gameViewModel.isMultiplayerMatchActive.value) {
-                    gameViewModel.goHome()
-                }
-            }
+            gameViewModel.engine.levelCleared || gameViewModel.engine.isDead -> gameViewModel.goHome()
             gameViewModel.isPaused.value -> gameViewModel.resumeGame()
             else -> gameViewModel.togglePause()
         }
@@ -1003,80 +959,11 @@ private fun PlayingBackHandler(gameViewModel: GameViewModel) {
 }
 
 @Composable
-private fun PlayingSpectatorLayer(gameViewModel: GameViewModel) {
-    val isSpectating by gameViewModel.isSpectating.collectAsState()
-    val roundResult by gameViewModel.roundResult.collectAsState()
-    val hud by gameViewModel.hudState.collectAsState()
-    if (!isSpectating || roundResult != null || hud.levelCleared) return
-
-    val spectatingTargetUserId by gameViewModel.spectatingTargetUserId.collectAsState()
-    val matchLifecycleState by gameViewModel.matchLifecycleState.collectAsState()
-    val spectatorFeedbackMessage by gameViewModel.spectatorFeedbackMessage.collectAsState()
-    val spectatorLikeBusy by gameViewModel.spectatorLikeBusy.collectAsState()
-    val likedIds by gameViewModel.likedInCurrentMatchUserIds.collectAsState()
-    val reportedIds by gameViewModel.reportedInCurrentMatchUserIds.collectAsState()
-
-    val observedPlayer = remember(matchLifecycleState, spectatingTargetUserId) {
-        val snap = matchLifecycleState
-        if (snap == null) {
-            null
-        } else {
-            val targetId = spectatingTargetUserId
-            (targetId?.let { snap.participantById(it) }?.takeIf { it.isEligibleSpectateTarget }
-                ?: snap.activeAliveSurvivors().firstOrNull())
-        }
-    }
-    val canSwitchTarget = remember(matchLifecycleState) {
-        (matchLifecycleState?.activeAliveSurvivors()?.size ?: 0) > 1
-    }
-    val targetId = observedPlayer?.userId.orEmpty()
-
-    SpectatorHudAndDetailsLayer(
-        observedPlayer = observedPlayer,
-        canSwitchTarget = canSwitchTarget,
-        likedAlready = targetId.isNotBlank() && targetId in likedIds,
-        reportedAlready = targetId.isNotBlank() && targetId in reportedIds,
-        likeBusy = spectatorLikeBusy,
-        feedbackMessage = spectatorFeedbackMessage,
-        onPrevTarget = { gameViewModel.switchSpectatorTarget(-1) },
-        onNextTarget = { gameViewModel.switchSpectatorTarget(1) },
-        onLikeTarget = { gameViewModel.likeSpectatedPlayer() },
-        onOpenReport = { gameViewModel.openSpectatorReportDialog() }
-    )
-}
-
-@Composable
 private fun PlayingHudAndBannerLayer(
     gameViewModel: GameViewModel,
-    pauseTransform: HudElementTransform,
-    onToggleVoiceMic: () -> Unit
+    pauseTransform: HudElementTransform
 ) {
     val hud by gameViewModel.hudState.collectAsState()
-    val networkState by gameViewModel.networkState.collectAsState()
-    val disconnectProtectionActive by gameViewModel.disconnectProtectionActive.collectAsState()
-    val autoReconnectBusy by gameViewModel.autoReconnectBusy.collectAsState()
-    val isSpectating by gameViewModel.isSpectating.collectAsState()
-    val roundResult by gameViewModel.roundResult.collectAsState()
-    val isMultiplayer by gameViewModel.isMultiplayerMatchActive.collectAsState()
-    val teamMode by gameViewModel.teamMode.collectAsState()
-    val teamState by gameViewModel.teamState.collectAsState()
-    val coopCampaignState by gameViewModel.coopCampaignState.collectAsState()
-    val authSessionState by gameViewModel.authSessionState.collectAsState()
-    val voicePreferredMicEnabled by gameViewModel.voicePreferredMicEnabled.collectAsState()
-    val voiceConnectionStatus by gameViewModel.voiceConnectionStatus.collectAsState()
-    val voiceSpeakingUserIds by gameViewModel.voiceSpeakingUserIds.collectAsState()
-    val voiceTeamAudioPanelOpen by gameViewModel.voiceTeamAudioPanelOpen.collectAsState()
-    val afkWarningActive by gameViewModel.afkWarningActive.collectAsState()
-    val afkCountdownSeconds by gameViewModel.afkCountdownSeconds.collectAsState()
-    val showVoiceHudControls = remember(isMultiplayer, teamMode, teamState, coopCampaignState, roundResult, hud.levelCleared) {
-        isMultiplayer &&
-            roundResult == null &&
-            !hud.levelCleared &&
-            gameViewModel.isTeamVoiceEligibleForCurrentMode()
-    }
-    val localVoiceId = authSessionState.userId.ifBlank { "local_player" }
-    val localSpeaking = localVoiceId in voiceSpeakingUserIds
-    val teammateSpeaking = voiceSpeakingUserIds.any { it != localVoiceId }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -1086,73 +973,16 @@ private fun PlayingHudAndBannerLayer(
     ) {
         TopHudBar(
             hud = hud,
-            networkState = networkState,
             pauseTransform = pauseTransform,
             pauseAreaWidth = maxWidth,
             pauseAreaHeight = maxHeight,
             onPauseClick = {
-                if ((!hud.isDead || isSpectating) && !hud.levelCleared && roundResult == null) {
+                if (!hud.isDead && !hud.levelCleared) {
                     gameViewModel.togglePause()
                 }
             },
-            showVoiceHudControls = showVoiceHudControls,
-            voiceMicEnabled = voicePreferredMicEnabled,
-            voiceConnectionStatus = voiceConnectionStatus,
-            voiceLocalSpeaking = localSpeaking,
-            voiceTeammateSpeaking = teammateSpeaking,
-            voiceTeamAudioPanelOpen = voiceTeamAudioPanelOpen,
-            onToggleVoiceMic = onToggleVoiceMic,
-            onToggleTeamAudioPanel = { gameViewModel.toggleTeamAudioPanel() },
             modifier = Modifier.align(Alignment.TopCenter)
         )
-
-        if (afkWarningActive && !hud.levelCleared && roundResult == null) {
-            AfkWarningHudBanner(
-                remainingSeconds = afkCountdownSeconds,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 82.dp)
-            )
-        }
-
-        if ((autoReconnectBusy || disconnectProtectionActive) && !hud.levelCleared) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 46.dp)
-                    .dragonGlassPanel(
-                        cornerRadius = 0.dp,
-                        topColor = Color(0xEB2A140B),
-                        bottomColor = Color(0xEB180B06),
-                        borderColor = DragonAmber,
-                        borderWidth = 1.dp
-                    )
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                    .testTag("multiplayer_reconnect_status_banner"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .background(if (autoReconnectBusy) DragonGold else DragonAmber)
-                )
-                Text(
-                    text = if (autoReconnectBusy) {
-                        stringResource(R.string.multiplayer_reconnecting_banner)
-                    } else {
-                        stringResource(R.string.multiplayer_disconnect_protected_banner)
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.8.sp
-                    ),
-                    color = DragonGold
-                )
-            }
-        }
 
         if (hud.checkpointActivatedRecently && !hud.isDead && !hud.levelCleared) {
             Row(
@@ -1499,10 +1329,6 @@ private fun PlayingTouchControlsLayer(
     blockedByModal: Boolean
 ) {
     val isPaused by gameViewModel.isPaused.collectAsState()
-    val leaveMatchDialogVisible by gameViewModel.leaveMatchDialogVisible.collectAsState()
-    val voiceTeamAudioPanelOpen by gameViewModel.voiceTeamAudioPanelOpen.collectAsState()
-    val isSpectating by gameViewModel.isSpectating.collectAsState()
-    val roundResult by gameViewModel.roundResult.collectAsState()
     val runEnded by remember(gameViewModel) {
         gameViewModel.hudState
             .map { it.isDead || it.levelCleared }
@@ -1519,25 +1345,23 @@ private fun PlayingTouchControlsLayer(
     val onFire = remember(gameViewModel) { gameViewModel.inputController::setTouchFire }
     val onAbility = remember(gameViewModel) { gameViewModel.inputController::setTouchAbility }
 
-    if (!isSpectating && roundResult == null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 24.dp, vertical = 16.dp)
-        ) {
-            GameTouchControls(
-                onLeftChanged = onLeft,
-                onRightChanged = onRight,
-                onJumpChanged = onJump,
-                onFireChanged = onFire,
-                controlsSettings = controlsSettings,
-                enabled = !isPaused && !leaveMatchDialogVisible && !voiceTeamAudioPanelOpen && !isSpectating && roundResult == null && !runEnded && !blockedByModal,
-                abilitySlots = abilitySlots,
-                onAbilityChanged = onAbility,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
-        }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 24.dp, vertical = 16.dp)
+    ) {
+        GameTouchControls(
+            onLeftChanged = onLeft,
+            onRightChanged = onRight,
+            onJumpChanged = onJump,
+            onFireChanged = onFire,
+            controlsSettings = controlsSettings,
+            enabled = !isPaused && !runEnded && !blockedByModal,
+            abilitySlots = abilitySlots,
+            onAbilityChanged = onAbility,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 }
 
@@ -1547,32 +1371,12 @@ private fun PlayingStateOverlaysLayer(
     soundEnabled: Boolean,
     settingsOpen: Boolean,
     hudEditorOpen: Boolean,
-    nextLevelNotice: Boolean,
-    onToggleVoiceMic: () -> Unit
+    nextLevelNotice: Boolean
 ) {
     val isPaused by gameViewModel.isPaused.collectAsState()
     val hud by gameViewModel.hudState.collectAsState()
-    val isMultiplayer by gameViewModel.isMultiplayerMatchActive.collectAsState()
-    val leaveDialogVisible by gameViewModel.leaveMatchDialogVisible.collectAsState()
-    val leaveBusy by gameViewModel.leaveMatchBusy.collectAsState()
-    val isSpectating by gameViewModel.isSpectating.collectAsState()
-    val spectatingTargetUserId by gameViewModel.spectatingTargetUserId.collectAsState()
-    val matchLifecycleState by gameViewModel.matchLifecycleState.collectAsState()
-    val roundResult by gameViewModel.roundResult.collectAsState()
-    val spectatorReportDialogOpen by gameViewModel.spectatorReportDialogOpen.collectAsState()
-    val spectatorReportBusy by gameViewModel.spectatorReportBusy.collectAsState()
-    val spectatorFeedbackMessage by gameViewModel.spectatorFeedbackMessage.collectAsState()
-    val voiceTeamAudioPanelOpen by gameViewModel.voiceTeamAudioPanelOpen.collectAsState()
-    val voicePreferredMicEnabled by gameViewModel.voicePreferredMicEnabled.collectAsState()
-    val voiceRoomSnapshot by gameViewModel.voiceRoomSnapshot.collectAsState()
-    val voiceConnectionStatus by gameViewModel.voiceConnectionStatus.collectAsState()
-    val voiceAudioRoute by gameViewModel.voiceAudioRoute.collectAsState()
-    val voiceSpeakingUserIds by gameViewModel.voiceSpeakingUserIds.collectAsState()
-    val voicePermissionFeedback by gameViewModel.voicePermissionFeedback.collectAsState()
-    val voiceErrorMessage by gameViewModel.voiceErrorMessage.collectAsState()
-    val authSessionState by gameViewModel.authSessionState.collectAsState()
 
-    if (isPaused && (!hud.isDead || isSpectating) && !hud.levelCleared && roundResult == null && !settingsOpen && !hudEditorOpen) {
+    if (isPaused && !hud.isDead && !hud.levelCleared && !settingsOpen && !hudEditorOpen) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1593,53 +1397,13 @@ private fun PlayingStateOverlaysLayer(
             )
             PauseMenuOverlay(
                 soundEnabled = soundEnabled,
-                isMultiplayer = isMultiplayer,
                 onResume = { gameViewModel.resumeGame() },
                 onRestart = { gameViewModel.resetLevel() },
                 onToggleSound = { gameViewModel.toggleSound() },
                 onOpenSettings = { gameViewModel.openSettings() },
-                onHome = { gameViewModel.goHome() },
-                onLeaveMatch = { gameViewModel.requestLeaveMatchConfirmation() }
+                onHome = { gameViewModel.goHome() }
             )
         }
-    }
-
-    if (isMultiplayer && voiceTeamAudioPanelOpen && !hud.levelCleared && roundResult == null && !settingsOpen && !hudEditorOpen) {
-        TeamAudioControlPanel(
-            currentUserId = authSessionState.userId,
-            voiceRoom = voiceRoomSnapshot,
-            localMicEnabled = voicePreferredMicEnabled,
-            connectionStatus = voiceConnectionStatus,
-            audioRoute = voiceAudioRoute,
-            activeSpeakingUserIds = voiceSpeakingUserIds,
-            feedbackMessage = voicePermissionFeedback ?: voiceErrorMessage,
-            onToggleOwnMic = onToggleVoiceMic,
-            onTogglePeerMute = { gameViewModel.toggleVoicePeerPairwiseMute(it) },
-            onSelectAudioRoute = { gameViewModel.setVoiceAudioRoute(it) },
-            onClose = { gameViewModel.closeTeamAudioPanel() }
-        )
-    }
-
-    if (isSpectating && spectatorReportDialogOpen && roundResult == null && !settingsOpen && !hudEditorOpen) {
-        val targetName = spectatingTargetUserId
-            ?.let { matchLifecycleState?.participantById(it)?.username }
-            ?.takeIf { it.isNotBlank() }
-            ?: stringResource(R.string.player_profile_fallback)
-        SpectatorReportDialog(
-            targetUsername = targetName,
-            busy = spectatorReportBusy,
-            errorMessage = spectatorFeedbackMessage,
-            onSubmit = { reason, details -> gameViewModel.submitSpectatorReport(reason, details) },
-            onCancel = { gameViewModel.dismissSpectatorReportDialog() }
-        )
-    }
-
-    if (leaveDialogVisible && !settingsOpen && !hudEditorOpen) {
-        LeaveMatchConfirmationDialog(
-            busy = leaveBusy,
-            onConfirm = { gameViewModel.confirmLeaveMultiplayerMatch() },
-            onCancel = { gameViewModel.cancelLeaveMatchConfirmation() }
-        )
     }
 
     if (hud.levelCleared) {
@@ -1669,12 +1433,7 @@ private fun PlayingStateOverlaysLayer(
                 onNext = { gameViewModel.playNextLevel() }
             )
         }
-    } else if (isMultiplayer && roundResult != null) {
-        RoundEndedOverlay(
-            roundResult = roundResult!!,
-            onReturnLobby = { gameViewModel.returnToLobbyFromEndedRound() }
-        )
-    } else if (hud.isDead && !isMultiplayer && !isSpectating) {
+    } else if (hud.isDead) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1872,19 +1631,10 @@ private fun GraphicsNoticeBanner(
 @Composable
 internal fun TopHudBar(
     hud: HudSnapshot,
-    networkState: NetworkStateSnapshot = NetworkStateSnapshot(),
     pauseTransform: HudElementTransform,
     pauseAreaWidth: androidx.compose.ui.unit.Dp,
     pauseAreaHeight: androidx.compose.ui.unit.Dp,
     onPauseClick: () -> Unit,
-    showVoiceHudControls: Boolean = false,
-    voiceMicEnabled: Boolean = false,
-    voiceConnectionStatus: com.dragonking.android.backend.VoiceConnectionStatus = com.dragonking.android.backend.VoiceConnectionStatus.DISCONNECTED,
-    voiceLocalSpeaking: Boolean = false,
-    voiceTeammateSpeaking: Boolean = false,
-    voiceTeamAudioPanelOpen: Boolean = false,
-    onToggleVoiceMic: () -> Unit = {},
-    onToggleTeamAudioPanel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val clampedPause = pauseTransform.clamped()
@@ -1896,7 +1646,7 @@ internal fun TopHudBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top
     ) {
-        // Top-Left Group: Pause button + Life Hearts capsule + Live Ping Indicator + Team Voice HUD buttons
+        // Top-Left Group: Pause button + Life Hearts capsule
         Row(
             modifier = Modifier.weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
@@ -1964,20 +1714,6 @@ internal fun TopHudBar(
                             .semantics { contentDescription = heartDesc }
                     )
                 }
-            }
-
-            LivePingIndicator(networkState = networkState)
-
-            if (showVoiceHudControls) {
-                GameplayVoiceHudButtons(
-                    micEnabled = voiceMicEnabled,
-                    connectionStatus = voiceConnectionStatus,
-                    isSpeaking = voiceLocalSpeaking,
-                    anyTeammateSpeaking = voiceTeammateSpeaking,
-                    teamAudioPanelOpen = voiceTeamAudioPanelOpen,
-                    onToggleOwnMic = onToggleVoiceMic,
-                    onToggleTeamAudioPanel = onToggleTeamAudioPanel
-                )
             }
         }
 
@@ -2049,13 +1785,11 @@ internal fun TopHudBar(
 @Composable
 internal fun PauseMenuOverlay(
     soundEnabled: Boolean,
-    isMultiplayer: Boolean = false,
     onResume: () -> Unit,
     onRestart: () -> Unit,
     onToggleSound: () -> Unit,
     onOpenSettings: () -> Unit,
     onHome: () -> Unit,
-    onLeaveMatch: () -> Unit = onHome,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -2084,19 +1818,6 @@ internal fun PauseMenuOverlay(
             ),
             color = DragonGold
         )
-        if (isMultiplayer) {
-            Text(
-                text = stringResource(R.string.multiplayer_pause_running_notice),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 9.5.sp,
-                    letterSpacing = 0.6.sp
-                ),
-                color = DragonAmber,
-                modifier = Modifier.testTag("multiplayer_pause_running_notice")
-            )
-        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2118,18 +1839,16 @@ internal fun PauseMenuOverlay(
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (!isMultiplayer) {
-            DragonTacticalButton(
-                label = stringResource(R.string.action_restart),
-                icon = PixelHudIconKind.RESET,
-                iconTint = UiTextPrimary,
-                fontSize = 13.sp,
-                cornerRadius = 0.dp,
-                tag = "restart_button",
-                onClick = onRestart,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        DragonTacticalButton(
+            label = stringResource(R.string.action_restart),
+            icon = PixelHudIconKind.RESET,
+            iconTint = UiTextPrimary,
+            fontSize = 13.sp,
+            cornerRadius = 0.dp,
+            tag = "restart_button",
+            onClick = onRestart,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         DragonTacticalButton(
             label = if (soundEnabled) stringResource(R.string.sound_on) else stringResource(R.string.sound_off),
@@ -2156,104 +1875,16 @@ internal fun PauseMenuOverlay(
         )
 
         DragonTacticalButton(
-            label = if (isMultiplayer) stringResource(R.string.action_leave_match) else stringResource(R.string.action_home),
-            icon = if (isMultiplayer) PixelHudIconKind.LOGOUT else PixelHudIconKind.HOME,
-            iconTint = if (isMultiplayer) DragonCrimson else DragonGold,
-            borderColor = if (isMultiplayer) DragonCrimson.copy(alpha = 0.7f) else UiBorderSubtle,
+            label = stringResource(R.string.action_home),
+            icon = PixelHudIconKind.HOME,
+            iconTint = DragonGold,
+            borderColor = UiBorderSubtle,
             fontSize = 13.sp,
             cornerRadius = 0.dp,
             tag = "pause_home_button",
-            onClick = if (isMultiplayer) onLeaveMatch else onHome,
+            onClick = onHome,
             modifier = Modifier.fillMaxWidth()
         )
-    }
-}
-
-@Composable
-internal fun LeaveMatchConfirmationDialog(
-    busy: Boolean,
-    onConfirm: () -> Unit,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xB805070B))
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent()
-                        }
-                    }
-                }
-        )
-        Column(
-            modifier = Modifier
-                .width(304.dp)
-                .dragonGlassPanel(
-                    cornerRadius = 0.dp,
-                    topColor = Color(0xF5251218),
-                    bottomColor = Color(0xF514090D),
-                    borderColor = DragonCrimson,
-                    borderWidth = 1.2.dp
-                )
-                .padding(horizontal = 20.dp, vertical = 18.dp)
-                .testTag("leave_match_confirm_dialog"),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.leave_match_confirm_title),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    letterSpacing = 1.2.sp
-                ),
-                color = UiCrimsonLight
-            )
-            Text(
-                text = stringResource(R.string.leave_match_confirm_body),
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontSize = 12.sp
-                ),
-                color = UiTextSecondary
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DragonTacticalButton(
-                    label = stringResource(R.string.leave_match_cancel_action),
-                    icon = PixelHudIconKind.CLOSE_X,
-                    iconTint = UiTextPrimary,
-                    fontSize = 12.5.sp,
-                    cornerRadius = 0.dp,
-                    tag = "leave_match_cancel_button",
-                    onClick = { if (!busy) onCancel() },
-                    modifier = Modifier.weight(1f)
-                )
-                DragonTacticalButton(
-                    label = stringResource(R.string.leave_match_confirm_action),
-                    icon = PixelHudIconKind.LOGOUT,
-                    iconTint = UiCrimsonLight,
-                    borderColor = DragonCrimson,
-                    fontSize = 12.5.sp,
-                    cornerRadius = 0.dp,
-                    tag = "leave_match_confirm_button",
-                    onClick = { if (!busy) onConfirm() },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
     }
 }
 

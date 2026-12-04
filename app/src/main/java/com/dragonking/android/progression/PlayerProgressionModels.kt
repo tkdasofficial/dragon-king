@@ -256,7 +256,13 @@ data class PlayerProgressionState(
     val readMailIds: Set<String> = emptySet(),
     val claimedMailIds: Set<String> = emptySet(),
     val deletedMailIds: Set<String> = emptySet(),
-    val seenEventsTabToday: Boolean = false
+    val seenEventsTabToday: Boolean = false,
+    val royalePityCount: Int = 0,
+    val dragonPassXp: Int = 0,
+    val dragonPassCurrentTier: Int = 1,
+    val dragonPassHasPremium: Boolean = false,
+    val dragonPassClaimedKeys: Set<String> = emptySet(),
+    val claimedAchievementIds: Set<String> = emptySet()
 ) {
     fun characterLevel(characterId: String): Int =
         (characters[characterId]?.level ?: 1).coerceIn(1, 3)

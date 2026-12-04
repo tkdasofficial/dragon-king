@@ -50,7 +50,13 @@ data class PlayerProgressionEntity(
     val readMailIdsSerialized: String,
     val claimedMailIdsSerialized: String,
     val deletedMailIdsSerialized: String,
-    val seenEventsTabToday: Boolean
+    val seenEventsTabToday: Boolean,
+    val royalePityCount: Int = 0,
+    val dragonPassXp: Int = 0,
+    val dragonPassCurrentTier: Int = 1,
+    val dragonPassHasPremium: Boolean = false,
+    val passClaimedKeysSerialized: String = "",
+    val claimedAchievementIdsSerialized: String = ""
 ) {
     companion object {
         const val SINGLE_ACCOUNT_SLOT_ID = 1
@@ -88,25 +94,6 @@ data class KnownUsernameEntity(
     @PrimaryKey val normalizedUsername: String
 )
 
-@Entity(tableName = "pending_sync_ops")
-data class PendingSyncOpEntity(
-    @PrimaryKey val id: String,
-    val endpoint: String,
-    val payloadJson: String,
-    val idempotencyKey: String,
-    val createdAtEpochMillis: Long,
-    val attemptCount: Int = 0,
-    val lastAttemptEpochMillis: Long = 0L,
-    val lastError: String? = null
-)
-
-@Entity(tableName = "backend_cache")
-data class BackendCacheEntity(
-    @PrimaryKey val cacheKey: String,
-    val jsonPayload: String,
-    val updatedAtEpochMillis: Long
-)
-
 internal object LocalDbMapper {
     private const val SET_SEP = "\n"
 
@@ -135,6 +122,15 @@ internal object LocalDbMapper {
                 if (k.isNotEmpty() && v != null) k to v.coerceAtLeast(0) else null
             }
         }.toMap()
+    }
+
+    private fun mapAuthProvider(raw: String?, accountCreated: Boolean): AuthProvider {
+        val parsed = raw?.trim()?.uppercase(Locale.US)
+        return when (parsed) {
+            "LOCAL", "GUEST", "GOOGLE", "EMAIL" -> AuthProvider.LOCAL
+            "NONE" -> AuthProvider.NONE
+            else -> if (accountCreated) AuthProvider.LOCAL else AuthProvider.NONE
+        }
     }
 
     fun toEntities(
@@ -175,7 +171,13 @@ internal object LocalDbMapper {
             readMailIdsSerialized = encodeStringSet(prog.readMailIds),
             claimedMailIdsSerialized = encodeStringSet(prog.claimedMailIds),
             deletedMailIdsSerialized = encodeStringSet(prog.deletedMailIds),
-            seenEventsTabToday = prog.seenEventsTabToday
+            seenEventsTabToday = prog.seenEventsTabToday,
+            royalePityCount = prog.royalePityCount.coerceAtLeast(0),
+            dragonPassXp = prog.dragonPassXp.coerceAtLeast(0),
+            dragonPassCurrentTier = prog.dragonPassCurrentTier.coerceAtLeast(1),
+            dragonPassHasPremium = prog.dragonPassHasPremium,
+            passClaimedKeysSerialized = encodeStringSet(prog.dragonPassClaimedKeys),
+            claimedAchievementIdsSerialized = encodeStringSet(prog.claimedAchievementIds)
         )
 
         val statsEntity = PlayerProfileStatsEntity(
@@ -273,7 +275,13 @@ internal object LocalDbMapper {
                 readMailIds = decodeStringSet(progressionEntity.readMailIdsSerialized),
                 claimedMailIds = decodeStringSet(progressionEntity.claimedMailIdsSerialized),
                 deletedMailIds = decodeStringSet(progressionEntity.deletedMailIdsSerialized),
-                seenEventsTabToday = progressionEntity.seenEventsTabToday
+                seenEventsTabToday = progressionEntity.seenEventsTabToday,
+                royalePityCount = progressionEntity.royalePityCount.coerceAtLeast(0),
+                dragonPassXp = progressionEntity.dragonPassXp.coerceAtLeast(0),
+                dragonPassCurrentTier = progressionEntity.dragonPassCurrentTier.coerceAtLeast(1),
+                dragonPassHasPremium = progressionEntity.dragonPassHasPremium,
+                dragonPassClaimedKeys = decodeStringSet(progressionEntity.passClaimedKeysSerialized),
+                claimedAchievementIds = decodeStringSet(progressionEntity.claimedAchievementIdsSerialized)
             )
         }
         val normalizedProg = normalizeForDate(rawProg, todayDateKey)
@@ -296,9 +304,6 @@ internal object LocalDbMapper {
             )
         }
 
-        val provider = accountEntity?.authProvider
-            ?.let { runCatching { AuthProvider.valueOf(it) }.getOrNull() }
-            ?: AuthProvider.NONE
         val account = if (accountEntity == null) {
             LocalPlayerAccount()
         } else {
@@ -307,7 +312,7 @@ internal object LocalDbMapper {
                 username = accountEntity.username,
                 age = accountEntity.age.coerceAtLeast(0),
                 accountCreated = accountEntity.accountCreated,
-                authProvider = provider,
+                authProvider = mapAuthProvider(accountEntity.authProvider, accountEntity.accountCreated),
                 createdAtEpochMillis = accountEntity.createdAtEpochMillis.coerceAtLeast(0L)
             )
         }

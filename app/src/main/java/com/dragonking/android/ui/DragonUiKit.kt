@@ -139,6 +139,7 @@ fun GraphicsSettingsState.toUiVisualQualityProfile(): UiVisualQualityProfile {
 }
 
 val LocalGraphicsSettings = compositionLocalOf { GraphicsSettingsState() }
+val LocalUiVisualQualityProfile = compositionLocalOf { GraphicsSettingsState().toUiVisualQualityProfile() }
 
 /**
  * Sharp-edged translucent dark tactical glass surface with hairline border & top specular rim.
@@ -152,7 +153,7 @@ fun Modifier.dragonGlassPanel(
     borderWidth: Dp = 0.9.dp,
     topHighlight: Color = UiInnerHighlight
 ): Modifier {
-    val profile = LocalGraphicsSettings.current.toUiVisualQualityProfile()
+    val profile = LocalUiVisualQualityProfile.current
     val shape = if (cornerRadius > 0.dp) RoundedCornerShape(cornerRadius) else RectangleShape
     val effectiveHighlight = topHighlight.copy(
         alpha = (topHighlight.alpha * profile.specularAlphaScale).coerceIn(0.05f, 0.45f)
@@ -206,7 +207,7 @@ fun DragonGoldActionButton(
     cornerRadius: Dp = 0.dp,
     tag: String = ""
 ) {
-    val profile = LocalGraphicsSettings.current.toUiVisualQualityProfile()
+    val profile = LocalUiVisualQualityProfile.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(

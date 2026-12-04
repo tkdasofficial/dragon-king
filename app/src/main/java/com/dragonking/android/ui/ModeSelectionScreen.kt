@@ -1,18 +1,11 @@
 package com.dragonking.android.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,7 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,19 +29,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -72,395 +60,19 @@ import com.dragonking.android.R
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
 import com.dragonking.android.ui.theme.McObsidian
-import com.dragonking.android.ui.theme.McXpGreen
-import com.dragonking.android.ui.theme.UiBorderGold
 import com.dragonking.android.ui.theme.UiBorderGoldSoft
-import com.dragonking.android.ui.theme.UiBorderSubtle
-import com.dragonking.android.ui.theme.UiCrimsonLight
-import com.dragonking.android.ui.theme.UiEmeraldLight
-import com.dragonking.android.ui.theme.UiGlassBottom
-import com.dragonking.android.ui.theme.UiGlassCard
-import com.dragonking.android.ui.theme.UiGlassInset
-import com.dragonking.android.ui.theme.UiGlassTop
 import com.dragonking.android.ui.theme.UiTextPrimary
-import com.dragonking.android.ui.theme.UiTextSecondary
 import com.dragonking.android.world.GameLevel
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
-enum class RoomType(val titleRes: Int) {
-    CHALLENGE(R.string.room_challenge_title),
-    PVP(R.string.room_pvp_title)
-}
-
 /**
- * Expandable local configuration state for Challenge Room & PVP Room.
- * Prepared for future multiplayer backend integration without fake networking.
- */
-data class RoomDraftConfig(
-    val roomType: RoomType = RoomType.CHALLENGE,
-    val challengeSquadSize: String = "2 PLAYERS",
-    val challengeObjective: String = "STANDARD",
-    val pvpFormat: String = "1V1 DUEL",
-    val pvpVictoryRule: String = "FIRST TO 3",
-    val pvpHazards: String = "ENABLED"
-)
-
-/**
- * Stage 1 Redesigned Horizontal Hexagon Level Selection:
- * All hexagonal level nodes align strictly in one straight horizontal row (0f vertical offset),
- * ordered left to right with horizontal scrolling.
+ * Horizontal Hexagon Level Selection:
+ * All hexagonal level nodes align cleanly in a straight horizontal row ordered left to right.
  */
 @Suppress("UNUSED_PARAMETER")
 internal fun waveSlotForIndex(index: Int): Float = 0f
-
-@Composable
-fun ModeSelectionHubPage(
-    selectedLevelNumber: Int,
-    unlockedCount: Int,
-    totalLevels: Int,
-    teamMode: TeamMode,
-    onOpenLevelMode: () -> Unit,
-    onOpenRandomPlay: () -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    BackHandler {
-        onClose()
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("mode_selection_hub_page")
-    ) {
-        WarmYellowBlockyBackdrop(modifier = Modifier.fillMaxSize())
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            val vpH = maxHeight
-            val vpW = maxWidth
-            val cardSize = minOf(
-                ((vpH - 76.dp) * 0.84f).coerceIn(146.dp, 228.dp),
-                ((vpW - 56.dp) * 0.44f).coerceIn(146.dp, 228.dp)
-            )
-
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        DragonCloseIconButton(
-                            onClick = onClose,
-                            visualSize = 38.dp,
-                            iconSize = 14.dp,
-                            contentDesc = stringResource(R.string.mode_select_close),
-                            tag = "mode_select_close_button"
-                        )
-                        Text(
-                            text = stringResource(R.string.mode_hub_title),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                letterSpacing = 1.1.sp,
-                                shadow = null
-                            ),
-                            color = McObsidian
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .dragonGlassPanel(
-                                cornerRadius = 0.dp,
-                                topColor = UiGlassTop,
-                                bottomColor = UiGlassBottom,
-                                borderColor = UiBorderGoldSoft,
-                                borderWidth = 1.dp
-                            )
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PixelHudIcon(
-                            kind = when (teamMode) {
-                                TeamMode.SOLO -> PixelHudIconKind.TEAM_SOLO
-                                TeamMode.DUO -> PixelHudIconKind.TEAM_DUO
-                                TeamMode.SQUAD -> PixelHudIconKind.TEAM_SQUAD
-                            },
-                            tint = DragonGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = teamMode.label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = HudBodyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp,
-                                letterSpacing = 0.8.sp,
-                                shadow = null
-                            ),
-                            color = DragonGold
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(22.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ModeSelectionSquareCard(
-                            title = stringResource(R.string.mode_hub_level_mode_title),
-                            subtitle = stringResource(R.string.mode_hub_level_mode_desc),
-                            badgeText = "STAGE $selectedLevelNumber • $unlockedCount/$totalLevels",
-                            icon = PixelHudIconKind.MAP,
-                            accentColor = DragonGold,
-                            topColor = Color(0xF01C263B),
-                            bottomColor = Color(0xF00D1320),
-                            cardSize = cardSize,
-                            tag = "mode_card_level_mode",
-                            onClick = onOpenLevelMode
-                        )
-
-                        ModeSelectionSquareCard(
-                            title = stringResource(R.string.mode_hub_random_play_title),
-                            subtitle = stringResource(R.string.mode_hub_random_play_desc),
-                            badgeText = "PVP ARENA",
-                            icon = PixelHudIconKind.MODE_PVP,
-                            accentColor = UiCrimsonLight,
-                            topColor = Color(0xF02B1420),
-                            bottomColor = Color(0xF0140A10),
-                            cardSize = cardSize,
-                            tag = "mode_card_random_play",
-                            onClick = onOpenRandomPlay
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModeSelectionSquareCard(
-    title: String,
-    subtitle: String,
-    badgeText: String,
-    icon: PixelHudIconKind,
-    accentColor: Color,
-    topColor: Color,
-    bottomColor: Color,
-    cardSize: Dp,
-    tag: String,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-
-    Column(
-        modifier = Modifier
-            .size(cardSize)
-            .aspectRatio(1f)
-            .dragonGlassPanel(
-                cornerRadius = 0.dp,
-                topColor = if (pressed) topColor.copy(alpha = 0.98f) else topColor,
-                bottomColor = bottomColor,
-                borderColor = if (pressed) Color.White else accentColor,
-                borderWidth = if (pressed) 1.8.dp else 1.4.dp
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 14.dp, vertical = 14.dp)
-            .testTag(tag),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .background(accentColor.copy(alpha = 0.16f))
-                .border(0.8.dp, accentColor.copy(alpha = 0.65f))
-                .padding(horizontal = 8.dp, vertical = 3.dp)
-        ) {
-            Text(
-                text = badgeText,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp,
-                    letterSpacing = 0.7.sp,
-                    shadow = null
-                ),
-                color = accentColor,
-                maxLines = 1
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .size((cardSize * 0.34f).coerceIn(48.dp, 72.dp))
-                .background(accentColor.copy(alpha = 0.14f))
-                .border(1.dp, accentColor.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center
-        ) {
-            PixelHudIcon(
-                kind = icon,
-                tint = accentColor,
-                modifier = Modifier.size((cardSize * 0.20f).coerceIn(28.dp, 42.dp))
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = (cardSize.value * 0.082f).coerceIn(13.5f, 16.5f).sp,
-                    letterSpacing = 0.9.sp,
-                    shadow = null
-                ),
-                color = UiTextPrimary,
-                textAlign = TextAlign.Center,
-                maxLines = 1
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontSize = 10.5.sp,
-                    lineHeight = 13.5.sp,
-                    shadow = null
-                ),
-                color = UiTextSecondary,
-                textAlign = TextAlign.Center,
-                maxLines = 2
-            )
-        }
-    }
-}
-
-@Composable
-fun RandomPlayEntryPage(
-    teamMode: TeamMode,
-    teamState: com.dragonking.android.backend.PlayerTeamState = com.dragonking.android.backend.PlayerTeamState(),
-    pvpState: com.dragonking.android.backend.PvpMatchmakingStateSnapshot = com.dragonking.android.backend.PvpMatchmakingStateSnapshot(),
-    pvpBusy: Boolean = false,
-    pvpFeedback: String? = null,
-    measuredLatencyMs: Long? = null,
-    accountLevel: Int = 1,
-    accountXpProgress: Float = 0f,
-    voiceMicEnabled: Boolean = false,
-    voiceConnectionStatus: com.dragonking.android.backend.VoiceConnectionStatus = com.dragonking.android.backend.VoiceConnectionStatus.DISCONNECTED,
-    onSelectMode: (TeamMode) -> Unit = {},
-    onEnterQueue: () -> Unit = {},
-    onCancelQueue: () -> Unit = {},
-    onToggleVoiceMic: () -> Unit = {},
-    onOpenHistory: () -> Unit = {},
-    onClearFeedback: () -> Unit = {},
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    BackHandler {
-        onClose()
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("random_play_entry_page")
-    ) {
-        WarmYellowBlockyBackdrop(modifier = Modifier.fillMaxSize())
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    DragonCloseIconButton(
-                        onClick = onClose,
-                        visualSize = 38.dp,
-                        iconSize = 14.dp,
-                        contentDesc = stringResource(R.string.random_play_close),
-                        tag = "random_play_close_button"
-                    )
-                    Text(
-                        text = stringResource(R.string.random_play_title),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            letterSpacing = 1.0.sp,
-                            shadow = null
-                        ),
-                        color = McObsidian
-                    )
-                }
-
-                PvpMatchmakingHubContent(
-                    selectedTeamMode = teamMode,
-                    teamState = teamState,
-                    pvpState = pvpState,
-                    pvpBusy = pvpBusy,
-                    pvpFeedback = pvpFeedback,
-                    measuredLatencyMs = measuredLatencyMs,
-                    accountLevel = accountLevel,
-                    accountXpProgress = accountXpProgress,
-                    voiceMicEnabled = voiceMicEnabled,
-                    voiceConnectionStatus = voiceConnectionStatus,
-                    onSelectMode = onSelectMode,
-                    onEnterQueue = onEnterQueue,
-                    onCancelQueue = onCancelQueue,
-                    onToggleVoiceMic = onToggleVoiceMic,
-                    onOpenHistory = onOpenHistory,
-                    onClearFeedback = onClearFeedback
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-        }
-    }
-}
 
 @Composable
 fun ModeSelectionPage(
@@ -470,25 +82,15 @@ fun ModeSelectionPage(
     bestStarsByLevel: Map<String, Int>,
     onSelectLevel: (String) -> Unit,
     onClose: () -> Unit,
-    isTeamLeader: Boolean = true,
-    teamMode: TeamMode = TeamMode.SOLO,
-    teamSize: Int = 1,
     modifier: Modifier = Modifier
 ) {
-    var showRoomDialog by remember { mutableStateOf(false) }
-    var roomConfig by remember { mutableStateOf(RoomDraftConfig()) }
-
     BackHandler {
-        if (showRoomDialog) {
-            showRoomDialog = false
-        } else {
-            onClose()
-        }
+        onClose()
     }
 
     val selectedIndex = levels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
     val selectedLevel = levels.getOrNull(selectedIndex) ?: levels.first()
-    val selectedLevelNumber = selectedIndex + 1
+    val unlockedCount = levels.count { it.config.id in unlockedLevelIds }
 
     val subtleGlowPulse by rememberInfiniteTransition(label = "node_glow_pulse").animateFloat(
         initialValue = 0f,
@@ -505,34 +107,24 @@ fun ModeSelectionPage(
             .fillMaxSize()
             .testTag("mode_selection_page")
     ) {
-        // 1. CLEAN SUNLIT WARM GOLDEN BACKDROP
         WarmYellowBlockyBackdrop(modifier = Modifier.fillMaxSize())
 
-        // 2. DECLUTTERED LANDSCAPE LEVEL SELECTION LAYOUT
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            val vpW = maxWidth
-            val vpH = maxHeight
-            val logicalW = minOf(vpW, vpH * 2.0f)
-            val bottomBarH = (vpH * 0.135f).coerceIn(48.dp, 56.dp)
-
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Minimal Top Header: CLOSE (X) + Team Mode capacity / Leader lock indicator
                 ModeSelectTopBar(
-                    onClose = onClose,
-                    isTeamLeader = isTeamLeader,
-                    teamMode = teamMode,
-                    teamSize = teamSize
+                    unlockedCount = unlockedCount,
+                    totalCount = levels.size,
+                    onClose = onClose
                 )
 
-                // Center Content: Refined Hexagonal Level Badges & Smooth Path Lines
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -545,51 +137,11 @@ fun ModeSelectionPage(
                         selectedLevelId = selectedLevel.config.id,
                         bestStarsByLevel = bestStarsByLevel,
                         pulse = subtleGlowPulse,
-                        isLeaderSelecting = isTeamLeader,
                         onSelectLevel = onSelectLevel
                     )
                 }
 
-                // Minimal Bottom Bar: Single CREATE ROOM Action at Bottom-Right
-                ModeSelectBottomBar(
-                    barHeight = bottomBarH,
-                    logicalWidth = logicalW,
-                    onOpenCreateRoom = { showRoomDialog = true }
-                )
-            }
-        }
-
-        // 3. CREATE ROOM WINDOW POPUP
-        AnimatedVisibility(
-            visible = showRoomDialog,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x991A1407))
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { showRoomDialog = false }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                AnimatedVisibility(
-                    visible = true,
-                    enter = scaleIn(initialScale = 0.94f) + fadeIn(),
-                    exit = scaleOut(targetScale = 0.94f) + fadeOut()
-                ) {
-                    RoomCreationDialog(
-                        config = roomConfig,
-                        selectedLevelNumber = selectedLevelNumber,
-                        selectedLevelName = selectedLevel.config.name,
-                        onUpdateConfig = { roomConfig = it },
-                        onDismiss = { showRoomDialog = false }
-                    )
-                }
+                Spacer(modifier = Modifier.height(6.dp))
             }
         }
     }
@@ -597,12 +149,10 @@ fun ModeSelectionPage(
 
 @Composable
 private fun WarmYellowBlockyBackdrop(modifier: Modifier = Modifier) {
-    val profile = LocalGraphicsSettings.current.toUiVisualQualityProfile()
+    val profile = LocalUiVisualQualityProfile.current
     Canvas(modifier = modifier) {
         val w = size.width
-        val h = size.height
 
-        // Clean warm sunlit golden sky gradient without noisy grid lines
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
@@ -617,7 +167,7 @@ private fun WarmYellowBlockyBackdrop(modifier: Modifier = Modifier) {
 
         if (profile.tierRank >= 1) {
             val bloomAlpha = (0.35f + profile.bloomIntensity * 0.45f).coerceIn(0.2f, 0.82f)
-            val sunCenter = Offset(w * 0.50f, h * 0.14f)
+            val sunCenter = Offset(w * 0.50f, size.height * 0.14f)
             val sunRadius = w * 0.36f * profile.ambientGlowScale.coerceAtLeast(0.8f)
             drawCircle(
                 brush = Brush.radialGradient(
@@ -634,10 +184,9 @@ private fun WarmYellowBlockyBackdrop(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ModeSelectTopBar(
-    onClose: () -> Unit,
-    isTeamLeader: Boolean = true,
-    teamMode: TeamMode = TeamMode.SOLO,
-    teamSize: Int = 1
+    unlockedCount: Int,
+    totalCount: Int,
+    onClose: () -> Unit
 ) {
     val closeDesc = stringResource(R.string.campaign_level_select_close)
 
@@ -665,38 +214,16 @@ private fun ModeSelectTopBar(
             color = McObsidian,
             modifier = Modifier.weight(1f)
         )
-        if (!isTeamLeader) {
-            Box(
-                modifier = Modifier
-                    .background(Color(0xD93E2307), RectangleShape)
-                    .border(1.dp, Color(0xFFFFB300), RectangleShape)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                    .semantics(mergeDescendants = true) {}
-                    .testTag("campaign_leader_lock_notice")
-            ) {
-                Text(
-                    text = stringResource(R.string.coop_leader_only_level_notice),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HudBodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.5.sp,
-                        shadow = null
-                    ),
-                    color = DragonGold,
-                    maxLines = 1
-                )
-            }
-        }
         Box(
             modifier = Modifier
                 .background(Color(0xD9101829), RectangleShape)
                 .border(1.dp, UiBorderGoldSoft, RectangleShape)
                 .padding(horizontal = 8.dp, vertical = 4.dp)
                 .semantics(mergeDescendants = true) {}
-                .testTag("mode_select_team_capacity_badge")
+                .testTag("mode_select_stage_count_badge")
         ) {
             Text(
-                text = "${teamMode.label} $teamSize/${teamMode.maxCapacity}",
+                text = stringResource(R.string.campaign_stages_unlocked_format, unlockedCount, totalCount),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = HudBodyFontFamily,
                     fontWeight = FontWeight.Bold,
@@ -717,7 +244,6 @@ private fun ZigzagHexLevelPath(
     selectedLevelId: String,
     bestStarsByLevel: Map<String, Int>,
     pulse: Float,
-    isLeaderSelecting: Boolean = true,
     onSelectLevel: (String) -> Unit
 ) {
     val scrollState = rememberScrollState()
@@ -753,7 +279,6 @@ private fun ZigzagHexLevelPath(
                     .width(mapWidth)
                     .fillMaxHeight()
             ) {
-                // Refined Connecting Path Lines (clean smooth curves with subtle edge/center contrast)
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val h = size.height
                     val centerY = h * 0.49f
@@ -781,13 +306,11 @@ private fun ZigzagHexLevelPath(
                                 cubicTo(midX, from.y, midX, to.y, to.x, to.y)
                             }
 
-                            // Crisp thin dark border casing
                             drawPath(
                                 path = curvePath,
                                 color = Color(0xCC161922),
                                 style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
                             )
-                            // Clean inner golden or muted slate track
                             drawPath(
                                 path = curvePath,
                                 brush = Brush.linearGradient(
@@ -801,7 +324,6 @@ private fun ZigzagHexLevelPath(
                                 ),
                                 style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
                             )
-                            // Delicate inner highlight thread
                             drawPath(
                                 path = curvePath,
                                 color = if (segmentActive) Color(0xAAFFFBE6) else Color(0x66D6DEEB),
@@ -811,7 +333,6 @@ private fun ZigzagHexLevelPath(
                     }
                 }
 
-                // Render Existing Levels as Clean Refined Hexagonal Badges
                 val centerTopY = (stageH - hexSize) * 0.49f
                 val waveAmpDp = (stageH * 0.25f).coerceIn(32.dp, 64.dp)
 
@@ -828,7 +349,6 @@ private fun ZigzagHexLevelPath(
                         levelNumber = idx + 1,
                         isUnlocked = isUnlocked,
                         isSelected = isSelected,
-                        isLeaderSelecting = isLeaderSelecting,
                         stars = stars,
                         hexSize = hexSize,
                         pulse = pulse,
@@ -851,7 +371,6 @@ private fun CompactHexagonNode(
     levelNumber: Int,
     isUnlocked: Boolean,
     isSelected: Boolean,
-    isLeaderSelecting: Boolean = true,
     stars: Int,
     hexSize: Dp,
     pulse: Float,
@@ -878,7 +397,7 @@ private fun CompactHexagonNode(
             modifier = Modifier
                 .size(hexSize)
                 .clickable(
-                    enabled = isUnlocked && isLeaderSelecting,
+                    enabled = isUnlocked,
                     interactionSource = interactionSource,
                     indication = null,
                     onClick = onClick
@@ -903,7 +422,6 @@ private fun CompactHexagonNode(
                     }
                 }
 
-                // Soft ambient halo around selected or unlocked node (scaled by GraphicsQuality)
                 if (isSelected && isUnlocked) {
                     val glowR = radius * (1.20f + 0.14f * pulse)
                     drawCircle(
@@ -921,7 +439,6 @@ private fun CompactHexagonNode(
                     )
                 }
 
-                // Clean single hexagon fill (zero nested concentric or bottom-lip lines)
                 val hexPath = buildHexPath(cx, cy, radius)
                 val fillBrush = when {
                     !isUnlocked -> Brush.verticalGradient(
@@ -939,7 +456,6 @@ private fun CompactHexagonNode(
                 }
                 drawPath(path = hexPath, brush = fillBrush)
 
-                // Single subtle border edge
                 drawPath(
                     path = hexPath,
                     color = when {
@@ -986,7 +502,6 @@ private fun CompactHexagonNode(
             }
         }
 
-        // Clear status indicator below hexagon: earned stars (completed), SELECTED, UNLOCKED, or LOCKED
         Spacer(modifier = Modifier.height(4.dp))
         when {
             isCompleted -> {
@@ -1049,382 +564,3 @@ private fun CompactHexagonNode(
     }
 }
 
-@Composable
-private fun ModeSelectBottomBar(
-    barHeight: Dp,
-    logicalWidth: Dp,
-    onOpenCreateRoom: () -> Unit
-) {
-    val roomWidth = (logicalWidth * 0.25f).coerceIn(168.dp, 224.dp)
-    val fontSize = (logicalWidth.value * 0.0155f).coerceIn(11.5f, 13.5f).sp
-    val iconSize = (barHeight * 0.38f).coerceIn(17.dp, 21.dp)
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.Bottom
-    ) {
-        DragonGoldActionButton(
-            label = stringResource(R.string.mode_create_room),
-            icon = PixelHudIconKind.CREATE_ROOM,
-            iconSize = iconSize,
-            fontSize = fontSize,
-            letterSpacing = 0.7.sp,
-            cornerRadius = 0.dp,
-            onClick = onOpenCreateRoom,
-            tag = "create_room_button",
-            modifier = Modifier
-                .width(roomWidth)
-                .height(barHeight.coerceAtLeast(48.dp))
-        )
-    }
-}
-
-@Composable
-private fun RoomCreationDialog(
-    config: RoomDraftConfig,
-    selectedLevelNumber: Int,
-    selectedLevelName: String,
-    onUpdateConfig: (RoomDraftConfig) -> Unit,
-    onDismiss: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .widthIn(min = 380.dp, max = 500.dp)
-            .dragonGlassPanel(
-                cornerRadius = 0.dp,
-                topColor = UiGlassTop,
-                bottomColor = UiGlassBottom,
-                borderColor = UiBorderGold,
-                borderWidth = 1.dp
-            )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            )
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 18.dp)
-            .testTag("mode_room_dialog"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PixelHudIcon(
-                    kind = PixelHudIconKind.CREATE_ROOM,
-                    tint = DragonGold,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = stringResource(R.string.room_popup_title),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 14.5.sp,
-                        letterSpacing = 0.8.sp
-                    ),
-                    color = DragonGold
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .width(24.dp)
-                    .height(2.dp)
-                    .background(UiBorderGoldSoft)
-            )
-        }
-
-        // Exactly Two Room Type Options: CHALLENGE ROOM and PVP ROOM
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            RoomTypeSelectorCard(
-                title = stringResource(R.string.room_challenge_title),
-                subtitle = stringResource(R.string.room_challenge_desc),
-                icon = PixelHudIconKind.MODE_CHALLENGE,
-                selected = config.roomType == RoomType.CHALLENGE,
-                accentColor = McXpGreen,
-                tag = "room_option_challenge",
-                onClick = { onUpdateConfig(config.copy(roomType = RoomType.CHALLENGE)) },
-                modifier = Modifier.weight(1f)
-            )
-            RoomTypeSelectorCard(
-                title = stringResource(R.string.room_pvp_title),
-                subtitle = stringResource(R.string.room_pvp_desc),
-                icon = PixelHudIconKind.MODE_PVP,
-                selected = config.roomType == RoomType.PVP,
-                accentColor = UiCrimsonLight,
-                tag = "room_option_pvp",
-                onClick = { onUpdateConfig(config.copy(roomType = RoomType.PVP)) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        // Dynamic Room-Specific Configuration Settings
-        AnimatedContent(
-            targetState = config.roomType,
-            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
-            label = "room_config_transition"
-        ) { activeRoomType ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .dragonGlassPanel(
-                        cornerRadius = 0.dp,
-                        topColor = UiGlassInset,
-                        bottomColor = Color(0xD6080B12),
-                        borderColor = if (activeRoomType == RoomType.CHALLENGE) {
-                            UiEmeraldLight.copy(alpha = 0.65f)
-                        } else {
-                            UiCrimsonLight.copy(alpha = 0.65f)
-                        },
-                        borderWidth = 0.9.dp
-                    )
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag(
-                        if (activeRoomType == RoomType.CHALLENGE) "room_config_challenge" else "room_config_pvp"
-                    ),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = stringResource(
-                        if (activeRoomType == RoomType.CHALLENGE) {
-                            R.string.room_config_challenge_header
-                        } else {
-                            R.string.room_config_pvp_header
-                        }
-                    ),
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 10.5.sp,
-                        letterSpacing = 0.6.sp,
-                        shadow = null
-                    ),
-                    color = if (activeRoomType == RoomType.CHALLENGE) McXpGreen else Color(0xFFFF7A7A)
-                )
-
-                if (activeRoomType == RoomType.CHALLENGE) {
-                    RoomConfigStaticRow(
-                        label = stringResource(R.string.room_config_stage_label),
-                        value = "LEVEL $selectedLevelNumber • ${selectedLevelName.uppercase()}"
-                    )
-                    RoomConfigChoiceRow(
-                        label = stringResource(R.string.room_config_squad_label),
-                        options = listOf("2 PLAYERS", "4 PLAYERS"),
-                        selectedOption = config.challengeSquadSize,
-                        accentColor = McXpGreen,
-                        onSelect = { onUpdateConfig(config.copy(challengeSquadSize = it)) }
-                    )
-                    RoomConfigChoiceRow(
-                        label = stringResource(R.string.room_config_objective_label),
-                        options = listOf("STANDARD", "SPEEDRUN", "3-HEART"),
-                        selectedOption = config.challengeObjective,
-                        accentColor = McXpGreen,
-                        onSelect = { onUpdateConfig(config.copy(challengeObjective = it)) }
-                    )
-                } else {
-                    RoomConfigChoiceRow(
-                        label = stringResource(R.string.room_config_format_label),
-                        options = listOf("1V1 DUEL", "2V2 CLASH"),
-                        selectedOption = config.pvpFormat,
-                        accentColor = Color(0xFFFF7A7A),
-                        onSelect = { onUpdateConfig(config.copy(pvpFormat = it)) }
-                    )
-                    RoomConfigChoiceRow(
-                        label = stringResource(R.string.room_config_rules_label),
-                        options = listOf("FIRST TO 3", "TIMED 3M"),
-                        selectedOption = config.pvpVictoryRule,
-                        accentColor = Color(0xFFFF7A7A),
-                        onSelect = { onUpdateConfig(config.copy(pvpVictoryRule = it)) }
-                    )
-                    RoomConfigChoiceRow(
-                        label = stringResource(R.string.room_config_hazards_label),
-                        options = listOf("ENABLED", "CLASSIC"),
-                        selectedOption = config.pvpHazards,
-                        accentColor = Color(0xFFFF7A7A),
-                        onSelect = { onUpdateConfig(config.copy(pvpHazards = it)) }
-                    )
-                }
-
-                Text(
-                    text = stringResource(
-                        R.string.room_alpha_notice,
-                        stringResource(activeRoomType.titleRes)
-                    ),
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = 11.sp,
-                        shadow = null
-                    ),
-                    color = UiTextSecondary
-                )
-            }
-        }
-
-        // CLOSE button
-        DragonGoldActionButton(
-            label = stringResource(R.string.action_close),
-            fontSize = 12.5.sp,
-            letterSpacing = 0.9.sp,
-            onClick = onDismiss,
-            tag = "room_popup_close_button",
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-        )
-    }
-}
-
-@Composable
-private fun RoomTypeSelectorCard(
-    title: String,
-    subtitle: String,
-    icon: PixelHudIconKind,
-    selected: Boolean,
-    accentColor: Color,
-    tag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-
-    Column(
-        modifier = modifier
-            .dragonGlassPanel(
-                cornerRadius = 0.dp,
-                topColor = if (selected) Color(0xEB222D43) else if (pressed) Color(0xEB1D2436) else UiGlassCard,
-                bottomColor = if (selected) Color(0xEB131B2B) else Color(0xC8101521),
-                borderColor = if (selected) accentColor else UiBorderSubtle,
-                borderWidth = if (selected) 1.1.dp else 0.8.dp
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 11.dp, vertical = 9.dp)
-            .testTag(tag),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            PixelHudIcon(
-                kind = icon,
-                tint = if (selected) accentColor else UiTextSecondary,
-                modifier = Modifier.size(17.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontFamily = HudBodyFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    shadow = null
-                ),
-                color = if (selected) accentColor else UiTextPrimary,
-                maxLines = 1
-            )
-        }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                shadow = null
-            ),
-            color = if (selected) UiTextPrimary else UiTextSecondary,
-            maxLines = 2
-        )
-    }
-}
-
-@Composable
-private fun RoomConfigStaticRow(
-    label: String,
-    value: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 9.5.sp,
-                shadow = null
-            ),
-            color = UiTextSecondary
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                shadow = null
-            ),
-            color = DragonGold,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun RoomConfigChoiceRow(
-    label: String,
-    options: List<String>,
-    selectedOption: String,
-    accentColor: Color,
-    onSelect: (String) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 9.5.sp,
-                shadow = null
-            ),
-            color = UiTextSecondary
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            options.forEach { option ->
-                val isChosen = option == selectedOption
-                Box(
-                    modifier = Modifier
-                        .clip(DragonCompactShape)
-                        .background(if (isChosen) Color(0xEB27334B) else Color(0xCC161B26))
-                        .border(
-                            width = if (isChosen) 1.dp else 0.8.dp,
-                            color = if (isChosen) accentColor else UiBorderSubtle,
-                            shape = DragonCompactShape
-                        )
-                        .clickable { onSelect(option) }
-                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = option,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = HudBodyFontFamily,
-                            fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 9.5.sp,
-                            shadow = null
-                        ),
-                        color = if (isChosen) accentColor else UiTextSecondary,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}

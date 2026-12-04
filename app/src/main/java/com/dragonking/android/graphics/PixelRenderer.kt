@@ -225,25 +225,50 @@ class PixelRenderer {
     private var lastUploadedDragonHiVer = -1L
     private var lastUploadedDragonUltraVer = -1L
 
+    private var poolUsageSeq = 0L
+
     private val enemyPoolBitmaps = arrayOfNulls<Bitmap>(ENEMY_POOL_SIZE)
     private val enemyPoolIsHi = BooleanArray(ENEMY_POOL_SIZE)
     private val enemyPoolKeys = LongArray(ENEMY_POOL_SIZE) { Long.MIN_VALUE }
     private val enemyPoolIds = IntArray(ENEMY_POOL_SIZE) { -1 }
+    private val enemyPoolLastUsed = LongArray(ENEMY_POOL_SIZE)
 
     private val elitePoolBitmaps = arrayOfNulls<Bitmap>(ELITE_POOL_SIZE)
     private val elitePoolIsHi = BooleanArray(ELITE_POOL_SIZE)
     private val elitePoolKeys = LongArray(ELITE_POOL_SIZE) { Long.MIN_VALUE }
     private val elitePoolIds = IntArray(ELITE_POOL_SIZE) { -1 }
+    private val elitePoolLastUsed = LongArray(ELITE_POOL_SIZE)
 
     private var vorakScratchBitmap: Bitmap? = null
     private var vorakHiBitmap: Bitmap? = null
     private var lastVorakFrameKey = Long.MIN_VALUE
     private var lastVorakHiRes = false
 
+    private class TerrainChunkEntry(
+        val bitmap: Bitmap,
+        val gridSignature: Long
+    )
+
+    private val terrainChunkCache = LinkedHashMap<Int, TerrainChunkEntry>(MAX_TERRAIN_CHUNKS + 2, 0.75f, true)
+    private var terrainChunkVisualKey: Long = Long.MIN_VALUE
+    private var terrainChunkGridRev: Int = -1
+    private var terrainChunkLevelId: String = ""
+    private var terrainChunkPadLeft: Float = 0f
+    private var terrainChunkPadTop: Float = 0f
+    private val terrainChunkPaint by lazy {
+        Paint().apply {
+            isAntiAlias = false
+            isFilterBitmap = false
+            isDither = false
+        }
+    }
+
     companion object {
         private const val GLOW_MASK_SIZE = 64
         private const val ENEMY_POOL_SIZE = 20
         private const val ELITE_POOL_SIZE = 8
+        private const val TERRAIN_CHUNK_COLS = 8
+        private const val MAX_TERRAIN_CHUNKS = 6
         private val CLOUD_POSITIONS = floatArrayOf(22f, 134f, 250f, 358f)
         private val CLOUD_HEIGHTS = floatArrayOf(18f, 35f, 14f, 27f)
         private val CLOUD_WIDTHS = floatArrayOf(34f, 28f, 38f, 30f)
@@ -304,12 +329,8 @@ class PixelRenderer {
     }
 
     fun warmUpPipeline(engine: GameEngine) {
-        dragonRasterizer.rasterizeHighRes(
-            model = engine.dragonModel,
-            facingRight = true,
-            heroThreeQuarter = true,
-            customYawRad = VoxelDragonRasterizer.HERO_YAW
-        )
+        @Suppress("UNUSED_EXPRESSION")
+        engine
         basicEnemyRasterizer.rasterizeHighRes(
             pose = com.dragonking.android.entities.enemies.basicenemy.BasicEnemyPose(),
             facingRight = true,
@@ -334,10 +355,25 @@ class PixelRenderer {
             if (!bmp.isRecycled) bmp.recycle()
         }
         taaHistoryBitmap = null
+        clearTerrainChunkCache()
         cachedSkyHeight = -1
         cachedLobbyW = -1
         cachedLobbyH = -1
     }
+
+    fun clearTerrainChunkCache() {
+        for (entry in terrainChunkCache.values) {
+            if (!entry.bitmap.isRecycled) entry.bitmap.recycle()
+        }
+        terrainChunkCache.clear()
+        terrainChunkVisualKey = Long.MIN_VALUE
+        terrainChunkGridRev = -1
+        terrainChunkLevelId = ""
+    }
+
+    internal fun cachedTerrainChunkCount(): Int = terrainChunkCache.size
+
+    internal fun cachedTerrainChunkSignature(chunkIdx: Int): Long? = terrainChunkCache[chunkIdx]?.gridSignature
 
     fun clearEnemyBitmapPool() {
         for (i in enemyPoolBitmaps.indices) {
@@ -347,6 +383,7 @@ class PixelRenderer {
             enemyPoolBitmaps[i] = null
             enemyPoolKeys[i] = Long.MIN_VALUE
             enemyPoolIds[i] = -1
+            enemyPoolLastUsed[i] = 0L
         }
         for (i in elitePoolBitmaps.indices) {
             elitePoolBitmaps[i]?.let { bmp ->
@@ -355,6 +392,7 @@ class PixelRenderer {
             elitePoolBitmaps[i] = null
             elitePoolKeys[i] = Long.MIN_VALUE
             elitePoolIds[i] = -1
+            elitePoolLastUsed[i] = 0L
         }
     }
 
@@ -385,6 +423,7 @@ class PixelRenderer {
             vorakScratchBitmap = null
             clearEnemyBitmapPool()
             releaseOffscreenResources()
+            com.dragonking.android.entities.dragons.reddragon.RedDragonOffscreenPortraitRenderer.clearCache()
             MinecraftBlockTextures.releaseLowQualityCache()
             MinecraftBlockTextures.releaseUltraQualityCache()
         } else if (level >= 5) {
@@ -393,6 +432,8 @@ class PixelRenderer {
             vorakHiBitmap?.let { if (!it.isRecycled) it.recycle() }
             vorakHiBitmap = null
             clearEnemyBitmapPool()
+            clearTerrainChunkCache()
+            com.dragonking.android.entities.dragons.reddragon.RedDragonOffscreenPortraitRenderer.clearCache()
             taaHistoryCanvas = null
             taaHistoryBitmap?.let { if (!it.isRecycled) it.recycle() }
             taaHistoryBitmap = null
@@ -641,7 +682,78 @@ class PixelRenderer {
     // HIGH-RESOLUTION 2.5D MINECRAFT-STYLE HARDWARE CANVAS PIPELINE
     // -------------------------------------------------------------------------
 
+    fun renderWorldBackground(engine: GameEngine, targetCanvas: Canvas, targetWidth: Int, targetHeight: Int) {
+        renderInternal(engine, targetCanvas, targetWidth, targetHeight, includeDragon = false, includeForeground = false)
+    }
+
+    fun renderWorldForeground(engine: GameEngine, targetCanvas: Canvas, targetWidth: Int, targetHeight: Int) {
+        if (targetWidth <= 0 || targetHeight <= 0) return
+        val settings = graphicsSettings
+        val adv = settings.advanced
+        val spec = activeRenderSpec ?: RenderResolutionPlanner.plan(
+            requestedQuality = settings.quality,
+            screenWidth = targetWidth,
+            screenHeight = targetHeight,
+            dynamicScaleFactor = if (settings.dynamicResolutionEnabled) dynamicResolutionScale else 1.0f,
+            wantsHdrSurface = settings.effectiveUseHdrPipeline,
+            supportsHdrSurface = supportsHdrSurface
+        )
+        val letterboxHardware = spec.isLetterboxed
+        val renderW: Int
+        val renderH: Int
+        if (letterboxHardware) {
+            targetCanvas.save()
+            targetCanvas.clipRect(
+                spec.viewportLeft,
+                spec.viewportTop,
+                spec.viewportLeft + spec.viewportDrawWidth,
+                spec.viewportTop + spec.viewportDrawHeight
+            )
+            targetCanvas.translate(spec.viewportLeft, spec.viewportTop)
+            renderW = spec.viewportDrawWidth.roundToInt().coerceAtLeast(64)
+            renderH = spec.viewportDrawHeight.roundToInt().coerceAtLeast(48)
+        } else {
+            renderW = targetWidth
+            renderH = targetHeight
+        }
+
+        val targetVH = viewDistance.virtualHeight
+        val scaleY = renderH.toFloat() / targetVH.toFloat()
+        val scaleX = scaleY
+        virtualHeight = targetVH
+        virtualWidth = (renderW.toFloat() / scaleX).roundToInt().coerceAtLeast(GameConstants.MIN_VIRTUAL_WIDTH)
+
+        applyProfilePaintConfig(settings, directHardwareTarget = true)
+
+        val taaJitterX = if (adv.antiAliasing == AntiAliasingMode.TAA) {
+            if ((taaFrameCounter and 1) == 0) 0.08f else -0.08f
+        } else 0f
+        val shakeX = if (engine.screenShakeTimer > 0f) {
+            (((engine.animTime * 90f).toInt() % 3) - 1) * 0.9f
+        } else 0f
+        val camX = engine.renderCameraX + shakeX + taaJitterX
+        val camY = engine.renderCameraY
+        val biome = engine.currentLevel.config.biome
+
+        drawWorldForegroundLayers(targetCanvas, engine, renderW, renderH, scaleX, scaleY, camX, camY, biome, settings)
+
+        if (letterboxHardware) {
+            targetCanvas.restore()
+        }
+    }
+
     fun render(engine: GameEngine, targetCanvas: Canvas, targetWidth: Int, targetHeight: Int) {
+        renderInternal(engine, targetCanvas, targetWidth, targetHeight, includeDragon = true, includeForeground = true)
+    }
+
+    private fun renderInternal(
+        engine: GameEngine,
+        targetCanvas: Canvas,
+        targetWidth: Int,
+        targetHeight: Int,
+        includeDragon: Boolean,
+        includeForeground: Boolean
+    ) {
         if (targetWidth <= 0 || targetHeight <= 0) return
         val settings = graphicsSettings
         val adv = settings.advanced
@@ -797,7 +909,7 @@ class PixelRenderer {
         drawGlideZones25D(drawCanvas, engine, scaleX, scaleY, camX, camY)
 
         // 6. 2.5D Extruded Minecraft World Blocks (Texture Tier + Aniso Bevel + Ambient Occlusion + Reflections)
-        drawTiles25D(drawCanvas, engine, scaleX, scaleY, camX, camY, biome, settings, shadowTier, lodMargin)
+        drawTiles25D(drawCanvas, engine, renderW, renderH, scaleX, scaleY, camX, camY, biome, settings, shadowTier, lodMargin)
         drawGroundCracks25D(drawCanvas, engine, scaleX, scaleY, camX, camY)
 
         // 6b. Rail-Guided Moving Platforms, Collapsing Bridges, Destructibles, Switches, Locked Gates & Torture Traps
@@ -821,9 +933,35 @@ class PixelRenderer {
         drawEliteEnemies25D(drawCanvas, engine, scaleX, scaleY, camX, camY, adv.textureQuality, shadowTier)
         drawVorakBoss25D(drawCanvas, engine, scaleX, scaleY, camX, camY, adv.textureQuality, shadowTier)
 
-        // 9. Articulated 3D Red Dragon + Dynamic Shadow + Motion Blur + Fire Glow
-        drawDragonKing25D(drawCanvas, engine, scaleX, scaleY, camX, camY, settings, shadowTier)
+        if (includeDragon) {
+            // 9. Articulated 3D Red Dragon (legacy software/canvas compatibility path)
+            drawDragonKing25D(drawCanvas, engine, scaleX, scaleY, camX, camY, settings, shadowTier)
+        }
 
+        if (includeForeground) {
+            drawWorldForegroundLayers(drawCanvas, engine, renderW, renderH, scaleX, scaleY, camX, camY, biome, settings)
+        }
+
+        if (offscreenCanvas != null) {
+            presentInternalTarget(targetCanvas, spec, settings)
+        } else if (letterboxHardware) {
+            targetCanvas.restore()
+        }
+    }
+
+    private fun drawWorldForegroundLayers(
+        drawCanvas: Canvas,
+        engine: GameEngine,
+        renderW: Int,
+        renderH: Int,
+        scaleX: Float,
+        scaleY: Float,
+        camX: Float,
+        camY: Float,
+        biome: LevelBiome,
+        settings: GraphicsSettingsState
+    ) {
+        val adv = settings.advanced
         // 9b. 2.5D Silver & Golden Gate Foreground Jambs + Overhead Arch Crowns
         drawGatesFront25D(drawCanvas, engine, scaleX, scaleY, camX, camY)
 
@@ -835,12 +973,26 @@ class PixelRenderer {
         drawParticles25D(drawCanvas, engine, scaleX, scaleY, camX, camY, settings)
         drawWindAndAtmosphere25D(drawCanvas, engine, renderW, renderH, scaleX, scaleY, camX, camY, adv)
         drawEnvironmentalWeather25D(drawCanvas, renderW, renderH, scaleX, scaleY, camX, engine.animTime, biome, adv)
+    }
 
-        if (offscreenCanvas != null) {
-            presentInternalTarget(targetCanvas, spec, settings)
-        } else if (letterboxHardware) {
-            targetCanvas.restore()
-        }
+    fun renderLobbyStageOnly(
+        engine: GameEngine,
+        targetCanvas: Canvas,
+        targetWidth: Int,
+        targetHeight: Int,
+        stageCenterXRatio: Float = 0.5f,
+        cosmeticAuraId: String? = null
+    ) {
+        renderLobbyInternal(
+            engine = engine,
+            targetCanvas = targetCanvas,
+            targetWidth = targetWidth,
+            targetHeight = targetHeight,
+            dragonYawRad = null,
+            stageCenterXRatio = stageCenterXRatio,
+            cosmeticAuraId = cosmeticAuraId,
+            includeDragon = false
+        )
     }
 
     fun renderLobby(
@@ -851,6 +1003,28 @@ class PixelRenderer {
         dragonYawRad: Float? = null,
         stageCenterXRatio: Float = 0.5f,
         cosmeticAuraId: String? = null
+    ) {
+        renderLobbyInternal(
+            engine = engine,
+            targetCanvas = targetCanvas,
+            targetWidth = targetWidth,
+            targetHeight = targetHeight,
+            dragonYawRad = dragonYawRad,
+            stageCenterXRatio = stageCenterXRatio,
+            cosmeticAuraId = cosmeticAuraId,
+            includeDragon = true
+        )
+    }
+
+    private fun renderLobbyInternal(
+        engine: GameEngine,
+        targetCanvas: Canvas,
+        targetWidth: Int,
+        targetHeight: Int,
+        dragonYawRad: Float? = null,
+        stageCenterXRatio: Float = 0.5f,
+        cosmeticAuraId: String? = null,
+        includeDragon: Boolean = true
     ) {
         if (targetWidth <= 0 || targetHeight <= 0) return
         val settings = graphicsSettings
@@ -905,18 +1079,28 @@ class PixelRenderer {
             settings = settings
         )
 
-        // 2. Resolution-tiered 3D Red Dragon with interactive 360° Yaw Rotation + Floor Reflection + Cosmetic Aura
-        drawLobbyDragon25D(
-            canvas = drawCanvas,
-            engine = engine,
-            scaleX = scaleX,
-            scaleY = scaleY,
-            centerX = centerX,
-            daisTopY = daisTopY,
-            dragonYawRad = dragonYawRad,
-            cosmeticAuraId = cosmeticAuraId,
-            settings = settings
-        )
+        if (!includeDragon && cosmeticAuraId == "cosmetic_ember_aura" && settings.advanced.lightingQuality >= LightingTier.MEDIUM) {
+            val cx = centerX * scaleX
+            val auraCy = (daisTopY - 54f) * scaleY
+            val pulse = 0.92f + 0.08f * sin(engine.animTime * 4.0f)
+            drawSoftGlow25D(drawCanvas, cx, auraCy, 66f * scaleX * pulse, PixelPalette.FIRE_ORANGE, 120)
+            drawSoftGlow25D(drawCanvas, cx, auraCy, 42f * scaleX * pulse, PixelPalette.FIRE_YELLOW, 105)
+        }
+
+        if (includeDragon) {
+            // 2. Legacy resolution-tiered 3D Red Dragon (test compatibility path)
+            drawLobbyDragon25D(
+                canvas = drawCanvas,
+                engine = engine,
+                scaleX = scaleX,
+                scaleY = scaleY,
+                centerX = centerX,
+                daisTopY = daisTopY,
+                dragonYawRad = dragonYawRad,
+                cosmeticAuraId = cosmeticAuraId,
+                settings = settings
+            )
+        }
 
         if (offscreenCanvas != null) {
             presentInternalTarget(targetCanvas, spec, settings)
@@ -1671,9 +1855,205 @@ class PixelRenderer {
         }
     }
 
+    private fun staticTileKeyBits(tile: TileType): Int {
+        return when (tile) {
+            TileType.GRASS_TOP,
+            TileType.DIRT,
+            TileType.STONE,
+            TileType.MOSS_STONE,
+            TileType.CRACKED_STONE,
+            TileType.CRATE,
+            TileType.SPIKE -> tile.ordinal + 1
+            else -> 0
+        }
+    }
+
+    private fun computeChunkStaticSignature(
+        engine: GameEngine,
+        c0: Int,
+        c1: Int
+    ): Long {
+        // Sample the chunk columns plus 1 neighbor column on each side (for extrusion & corner AO adjacency)
+        val scanMinC = (c0 - 1).coerceAtLeast(0)
+        val scanMaxC = (c1 + 1).coerceAtMost(engine.levelCols - 1)
+        var h = 1469598103934665603L
+        val grid = engine.grid
+        for (r in 0 until engine.levelRows) {
+            val row = grid[r]
+            for (c in scanMinC..scanMaxC) {
+                h = (h xor staticTileKeyBits(row[c]).toLong()) * 1099511628211L
+            }
+        }
+        return h
+    }
+
+    private fun blockBitmapFor(tile: TileType, biome: LevelBiome): Bitmap? {
+        return when (tile) {
+            TileType.GRASS_TOP -> when (biome) {
+                LevelBiome.OBSIDIAN_CRAGS -> MinecraftBlockTextures.obsidianGrassTop
+                LevelBiome.FORSAKEN_CITADEL -> MinecraftBlockTextures.citadelGrassTop
+                LevelBiome.SHATTERED_ABYSS -> MinecraftBlockTextures.abyssGrassTop
+                LevelBiome.CINDERHEART_CRUCIBLE -> MinecraftBlockTextures.crucibleGrassTop
+                LevelBiome.EMERALD_FOOTHILLS -> MinecraftBlockTextures.grassTop
+            }
+            TileType.DIRT -> when (biome) {
+                LevelBiome.OBSIDIAN_CRAGS -> MinecraftBlockTextures.obsidianDirt
+                LevelBiome.FORSAKEN_CITADEL -> MinecraftBlockTextures.citadelDirt
+                LevelBiome.SHATTERED_ABYSS -> MinecraftBlockTextures.abyssDirt
+                LevelBiome.CINDERHEART_CRUCIBLE -> MinecraftBlockTextures.crucibleDirt
+                LevelBiome.EMERALD_FOOTHILLS -> MinecraftBlockTextures.dirt
+            }
+            TileType.STONE -> when (biome) {
+                LevelBiome.OBSIDIAN_CRAGS -> MinecraftBlockTextures.obsidianStone
+                LevelBiome.FORSAKEN_CITADEL -> MinecraftBlockTextures.citadelStone
+                LevelBiome.SHATTERED_ABYSS -> MinecraftBlockTextures.abyssStone
+                LevelBiome.CINDERHEART_CRUCIBLE -> MinecraftBlockTextures.crucibleStone
+                LevelBiome.EMERALD_FOOTHILLS -> MinecraftBlockTextures.stone
+            }
+            TileType.MOSS_STONE -> when (biome) {
+                LevelBiome.OBSIDIAN_CRAGS -> MinecraftBlockTextures.obsidianEmberStone
+                LevelBiome.FORSAKEN_CITADEL -> MinecraftBlockTextures.citadelMossStone
+                LevelBiome.SHATTERED_ABYSS -> MinecraftBlockTextures.abyssVeinStone
+                LevelBiome.CINDERHEART_CRUCIBLE -> MinecraftBlockTextures.crucibleEmberStone
+                LevelBiome.EMERALD_FOOTHILLS -> MinecraftBlockTextures.mossStone
+            }
+            TileType.CRACKED_STONE -> MinecraftBlockTextures.crackedStone
+            TileType.CRATE -> MinecraftBlockTextures.crate
+            TileType.SPIKE -> MinecraftBlockTextures.spike
+            TileType.BRAZIER_OFF -> MinecraftBlockTextures.brazierOff
+            else -> null
+        }
+    }
+
+    private fun renderStaticTileRange(
+        canvas: Canvas,
+        engine: GameEngine,
+        startRow: Int,
+        endRow: Int,
+        startCol: Int,
+        endCol: Int,
+        offsetX: Float,
+        offsetY: Float,
+        scaleX: Float,
+        scaleY: Float,
+        biome: LevelBiome,
+        texTier: TextureQualityTier,
+        shadowTier: ShadowTier,
+        aoLevel: AmbientOcclusionLevel,
+        aniso: AnisotropicFilteringLevel,
+        reflections: ReflectionQuality
+    ) {
+        val ts = GameConstants.TILE_SIZE
+        val ex = 4.2f * scaleX
+        val ey = -3.4f * scaleY
+        val tileW = ts * scaleX
+        val tileH = ts * scaleY
+
+        fun isSolid(r: Int, c: Int): Boolean {
+            if (r !in 0 until engine.levelRows || c !in 0 until engine.levelCols) return false
+            return engine.grid[r][c].solid
+        }
+
+        // Pass 1: 2.5D Oblique Top & Right Extrusion Faces + Contact Drop Shadows
+        for (r in startRow..endRow) {
+            val sy = r * tileH + offsetY
+            for (c in startCol..endCol) {
+                val tile = engine.grid[r][c]
+                if (!tile.solid) continue
+                val faceColors = MinecraftBlockTextures.faceColorsFor(tile, biome) ?: continue
+                val sx = c * tileW + offsetX
+
+                if (shadowTier != ShadowTier.NONE && !isSolid(r + 1, c)) {
+                    fillPaint.color = when (shadowTier) {
+                        ShadowTier.NONE -> 0
+                        ShadowTier.LOW -> 0x38140C1C
+                        ShadowTier.MEDIUM -> 0x48140C1C
+                        ShadowTier.HIGH -> 0x5C140C1C
+                        ShadowTier.ULTRA -> 0x6E140C1C
+                    }
+                    val depthScale = when (shadowTier) {
+                        ShadowTier.HIGH -> 3.4f
+                        ShadowTier.ULTRA -> 4.1f
+                        else -> 2.8f
+                    }
+                    canvas.drawRect(
+                        sx + 1.5f * scaleX,
+                        sy + tileH,
+                        sx + tileW + ex * 0.55f,
+                        sy + tileH + depthScale * scaleY,
+                        fillPaint
+                    )
+                }
+
+                if (!isSolid(r - 1, c)) {
+                    drawParallelogramTop(canvas, sx, sy, tileW, ex, ey, faceColors.topLit, faceColors.topDetail)
+                    if (aniso >= AnisotropicFilteringLevel.X8) {
+                        strokePaint.color = 0x44FFFFFF
+                        strokePaint.strokeWidth = 0.9f
+                        canvas.drawLine(sx + 1f, sy, sx + tileW - 1f, sy, strokePaint)
+                    }
+                    if (reflections >= ReflectionQuality.LOW && (tile == TileType.STONE || tile == TileType.MOSS_STONE)) {
+                        fillPaint.color = if (reflections == ReflectionQuality.HIGH) 0x38FFFFFF else 0x1EFFFFFF
+                        canvas.drawRect(
+                            sx + tileW * 0.14f,
+                            sy - 0.8f * scaleY,
+                            sx + tileW * 0.74f,
+                            sy + 0.7f * scaleY,
+                            fillPaint
+                        )
+                    }
+                }
+
+                if (!isSolid(r, c + 1)) {
+                    drawParallelogramRight(canvas, sx + tileW, sy, tileH, ex, ey, faceColors.sideShade, faceColors.sideDeep)
+                }
+            }
+        }
+
+        // Pass 2: Static block front faces + corner/crevice Ambient Occlusion
+        for (r in startRow..endRow) {
+            val sy = r * tileH + offsetY
+            for (c in startCol..endCol) {
+                val tile = engine.grid[r][c]
+                if (staticTileKeyBits(tile) == 0) continue
+                val hiBmp = blockBitmapFor(tile, biome) ?: continue
+                val drawBmp = when (texTier) {
+                    TextureQualityTier.LOW -> MinecraftBlockTextures.lowQualityOf(hiBmp)
+                    TextureQualityTier.MEDIUM, TextureQualityTier.HIGH -> hiBmp
+                    TextureQualityTier.ULTRA -> MinecraftBlockTextures.ultraQualityOf(hiBmp)
+                }
+                val src = when (drawBmp.width) {
+                    MinecraftBlockTextures.TEX_SIZE_LOW -> blockLowSrcRect
+                    MinecraftBlockTextures.TEX_SIZE_ULTRA -> blockUltraSrcRect
+                    else -> blockSrcRect
+                }
+                val sx = c * tileW + offsetX
+                val pad = if (tile.solid) 0.5f else 0f
+                dstRectF.set(sx - pad, sy - pad, sx + tileW + pad, sy + tileH + pad)
+                canvas.drawBitmap(drawBmp, src, dstRectF, blockBitmapPaint)
+
+                if (aoLevel != AmbientOcclusionLevel.OFF && tile.solid) {
+                    val aoAlpha = if (aoLevel == AmbientOcclusionLevel.HIGH) 0x4A else 0x2C
+                    fillPaint.color = (aoAlpha shl 24) or 0x100818
+                    if (isSolid(r - 1, c - 1) && !isSolid(r - 1, c)) {
+                        canvas.drawRect(sx, sy, sx + tileW * 0.28f, sy + tileH * 0.24f, fillPaint)
+                    }
+                    if (isSolid(r - 1, c + 1) && !isSolid(r - 1, c)) {
+                        canvas.drawRect(sx + tileW * 0.72f, sy, sx + tileW, sy + tileH * 0.24f, fillPaint)
+                    }
+                    if (aoLevel == AmbientOcclusionLevel.HIGH && isSolid(r + 1, c - 1) && !isSolid(r, c - 1)) {
+                        canvas.drawRect(sx, sy + tileH * 0.78f, sx + tileW * 0.22f, sy + tileH, fillPaint)
+                    }
+                }
+            }
+        }
+    }
+
     private fun drawTiles25D(
         canvas: Canvas,
         engine: GameEngine,
+        renderW: Int,
+        renderH: Int,
         scaleX: Float,
         scaleY: Float,
         camX: Float,
@@ -1693,159 +2073,201 @@ class PixelRenderer {
         val endRow = ((camY + virtualHeight) / ts + lodMargin).toInt().coerceAtMost(engine.levelRows - 1)
         val startCol = (camX / ts - lodMargin).toInt().coerceAtLeast(0)
         val endCol = ((camX + virtualWidth) / ts + lodMargin).toInt().coerceAtMost(engine.levelCols - 1)
+        if (startRow > endRow || startCol > endCol) return
 
-        val ex = 4.2f * scaleX
-        val ey = -3.4f * scaleY
         val tileW = ts * scaleX
         val tileH = ts * scaleY
+        val levelId = engine.currentLevel.config.id
+        val gridRev = engine.mapManager.combatManager.gridRevision
 
-        fun isSolid(r: Int, c: Int): Boolean {
-            if (r !in 0 until engine.levelRows || c !in 0 until engine.levelCols) return false
-            return engine.grid[r][c].solid
+        var vk = 1469598103934665603L
+        fun mixVk(v: Int) {
+            vk = (vk xor v.toLong()) * 1099511628211L
+        }
+        mixVk(biome.ordinal)
+        mixVk(texTier.ordinal)
+        mixVk(shadowTier.ordinal)
+        mixVk(aoLevel.ordinal)
+        mixVk(aniso.ordinal)
+        mixVk(reflections.ordinal)
+        mixVk((scaleX * 1000f).roundToInt())
+        mixVk((scaleY * 1000f).roundToInt())
+        mixVk(engine.levelRows)
+        mixVk(engine.levelCols)
+
+        if (terrainChunkLevelId != levelId || terrainChunkVisualKey != vk) {
+            clearTerrainChunkCache()
+            terrainChunkLevelId = levelId
+            terrainChunkVisualKey = vk
+            terrainChunkGridRev = gridRev
+        } else if (terrainChunkGridRev != gridRev) {
+            terrainChunkGridRev = gridRev
         }
 
-        // Pass 1: 2.5D Oblique Top & Right Extrusion Faces + Contact Drop Shadows + Ambient Occlusion
-        for (r in startRow..endRow) {
-            val sy = (r * ts - camY) * scaleY
-            for (c in startCol..endCol) {
-                val tile = engine.grid[r][c]
-                if (!tile.solid) continue
-                val faceColors = MinecraftBlockTextures.faceColorsFor(tile, biome) ?: continue
-                val sx = (c * ts - camX) * scaleX
+        val padLeft = kotlin.math.ceil(2f).toInt()
+        val padRight = kotlin.math.ceil(4.5f * scaleX + 2f).toInt()
+        val padTop = kotlin.math.ceil(4.0f * scaleY + 2f).toInt()
+        val padBottom = kotlin.math.ceil(4.5f * scaleY + 2f).toInt()
+        terrainChunkPadLeft = padLeft.toFloat()
+        terrainChunkPadTop = padTop.toFloat()
 
-                // Ambient drop shadow below floating blocks
-                if (shadowTier != ShadowTier.NONE && !isSolid(r + 1, c)) {
-                    fillPaint.color = when (shadowTier) {
-                        ShadowTier.NONE -> 0
-                        ShadowTier.LOW -> 0x38140C1C
-                        ShadowTier.MEDIUM -> 0x48140C1C
-                        ShadowTier.HIGH -> 0x5C140C1C
-                        ShadowTier.ULTRA -> 0x6E140C1C
-                    }
-                    val depthScale = when (shadowTier) {
-                        ShadowTier.HIGH -> 3.4f
-                        ShadowTier.ULTRA -> 4.1f
-                        else -> 2.8f
-                    }
-                    canvas.drawRect(sx + 1.5f * scaleX, sy + tileH, sx + tileW + ex * 0.55f, sy + tileH + depthScale * scaleY, fillPaint)
+        val worldOriginY = -camY * scaleY
+        val chunkH = kotlin.math.ceil(engine.levelRows * tileH).toInt() + padTop + padBottom
+        val firstChunk = startCol / TERRAIN_CHUNK_COLS
+        val lastChunk = endCol / TERRAIN_CHUNK_COLS
+        val sceneFilter = blockBitmapPaint.colorFilter
+        terrainChunkPaint.colorFilter = sceneFilter
+
+        var usedChunkPipeline = true
+        val maxDim = minOf(
+            canvas.maximumBitmapWidth.takeIf { it > 0 } ?: 4096,
+            canvas.maximumBitmapHeight.takeIf { it > 0 } ?: 4096
+        )
+
+        val viewRight = renderW.toFloat() - 1f
+        val viewBottom = renderH.toFloat() - 1f
+        val blitY = worldOriginY - terrainChunkPadTop
+        if (blitY + chunkH > 1f && blitY < viewBottom) {
+            for (chunkIdx in firstChunk..lastChunk) {
+                val c0 = chunkIdx * TERRAIN_CHUNK_COLS
+                val c1 = minOf(engine.levelCols - 1, c0 + TERRAIN_CHUNK_COLS - 1)
+                val colsInChunk = c1 - c0 + 1
+                val chunkW = kotlin.math.ceil(colsInChunk * tileW).toInt() + padLeft + padRight
+                if (chunkW <= 0 || chunkH <= 0 || chunkW > maxDim || chunkH > maxDim) {
+                    usedChunkPipeline = false
+                    break
+                }
+                val blitX = c0 * tileW - camX * scaleX - terrainChunkPadLeft
+                if (blitX + chunkW <= 1f || blitX >= viewRight) {
+                    continue
                 }
 
-                // Sunlit Top Face Parallelogram when tile above is open
-                if (!isSolid(r - 1, c)) {
-                    drawParallelogramTop(canvas, sx, sy, tileW, ex, ey, faceColors.topLit, faceColors.topDetail)
-                    if (aniso >= AnisotropicFilteringLevel.X8) {
-                        strokePaint.color = 0x44FFFFFF
-                        strokePaint.strokeWidth = 0.9f
-                        canvas.drawLine(sx + 1f, sy, sx + tileW - 1f, sy, strokePaint)
+                val sig = computeChunkStaticSignature(engine, c0, c1)
+                var entry = terrainChunkCache[chunkIdx]
+                if (entry == null || entry.bitmap.isRecycled || entry.gridSignature != sig ||
+                    entry.bitmap.width != chunkW || entry.bitmap.height != chunkH
+                ) {
+                    val created = runCatching {
+                        Bitmap.createBitmap(chunkW, chunkH, Bitmap.Config.ARGB_8888)
+                    }.getOrNull()
+                    if (created == null) {
+                        usedChunkPipeline = false
+                        break
                     }
-                    if (reflections >= ReflectionQuality.LOW && (tile == TileType.STONE || tile == TileType.MOSS_STONE)) {
-                        fillPaint.color = if (reflections == ReflectionQuality.HIGH) 0x38FFFFFF else 0x1EFFFFFF
-                        canvas.drawRect(sx + tileW * 0.14f, sy - 0.8f * scaleY, sx + tileW * 0.74f, sy + 0.7f * scaleY, fillPaint)
+                    entry?.bitmap?.let { old -> if (!old.isRecycled) old.recycle() }
+
+                    val chunkCanvas = Canvas(created)
+                    val prevBlockFilter = blockBitmapPaint.colorFilter
+                    val prevFillFilter = fillPaint.colorFilter
+                    val prevStrokeFilter = strokePaint.colorFilter
+                    blockBitmapPaint.colorFilter = null
+                    fillPaint.colorFilter = null
+                    strokePaint.colorFilter = null
+                    try {
+                        renderStaticTileRange(
+                            canvas = chunkCanvas,
+                            engine = engine,
+                            startRow = 0,
+                            endRow = engine.levelRows - 1,
+                            startCol = c0,
+                            endCol = c1,
+                            offsetX = terrainChunkPadLeft - c0 * tileW,
+                            offsetY = terrainChunkPadTop,
+                            scaleX = scaleX,
+                            scaleY = scaleY,
+                            biome = biome,
+                            texTier = texTier,
+                            shadowTier = shadowTier,
+                            aoLevel = aoLevel,
+                            aniso = aniso,
+                            reflections = reflections
+                        )
+                    } finally {
+                        blockBitmapPaint.colorFilter = prevBlockFilter
+                        fillPaint.colorFilter = prevFillFilter
+                        strokePaint.colorFilter = prevStrokeFilter
+                    }
+
+                    entry = TerrainChunkEntry(created, sig)
+                    terrainChunkCache[chunkIdx] = entry
+                    while (terrainChunkCache.size > MAX_TERRAIN_CHUNKS) {
+                        val iter = terrainChunkCache.entries.iterator()
+                        if (!iter.hasNext()) break
+                        val oldest = iter.next()
+                        if (oldest.key == chunkIdx) break
+                        iter.remove()
+                        if (!oldest.value.bitmap.isRecycled) oldest.value.bitmap.recycle()
                     }
                 }
 
-                // Shaded Right Side Face Parallelogram when tile to the right is open
-                if (!isSolid(r, c + 1)) {
-                    drawParallelogramRight(canvas, sx + tileW, sy, tileH, ex, ey, faceColors.sideShade, faceColors.sideDeep)
-                }
+                canvas.drawBitmap(entry.bitmap, blitX, blitY, terrainChunkPaint)
             }
         }
 
-        // Pass 2: Tiered Minecraft Block Front Faces (16x16 LOW vs 32x32 MED/HIGH vs 64x64 ULTRA) & Circular Coins
+        if (!usedChunkPipeline) {
+            renderStaticTileRange(
+                canvas = canvas,
+                engine = engine,
+                startRow = startRow,
+                endRow = endRow,
+                startCol = startCol,
+                endCol = endCol,
+                offsetX = -camX * scaleX,
+                offsetY = worldOriginY,
+                scaleX = scaleX,
+                scaleY = scaleY,
+                biome = biome,
+                texTier = texTier,
+                shadowTier = shadowTier,
+                aoLevel = aoLevel,
+                aniso = aniso,
+                reflections = reflections
+            )
+        }
+
+        // Dynamic sparse tiles pass: animated coins and unlit/lit braziers
         val frameTick = (engine.animTime * 7f).toInt()
         for (r in startRow..endRow) {
             val sy = (r * ts - camY) * scaleY
+            val row = engine.grid[r]
             for (c in startCol..endCol) {
-                val tile = engine.grid[r][c]
-                if (tile == TileType.EMPTY ||
-                    tile == TileType.CHECKPOINT_OFF ||
-                    tile == TileType.CHECKPOINT_ON ||
-                    tile == TileType.GOAL
-                ) {
-                    continue
-                }
-                val sx = (c * ts - camX) * scaleX
-
-                if (tile == TileType.GEM) {
-                    val bobY = sin(engine.animTime * 4.2f + c * 0.8f) * 1.5f * scaleY
-                    drawCoin25D(
-                        canvas = canvas,
-                        sx = sx,
-                        sy = sy + bobY,
-                        tileW = tileW,
-                        tileH = tileH,
-                        animTime = engine.animTime,
-                        colIndex = c
-                    )
-                    continue
-                }
-
-                val hiBmp = when (tile) {
-                    TileType.GRASS_TOP -> when (biome) {
-                        LevelBiome.OBSIDIAN_CRAGS -> MinecraftBlockTextures.obsidianGrassTop
-                        LevelBiome.FORSAKEN_CITADEL -> MinecraftBlockTextures.citadelGrassTop
-                        LevelBiome.SHATTERED_ABYSS -> MinecraftBlockTextures.abyssGrassTop
-                        LevelBiome.CINDERHEART_CRUCIBLE -> MinecraftBlockTextures.crucibleGrassTop
-                        LevelBiome.EMERALD_FOOTHILLS -> MinecraftBlockTextures.grassTop
+                when (row[c]) {
+                    TileType.GEM -> {
+                        val sx = (c * ts - camX) * scaleX
+                        val bobY = sin(engine.animTime * 4.2f + c * 0.8f) * 1.5f * scaleY
+                        drawCoin25D(
+                            canvas = canvas,
+                            sx = sx,
+                            sy = sy + bobY,
+                            tileW = tileW,
+                            tileH = tileH,
+                            animTime = engine.animTime,
+                            colIndex = c
+                        )
                     }
-                    TileType.DIRT -> when (biome) {
-                        LevelBiome.OBSIDIAN_CRAGS -> MinecraftBlockTextures.obsidianDirt
-                        LevelBiome.FORSAKEN_CITADEL -> MinecraftBlockTextures.citadelDirt
-                        LevelBiome.SHATTERED_ABYSS -> MinecraftBlockTextures.abyssDirt
-                        LevelBiome.CINDERHEART_CRUCIBLE -> MinecraftBlockTextures.crucibleDirt
-                        LevelBiome.EMERALD_FOOTHILLS -> MinecraftBlockTextures.dirt
-                    }
-                    TileType.STONE -> when (biome) {
-                        LevelBiome.OBSIDIAN_CRAGS -> MinecraftBlockTextures.obsidianStone
-                        LevelBiome.FORSAKEN_CITADEL -> MinecraftBlockTextures.citadelStone
-                        LevelBiome.SHATTERED_ABYSS -> MinecraftBlockTextures.abyssStone
-                        LevelBiome.CINDERHEART_CRUCIBLE -> MinecraftBlockTextures.crucibleStone
-                        LevelBiome.EMERALD_FOOTHILLS -> MinecraftBlockTextures.stone
-                    }
-                    TileType.MOSS_STONE -> when (biome) {
-                        LevelBiome.OBSIDIAN_CRAGS -> MinecraftBlockTextures.obsidianEmberStone
-                        LevelBiome.FORSAKEN_CITADEL -> MinecraftBlockTextures.citadelMossStone
-                        LevelBiome.SHATTERED_ABYSS -> MinecraftBlockTextures.abyssVeinStone
-                        LevelBiome.CINDERHEART_CRUCIBLE -> MinecraftBlockTextures.crucibleEmberStone
-                        LevelBiome.EMERALD_FOOTHILLS -> MinecraftBlockTextures.mossStone
-                    }
-                    TileType.CRACKED_STONE -> MinecraftBlockTextures.crackedStone
-                    TileType.CRATE -> MinecraftBlockTextures.crate
-                    TileType.SPIKE -> MinecraftBlockTextures.spike
-                    TileType.BRAZIER_OFF -> MinecraftBlockTextures.brazierOff
-                    TileType.BRAZIER_ON -> if ((frameTick + c) % 2 == 0) MinecraftBlockTextures.brazierOn1 else MinecraftBlockTextures.brazierOn2
-                    else -> null
-                }
-
-                if (hiBmp != null) {
-                    val drawBmp = when (texTier) {
-                        TextureQualityTier.LOW -> MinecraftBlockTextures.lowQualityOf(hiBmp)
-                        TextureQualityTier.MEDIUM, TextureQualityTier.HIGH -> hiBmp
-                        TextureQualityTier.ULTRA -> MinecraftBlockTextures.ultraQualityOf(hiBmp)
-                    }
-                    val src = when (drawBmp.width) {
-                        MinecraftBlockTextures.TEX_SIZE_LOW -> blockLowSrcRect
-                        MinecraftBlockTextures.TEX_SIZE_ULTRA -> blockUltraSrcRect
-                        else -> blockSrcRect
-                    }
-                    val pad = if (tile.solid) 0.5f else 0f
-                    dstRectF.set(sx - pad, sy - pad, sx + tileW + pad, sy + tileH + pad)
-                    canvas.drawBitmap(drawBmp, src, dstRectF, blockBitmapPaint)
-
-                    // Real corner/crevice Ambient Occlusion where solid blocks meet adjacent ledges or walls
-                    if (aoLevel != AmbientOcclusionLevel.OFF && tile.solid) {
-                        val aoAlpha = if (aoLevel == AmbientOcclusionLevel.HIGH) 0x4A else 0x2C
-                        fillPaint.color = (aoAlpha shl 24) or 0x100818
-                        if (isSolid(r - 1, c - 1) && !isSolid(r - 1, c)) {
-                            canvas.drawRect(sx, sy, sx + tileW * 0.28f, sy + tileH * 0.24f, fillPaint)
+                    TileType.BRAZIER_OFF, TileType.BRAZIER_ON -> {
+                        val sx = (c * ts - camX) * scaleX
+                        val hiBmp = if (row[c] == TileType.BRAZIER_OFF) {
+                            MinecraftBlockTextures.brazierOff
+                        } else if ((frameTick + c) % 2 == 0) {
+                            MinecraftBlockTextures.brazierOn1
+                        } else {
+                            MinecraftBlockTextures.brazierOn2
                         }
-                        if (isSolid(r - 1, c + 1) && !isSolid(r - 1, c)) {
-                            canvas.drawRect(sx + tileW * 0.72f, sy, sx + tileW, sy + tileH * 0.24f, fillPaint)
+                        val drawBmp = when (texTier) {
+                            TextureQualityTier.LOW -> MinecraftBlockTextures.lowQualityOf(hiBmp)
+                            TextureQualityTier.MEDIUM, TextureQualityTier.HIGH -> hiBmp
+                            TextureQualityTier.ULTRA -> MinecraftBlockTextures.ultraQualityOf(hiBmp)
                         }
-                        if (aoLevel == AmbientOcclusionLevel.HIGH && isSolid(r + 1, c - 1) && !isSolid(r, c - 1)) {
-                            canvas.drawRect(sx, sy + tileH * 0.78f, sx + tileW * 0.22f, sy + tileH, fillPaint)
+                        val src = when (drawBmp.width) {
+                            MinecraftBlockTextures.TEX_SIZE_LOW -> blockLowSrcRect
+                            MinecraftBlockTextures.TEX_SIZE_ULTRA -> blockUltraSrcRect
+                            else -> blockSrcRect
                         }
+                        dstRectF.set(sx, sy, sx + tileW, sy + tileH)
+                        canvas.drawBitmap(drawBmp, src, dstRectF, blockBitmapPaint)
                     }
+                    else -> Unit
                 }
             }
         }
@@ -2628,7 +3050,7 @@ class PixelRenderer {
                 scaleX = scaleX,
                 scaleY = scaleY
             )
-            val slot = (enemy.id and 0x7FFFFFFF) % ENEMY_POOL_SIZE
+            val slot = acquirePoolSlot(enemy.id, enemyPoolIds, enemyPoolLastUsed, ENEMY_POOL_SIZE)
             val poseKey = basicEnemyRasterizer.computePoseKey(enemy.animPlayer.pose, enemy.facingRight, hitFlash)
             val needW = if (useHighResEntities) VoxelBasicEnemyRasterizer.HI_W else VoxelBasicEnemyRasterizer.SCRATCH_W
             val needH = if (useHighResEntities) VoxelBasicEnemyRasterizer.HI_H else VoxelBasicEnemyRasterizer.SCRATCH_H
@@ -2758,7 +3180,7 @@ class PixelRenderer {
                 scaleX = scaleX,
                 scaleY = scaleY
             )
-            val slot = (elite.id and 0x7FFFFFFF) % ELITE_POOL_SIZE
+            val slot = acquirePoolSlot(elite.id, elitePoolIds, elitePoolLastUsed, ELITE_POOL_SIZE)
             val poseKey = eliteEnemyRasterizer.computePoseKey(elite.animPlayer.pose, elite.facingRight, hitFlash)
             val needW = if (useHighResEntities) VoxelEliteEnemyRasterizer.HI_W else VoxelEliteEnemyRasterizer.SCRATCH_W
             val needH = if (useHighResEntities) VoxelEliteEnemyRasterizer.HI_H else VoxelEliteEnemyRasterizer.SCRATCH_H
@@ -2813,6 +3235,35 @@ class PixelRenderer {
                 canvas.drawRect(bx, by, bx + fillW, by + barH, fillPaint)
             }
         }
+    }
+
+    private fun acquirePoolSlot(
+        entityId: Int,
+        poolIds: IntArray,
+        poolLastUsed: LongArray,
+        poolSize: Int
+    ): Int {
+        var freeSlot = -1
+        var oldestSlot = 0
+        var oldestSeq = Long.MAX_VALUE
+        for (i in 0 until poolSize) {
+            val id = poolIds[i]
+            if (id == entityId) {
+                poolLastUsed[i] = ++poolUsageSeq
+                return i
+            }
+            if (id == -1 && freeSlot == -1) {
+                freeSlot = i
+            }
+            val seq = poolLastUsed[i]
+            if (seq < oldestSeq) {
+                oldestSeq = seq
+                oldestSlot = i
+            }
+        }
+        val chosen = if (freeSlot >= 0) freeSlot else oldestSlot
+        poolLastUsed[chosen] = ++poolUsageSeq
+        return chosen
     }
 
     private fun drawDragonKing25D(
@@ -3796,11 +4247,7 @@ class PixelRenderer {
 
         val useHighRes = textureQuality >= TextureQualityTier.MEDIUM
         val hitFlash = (boss.hitFlashTimer / 0.16f).coerceIn(0f, 1f)
-        val quantTime = (boss.driver.runtime.elapsed * 30f).toInt().toLong()
-        val quantPhase = boss.currentPhase.toLong()
-        val animOrd = boss.driver.runtime.current.ordinal.toLong()
-        val frameKey = (quantTime shl 16) or (animOrd shl 8) or (quantPhase shl 4) or
-            (if (boss.facingRight) 1L else 0L) or ((hitFlash * 7f).toInt().toLong() shl 1)
+        val frameKey = vorakRasterizer.computePoseKey(boss.driver.rig, boss.facingRight, hitFlash)
 
         val needW = if (useHighRes) VoxelVorakRasterizer.HI_W else VoxelVorakRasterizer.SCRATCH_W
         val needH = if (useHighRes) VoxelVorakRasterizer.HI_H else VoxelVorakRasterizer.SCRATCH_H

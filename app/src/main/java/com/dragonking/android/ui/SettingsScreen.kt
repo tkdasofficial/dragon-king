@@ -30,12 +30,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,11 +58,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dragonking.android.R
-import com.dragonking.android.backend.AuthMetaInfo
-import com.dragonking.android.backend.AuthSessionState
-import com.dragonking.android.backend.CloudSyncStatus
-import com.dragonking.android.backend.EmailMasker
-import com.dragonking.android.backend.SupportTicketViewModel
+import com.dragonking.android.backup.BackupStorageStatus
+import com.dragonking.android.backup.BackupUiState
 import com.dragonking.android.graphics.CompatibilityEvaluation
 import com.dragonking.android.graphics.CompatibilityStatus
 import com.dragonking.android.graphics.DeviceCapabilityDetector
@@ -67,7 +67,6 @@ import com.dragonking.android.graphics.DeviceCapabilityProfile
 import com.dragonking.android.graphics.DeviceTier
 import com.dragonking.android.graphics.GraphicsCompatibilityMatrix
 import com.dragonking.android.graphics.PerformanceTelemetrySnapshot
-import com.dragonking.android.progression.AuthProvider
 import com.dragonking.android.progression.LocalPlayerAccount
 import com.dragonking.android.settings.AmbientOcclusionLevel
 import com.dragonking.android.settings.AnisotropicFilteringLevel
@@ -102,12 +101,16 @@ import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
 import com.dragonking.android.ui.theme.UiBorderGold
 import com.dragonking.android.ui.theme.UiBorderMuted
+import com.dragonking.android.ui.theme.UiBorderSubtle
 import com.dragonking.android.ui.theme.UiCrimsonLight
 import com.dragonking.android.ui.theme.UiEmeraldLight
 import com.dragonking.android.ui.theme.UiGlassBottom
+import com.dragonking.android.ui.theme.UiGlassInset
 import com.dragonking.android.ui.theme.UiGlassTop
 import com.dragonking.android.ui.theme.UiTextPrimary
 import com.dragonking.android.ui.theme.UiTextSecondary
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -149,30 +152,28 @@ fun SettingsWindowOverlay(
     onApplyRecommendedGraphics: () -> Unit = {},
     onRunGraphicsBenchmark: () -> Unit = {},
     playerAccount: LocalPlayerAccount = LocalPlayerAccount(),
-    authSession: AuthSessionState = AuthSessionState(),
-    authMetaInfo: AuthMetaInfo = AuthMetaInfo(),
-    cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
-    authBusy: Boolean = false,
-    authErrorMessage: String? = null,
-    authStatusMessage: String? = null,
-    supportTickets: List<SupportTicketViewModel> = emptyList(),
-    onManualCloudSync: () -> Unit = {},
-    onOpenHeavenOtpUpgrade: () -> Unit = {},
-    onLinkGuestWithGoogle: () -> Unit = {},
-    onSubmitSupportTicket: (String, String, String) -> Unit = { _, _, _ -> },
-    onSwitchOrSignOut: () -> Unit = {},
-    onClearAuthFeedback: () -> Unit = {},
+    backupState: BackupUiState = BackupUiState(),
+    onSaveUsername: (String) -> Unit = {},
+    onSelectBackupFolder: () -> Unit = {},
+    onSyncBackupFolderNow: () -> Unit = {},
+    onToggleAutoSyncFolder: (Boolean) -> Unit = {},
+    onExportBackupZip: () -> Unit = {},
+    onImportBackupZip: () -> Unit = {},
+    onConfirmZipRestore: () -> Unit = {},
+    onDismissZipRestore: () -> Unit = {},
+    onConfirmFolderRestore: () -> Unit = {},
+    onConfirmLinkFolderWithoutOverwrite: () -> Unit = {},
+    onDismissFolderRestore: () -> Unit = {},
+    onClearBackupFeedback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showResetConfirm by remember { mutableStateOf(false) }
     var pendingWarningGraphics by remember { mutableStateOf<Pair<GraphicsSettingsState, CompatibilityEvaluation>?>(null) }
-    var showSupportDialog by remember { mutableStateOf(false) }
-    var showLogoutConfirm by remember { mutableStateOf(false) }
 
     BackHandler {
         when {
-            showLogoutConfirm -> showLogoutConfirm = false
-            showSupportDialog -> showSupportDialog = false
+            backupState.pendingZipRestore != null -> onDismissZipRestore()
+            backupState.pendingFolderBackupDecision != null -> onDismissFolderRestore()
             pendingWarningGraphics != null -> pendingWarningGraphics = null
             showResetConfirm -> showResetConfirm = false
             else -> onClose()
@@ -200,7 +201,7 @@ fun SettingsWindowOverlay(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            val leftRailWidth = (maxWidth * 0.19f).coerceIn(118.dp, 150.dp)
+            val leftRailWidth = (maxWidth * 0.21f).coerceIn(124.dp, 162.dp)
 
             Row(
                 modifier = Modifier
@@ -230,19 +231,6 @@ fun SettingsWindowOverlay(
                             )
                         }
                     }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(SettingsDividerHairline)
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    SettingsRailLogoutButton(
-                        onClick = { showLogoutConfirm = true }
-                    )
                 }
 
                 // Vertical Hairline Divider
@@ -297,16 +285,16 @@ fun SettingsWindowOverlay(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             SettingsCompactActionButton(
-                                label = "ACCOUNT",
-                                primaryGold = activeCategory == SettingsCategory.ACCOUNT,
+                                label = stringResource(R.string.settings_backup_header_btn),
+                                primaryGold = activeCategory == SettingsCategory.BACKUP,
                                 accentColor = DragonGold,
                                 borderColor = UiBorderGold,
                                 minWidth = 82.dp,
                                 fontSize = 10.sp,
-                                tag = "settings_account_button",
+                                tag = "settings_backup_button",
                                 onClick = {
-                                    onClearAuthFeedback()
-                                    onSelectCategory(SettingsCategory.ACCOUNT)
+                                    onClearBackupFeedback()
+                                    onSelectCategory(SettingsCategory.BACKUP)
                                 }
                             )
                             Text(
@@ -395,22 +383,16 @@ fun SettingsWindowOverlay(
                                 onMasterToggle = onMasterNotificationsChange,
                                 onTypeToggle = onNotificationTypeToggle
                             )
-                            SettingsCategory.ACCOUNT -> AccountSettingsPage(
+                            SettingsCategory.BACKUP -> ProfileBackupSettingsPage(
                                 account = playerAccount,
-                                session = authSession,
-                                authMeta = authMetaInfo,
-                                syncStatus = cloudSyncStatus,
-                                busy = authBusy,
-                                errorMessage = authErrorMessage,
-                                statusMessage = authStatusMessage,
-                                onOpenHeavenOtpUpgrade = onOpenHeavenOtpUpgrade,
-                                onLinkGuestWithGoogle = onLinkGuestWithGoogle,
-                                onManualSync = onManualCloudSync,
-                                onOpenSupport = {
-                                    onClearAuthFeedback()
-                                    showSupportDialog = true
-                                },
-                                onRequestLogout = { showLogoutConfirm = true }
+                                backupState = backupState,
+                                onSaveUsername = onSaveUsername,
+                                onSelectFolder = onSelectBackupFolder,
+                                onSyncNow = onSyncBackupFolderNow,
+                                onToggleAutoSync = onToggleAutoSyncFolder,
+                                onExportZip = onExportBackupZip,
+                                onImportZip = onImportBackupZip,
+                                onClearFeedback = onClearBackupFeedback
                             )
                         }
                     }
@@ -449,27 +431,49 @@ fun SettingsWindowOverlay(
             )
         }
 
-        if (showLogoutConfirm) {
-            LogoutConfirmationDialog(
-                onConfirm = {
-                    showLogoutConfirm = false
-                    onSwitchOrSignOut()
-                },
-                onDismiss = { showLogoutConfirm = false }
+        backupState.pendingZipRestore?.let { payload ->
+            val preview = payload.preview
+            BackupRestorePreviewDialog(
+                title = stringResource(R.string.backup_zip_restore_title),
+                body = stringResource(
+                    R.string.backup_restore_preview_body,
+                    preview.username,
+                    preview.playerId,
+                    preview.accountLevel,
+                    preview.coins,
+                    preview.gems,
+                    preview.unlockedStageCount
+                ),
+                confirmLabel = stringResource(R.string.backup_restore_action),
+                cancelLabel = stringResource(R.string.settings_cancel),
+                dialogTag = "backup_restore_confirm_dialog",
+                confirmTag = "backup_restore_confirm_button",
+                cancelTag = "backup_restore_cancel_button",
+                onConfirm = onConfirmZipRestore,
+                onCancel = onDismissZipRestore
             )
         }
 
-        if (showSupportDialog) {
-            SupportTicketFormDialog(
-                tickets = supportTickets,
-                busy = authBusy,
-                errorMessage = authErrorMessage,
-                statusMessage = authStatusMessage,
-                onSubmitTicket = onSubmitSupportTicket,
-                onDismiss = {
-                    onClearAuthFeedback()
-                    showSupportDialog = false
-                }
+        backupState.pendingFolderBackupDecision?.let { payload ->
+            val preview = payload.preview
+            BackupRestorePreviewDialog(
+                title = stringResource(R.string.backup_existing_found_title),
+                body = stringResource(
+                    R.string.backup_existing_found_body,
+                    preview.username,
+                    preview.accountLevel,
+                    preview.coins,
+                    preview.gems,
+                    preview.unlockedStageCount
+                ),
+                confirmLabel = stringResource(R.string.backup_restore_action),
+                cancelLabel = stringResource(R.string.backup_link_keep_current),
+                dialogTag = "backup_folder_restore_dialog",
+                confirmTag = "backup_folder_restore_button",
+                cancelTag = "backup_folder_link_keep_button",
+                onConfirm = onConfirmFolderRestore,
+                onCancel = onConfirmLinkFolderWithoutOverwrite,
+                onDismissRequest = onDismissFolderRestore
             )
         }
     }
@@ -1583,261 +1587,232 @@ private fun NotificationsSettingsPage(
 }
 
 @Composable
-private fun AccountSettingsPage(
+private fun ProfileBackupSettingsPage(
     account: LocalPlayerAccount,
-    session: AuthSessionState,
-    authMeta: AuthMetaInfo,
-    syncStatus: CloudSyncStatus,
-    busy: Boolean,
-    errorMessage: String?,
-    statusMessage: String?,
-    onOpenHeavenOtpUpgrade: () -> Unit,
-    onLinkGuestWithGoogle: () -> Unit,
-    onManualSync: () -> Unit,
-    onOpenSupport: () -> Unit,
-    onRequestLogout: () -> Unit
+    backupState: BackupUiState,
+    onSaveUsername: (String) -> Unit,
+    onSelectFolder: () -> Unit,
+    onSyncNow: () -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
+    onExportZip: () -> Unit,
+    onImportZip: () -> Unit,
+    onClearFeedback: () -> Unit
 ) {
-    var showAdvanced by remember { mutableStateOf(false) }
+    var usernameInput by rememberSaveable(account.username) {
+        mutableStateOf(account.username.ifBlank { "DragonHero" })
+    }
+    val prefs = backupState.preferences
 
-    val accountTypeLabel = when (account.authProvider) {
-        AuthProvider.EMAIL -> "HEAVEN"
-        AuthProvider.GOOGLE -> "Google"
-        AuthProvider.GUEST -> "Guest"
-        AuthProvider.NONE -> "Unassigned"
+    val statusText = when (prefs.storageStatus) {
+        BackupStorageStatus.NOT_CONFIGURED -> stringResource(R.string.backup_status_not_configured)
+        BackupStorageStatus.CONFIGURED -> stringResource(R.string.backup_status_configured)
+        BackupStorageStatus.PERMISSION_REQUIRED -> stringResource(R.string.backup_status_permission_required)
     }
-    val linkedMethodsLabel = remember(authMeta.providers, account.authProvider) {
-        val mapped = authMeta.providers.mapNotNull { raw ->
-            when (raw.trim().lowercase()) {
-                "heaven", "email" -> "HEAVEN"
-                "google" -> "Google"
-                "guest", "anonymous" -> "Guest"
-                "" -> null
-                else -> raw.trim().replaceFirstChar { ch -> ch.uppercase() }
-            }
-        }.distinct()
-        if (mapped.isNotEmpty()) mapped.joinToString(", ") else accountTypeLabel
+    val statusColor = when (prefs.storageStatus) {
+        BackupStorageStatus.NOT_CONFIGURED -> DragonAmber
+        BackupStorageStatus.CONFIGURED -> UiEmeraldLight
+        BackupStorageStatus.PERMISSION_REQUIRED -> UiCrimsonLight
     }
-    val resolvedMaskedEmail = remember(authMeta.maskedEmail, account.maskedEmail, session.maskedEmail, session.email) {
-        val raw = authMeta.maskedEmail.ifBlank {
-            account.maskedEmail.ifBlank { session.resolveMaskedEmail() }
-        }
-        when {
-            raw.isBlank() -> "Not linked"
-            "***" in raw -> raw
-            else -> EmailMasker.mask(raw).ifBlank { "Not linked" }
+    val lastBackupLabel = remember(prefs.lastBackupTimestampMillis) {
+        if (prefs.lastBackupTimestampMillis <= 0L) {
+            "Never"
+        } else {
+            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(prefs.lastBackupTimestampMillis))
         }
     }
-    val createdDateLabel = remember(authMeta.createdAtIso, account.createdAtIso) {
-        val iso = authMeta.createdAtIso.ifBlank { account.createdAtIso }
-        if (iso.length >= 10) iso.take(10) else "Active"
-    }
-    val accountStatusLabel = authMeta.accountStatus.ifBlank {
-        if (session.isSignedIn) "Online" else "Pending"
-    }
 
-    Box(
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = UiTextPrimary,
+        unfocusedTextColor = UiTextPrimary,
+        focusedContainerColor = UiGlassInset,
+        unfocusedContainerColor = UiGlassInset,
+        focusedBorderColor = DragonGold,
+        unfocusedBorderColor = SettingsSegmentBorder,
+        focusedLabelColor = DragonGold,
+        unfocusedLabelColor = UiTextSecondary
+    )
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("settings_page_account")
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("settings_page_backup"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        backupState.errorMessage?.let { msg ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(UiCrimsonLight.copy(alpha = 0.14f), RectangleShape)
+                    .border(0.8.dp, UiCrimsonLight, RectangleShape)
+                    .clickable(onClick = onClearFeedback)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("settings_backup_error")
+            ) {
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    color = UiCrimsonLight
+                )
+            }
+        }
+
+        backupState.statusMessage?.let { msg ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(UiEmeraldLight.copy(alpha = 0.14f), RectangleShape)
+                    .border(0.8.dp, UiEmeraldLight, RectangleShape)
+                    .clickable(onClick = onClearFeedback)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("settings_backup_status")
+            ) {
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    color = UiEmeraldLight
+                )
+            }
+        }
+
+        SettingsSectionHeader(stringResource(R.string.settings_profile_section))
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .fillMaxWidth()
+                .background(SettingsRowFeaturedBg, RectangleShape)
+                .border(1.dp, UiBorderGold, RectangleShape)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            errorMessage?.let { msg ->
-                Box(
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = usernameInput,
+                    onValueChange = { usernameInput = it },
+                    label = { Text(stringResource(R.string.settings_profile_username_label)) },
+                    singleLine = true,
+                    colors = fieldColors,
+                    shape = RectangleShape,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(UiCrimsonLight.copy(alpha = 0.14f), RectangleShape)
-                        .border(0.8.dp, UiCrimsonLight, RectangleShape)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("settings_account_error")
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        color = UiCrimsonLight
-                    )
-                }
-            }
-            statusMessage?.let { msg ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(UiEmeraldLight.copy(alpha = 0.14f), RectangleShape)
-                        .border(0.8.dp, UiEmeraldLight, RectangleShape)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("settings_account_status")
-                ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        color = UiEmeraldLight
-                    )
-                }
-            }
-
-            SettingsSectionHeader(stringResource(R.string.settings_account_section_overview))
-
-            AccountKeyValueRow(
-                label = "Username",
-                value = account.username.ifBlank { "DragonHero" },
-                valueTag = "account_value_username",
-                highlight = true
-            )
-            AccountKeyValueRow(
-                label = "Player ID",
-                value = account.playerId.ifBlank { "PENDING" },
-                valueTag = "account_value_player_id"
-            )
-            AccountKeyValueRow(
-                label = "Account Type",
-                value = accountTypeLabel,
-                valueTag = "account_value_type"
-            )
-            AccountKeyValueRow(
-                label = "Linked Methods",
-                value = linkedMethodsLabel,
-                valueTag = "account_value_linked_methods"
-            )
-            AccountKeyValueRow(
-                label = "Email",
-                value = resolvedMaskedEmail,
-                valueTag = "account_value_masked_email"
-            )
-            AccountKeyValueRow(
-                label = "Created",
-                value = createdDateLabel,
-                valueTag = "account_value_created_date"
-            )
-            AccountKeyValueRow(
-                label = "Status",
-                value = accountStatusLabel,
-                valueTag = "account_value_status",
-                valueColor = UiEmeraldLight
-            )
-
-            SettingsSectionHeader(stringResource(R.string.settings_account_section_security))
-
-            if (account.authProvider == AuthProvider.GUEST) {
-                SettingsRowContainer(
-                    label = "HEAVEN Email (OTP)",
-                    description = "Upgrade Guest with 8-digit verification",
-                    featured = true
-                ) {
-                    SettingsCompactActionButton(
-                        label = if (busy) "BUSY" else "LINK EMAIL",
-                        primaryGold = true,
-                        minWidth = 96.dp,
-                        tag = "account_link_heaven_otp_button",
-                        onClick = { if (!busy) onOpenHeavenOtpUpgrade() }
-                    )
-                }
-                SettingsRowContainer(
-                    label = "Google Account",
-                    description = "Link Google without losing Guest progress",
-                    featured = true
-                ) {
-                    SettingsCompactActionButton(
-                        label = if (busy) "BUSY" else "LINK GOOGLE",
-                        accentColor = DragonGold,
-                        borderColor = UiBorderGold,
-                        minWidth = 96.dp,
-                        tag = "account_link_google_button",
-                        onClick = { if (!busy) onLinkGuestWithGoogle() }
-                    )
-                }
-            }
-
-            SettingsRowContainer(
-                label = "Cloud Sync",
-                description = "${syncStatus.lastSyncMessage} (${syncStatus.pendingQueueCount} pending)"
-            ) {
+                        .weight(1f)
+                        .testTag("profile_username_input")
+                )
                 SettingsCompactActionButton(
-                    label = if (syncStatus.isSyncing) "SYNCING" else "SYNC NOW",
+                    label = stringResource(R.string.settings_save),
+                    primaryGold = true,
+                    minWidth = 84.dp,
+                    tag = "profile_save_username_button",
+                    onClick = { onSaveUsername(usernameInput) }
+                )
+            }
+            Text(
+                text = stringResource(R.string.guest_username_hint),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                color = UiTextSecondary
+            )
+        }
+
+        ProfileBackupKeyValueRow(
+            label = stringResource(R.string.settings_profile_uuid_label),
+            value = account.playerId.ifBlank { "GENERATING..." },
+            valueTag = "profile_uuid_value"
+        )
+
+        SettingsSectionHeader(stringResource(R.string.settings_backup_folder_section))
+
+        ProfileBackupKeyValueRow(
+            label = stringResource(R.string.backup_folder_status_label),
+            value = statusText,
+            valueTag = "backup_folder_status_value",
+            valueColor = statusColor,
+            highlight = prefs.storageStatus == BackupStorageStatus.PERMISSION_REQUIRED
+        )
+
+        ProfileBackupKeyValueRow(
+            label = stringResource(R.string.backup_folder_location_label),
+            value = prefs.treeDisplayName.ifBlank { stringResource(R.string.backup_folder_none_selected) },
+            valueTag = "backup_folder_name_value"
+        )
+
+        ProfileBackupKeyValueRow(
+            label = stringResource(R.string.backup_last_sync_label),
+            value = lastBackupLabel,
+            valueTag = "backup_last_timestamp_value"
+        )
+
+        SettingsRowContainer(
+            label = stringResource(R.string.backup_auto_sync_label),
+            description = stringResource(R.string.backup_auto_sync_desc)
+        ) {
+            SettingsOnOffSwitch(
+                checked = prefs.autoSyncEnabled,
+                onCheckedChange = onToggleAutoSync,
+                tagPrefix = "backup_autosync"
+            )
+        }
+
+        SettingsRowContainer(
+            label = stringResource(R.string.backup_folder_actions_label),
+            description = stringResource(R.string.backup_folder_actions_desc),
+            featured = true
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SettingsCompactActionButton(
+                    label = stringResource(R.string.backup_change_folder_btn),
+                    accentColor = DragonGold,
+                    borderColor = UiBorderGold,
+                    minWidth = 108.dp,
+                    tag = "backup_change_folder_button",
+                    onClick = { if (!backupState.busy) onSelectFolder() }
+                )
+                SettingsCompactActionButton(
+                    label = if (backupState.busy) stringResource(R.string.backup_syncing_btn) else stringResource(R.string.backup_sync_now_btn),
+                    primaryGold = prefs.storageStatus == BackupStorageStatus.CONFIGURED,
                     minWidth = 90.dp,
-                    tag = "account_sync_now_button",
-                    onClick = onManualSync
+                    tag = "backup_sync_now_button",
+                    onClick = { if (!backupState.busy) onSyncNow() }
                 )
             }
+        }
 
-            SettingsRowContainer(
-                label = "Player Support",
-                description = "Tickets & account assistance"
-            ) {
-                SettingsCompactActionButton(
-                    label = "SUPPORT",
-                    minWidth = 90.dp,
-                    tag = "account_open_support_button",
-                    onClick = onOpenSupport
-                )
-            }
+        SettingsSectionHeader(stringResource(R.string.settings_backup_zip_section))
 
-            SettingsRowContainer(
-                label = "Session",
-                description = "Sign out of this Dragon King account"
-            ) {
-                SettingsCompactActionButton(
-                    label = "LOGOUT",
-                    accentColor = UiCrimsonLight,
-                    borderColor = UiCrimsonLight.copy(alpha = 0.75f),
-                    fillColor = Color(0xFF281219),
-                    minWidth = 90.dp,
-                    tag = "account_sign_out_button",
-                    onClick = onRequestLogout
-                )
-            }
+        SettingsRowContainer(
+            label = stringResource(R.string.backup_export_zip_label),
+            description = stringResource(R.string.backup_export_zip_desc)
+        ) {
+            SettingsCompactActionButton(
+                label = stringResource(R.string.backup_export_zip_btn),
+                primaryGold = true,
+                minWidth = 128.dp,
+                tag = "backup_export_zip_button",
+                onClick = { if (!backupState.busy) onExportZip() }
+            )
+        }
 
-            SettingsSectionHeader(stringResource(R.string.settings_account_section_advanced))
-
-            SettingsRowContainer(
-                label = "Technical Details",
-                description = if (showAdvanced) "Tap to collapse" else "Safe session metadata (no tokens)"
-            ) {
-                SettingsCompactActionButton(
-                    label = if (showAdvanced) "HIDE" else "VIEW",
-                    minWidth = 76.dp,
-                    tag = "settings_account_advanced_toggle",
-                    onClick = { showAdvanced = !showAdvanced }
-                )
-            }
-
-            if (showAdvanced) {
-                val safeLastSignIn = remember(authMeta.lastSignInAtIso, account.lastLoginAtIso) {
-                    val iso = authMeta.lastSignInAtIso.ifBlank { account.lastLoginAtIso }
-                    if (iso.length >= 16) iso.take(16).replace("T", " ") else if (iso.isBlank()) "Current session" else iso
-                }
-                val safeProviders = linkedMethodsLabel
-                val maskedUidRef = remember(session.userId, account.playerId) {
-                    val uid = session.userId.ifBlank { account.playerId }
-                    if (uid.length > 8) "${uid.take(4)}...${uid.takeLast(4)}" else uid.ifBlank { "N/A" }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(SettingsRowBg, RectangleShape)
-                        .border(0.8.dp, SettingsRowBorder, RectangleShape)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .testTag("account_advanced_panel"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    AdvancedAccountLine("Account Ref", maskedUidRef)
-                    AdvancedAccountLine("Auth Providers", safeProviders)
-                    AdvancedAccountLine("Email Verified", if (authMeta.emailVerified) "Yes" else "No")
-                    AdvancedAccountLine("Last Sign-In", safeLastSignIn)
-                    AdvancedAccountLine("Cloud Queue", "${syncStatus.pendingQueueCount} pending")
-                }
-            }
+        SettingsRowContainer(
+            label = stringResource(R.string.backup_import_zip_label),
+            description = stringResource(R.string.backup_import_zip_desc)
+        ) {
+            SettingsCompactActionButton(
+                label = stringResource(R.string.backup_import_zip_btn),
+                accentColor = DragonGold,
+                borderColor = UiBorderGold,
+                minWidth = 128.dp,
+                tag = "backup_import_zip_button",
+                onClick = { if (!backupState.busy) onImportZip() }
+            )
         }
     }
 }
 
 @Composable
-private fun AccountKeyValueRow(
+private fun ProfileBackupKeyValueRow(
     label: String,
     value: String,
     valueTag: String,
@@ -1853,42 +1828,103 @@ private fun AccountKeyValueRow(
             style = MaterialTheme.typography.labelLarge.copy(
                 fontFamily = HudBodyFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.5.sp
+                fontSize = 11.sp
             ),
-            color = if (highlight) DragonGold else valueColor,
+            color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.End,
             modifier = Modifier
-                .widthIn(max = 200.dp)
+                .widthIn(max = 220.dp)
                 .testTag(valueTag)
         )
     }
 }
 
 @Composable
-private fun AdvancedAccountLine(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+private fun BackupRestorePreviewDialog(
+    title: String,
+    body: String,
+    confirmLabel: String,
+    cancelLabel: String,
+    dialogTag: String,
+    confirmTag: String,
+    cancelTag: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    onDismissRequest: () -> Unit = onCancel
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xB305070D))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismissRequest
+            )
+            .padding(20.dp)
+            .testTag(dialogTag),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = HudBodyFontFamily,
-                fontSize = 10.sp
-            ),
-            color = UiTextSecondary
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = HudBodyFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 10.sp
-            ),
-            color = UiTextPrimary
-        )
+        Column(
+            modifier = Modifier
+                .widthIn(min = 290.dp, max = 440.dp)
+                .dragonGlassPanel(
+                    cornerRadius = 0.dp,
+                    topColor = UiGlassTop,
+                    bottomColor = UiGlassBottom,
+                    borderColor = UiBorderGold,
+                    borderWidth = 1.dp
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = HudBodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    letterSpacing = 0.8.sp
+                ),
+                color = DragonGold
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                ),
+                color = UiTextPrimary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DragonTacticalButton(
+                    label = cancelLabel,
+                    onClick = onCancel,
+                    tag = cancelTag,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                )
+                DragonGoldActionButton(
+                    label = confirmLabel,
+                    onClick = onConfirm,
+                    tag = confirmTag,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                )
+            }
+        }
     }
 }
+

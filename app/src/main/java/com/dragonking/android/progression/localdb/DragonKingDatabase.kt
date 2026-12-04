@@ -13,11 +13,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlayerProgressionEntity::class,
         PlayerProfileStatsEntity::class,
         LevelProgressEntity::class,
-        KnownUsernameEntity::class,
-        PendingSyncOpEntity::class,
-        BackendCacheEntity::class
+        KnownUsernameEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class DragonKingDatabase : RoomDatabase() {
@@ -54,6 +52,19 @@ abstract class DragonKingDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS pending_sync_ops")
+                db.execSQL("DROP TABLE IF EXISTS backend_cache")
+                db.execSQL("ALTER TABLE player_progression ADD COLUMN royalePityCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player_progression ADD COLUMN dragonPassXp INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player_progression ADD COLUMN dragonPassCurrentTier INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE player_progression ADD COLUMN dragonPassHasPremium INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE player_progression ADD COLUMN passClaimedKeysSerialized TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE player_progression ADD COLUMN claimedAchievementIdsSerialized TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: DragonKingDatabase? = null
 
@@ -64,7 +75,7 @@ abstract class DragonKingDatabase : RoomDatabase() {
                     DragonKingDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

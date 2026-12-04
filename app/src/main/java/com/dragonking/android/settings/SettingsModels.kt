@@ -6,7 +6,7 @@ enum class SettingsCategory(val title: String, val tag: String) {
     SOUND("SOUND", "settings_nav_sound"),
     VIBRATION("VIBRATION", "settings_nav_vibration"),
     NOTIFICATIONS("NOTIFICATIONS", "settings_nav_notifications"),
-    ACCOUNT("ACCOUNT", "settings_nav_account")
+    BACKUP("PROFILE & BACKUP", "settings_nav_backup")
 }
 
 enum class ControlMode(val label: String) {

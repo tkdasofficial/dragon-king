@@ -446,7 +446,7 @@ object GraphicsBenchmarkRunner {
 
         val sorted = frameSamplesMs.sortedArray()
         val avgMs = frameSamplesMs.average().toFloat().coerceAtLeast(0.25f)
-        val p95Index = ((sorted.size - 1) * 0.95f).roundToInt().coerceIn(0, sorted.lastIndex)
+        val p95Index = (kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceIn(0, sorted.lastIndex)
         val p95Ms = sorted[p95Index]
 
         // Blend measured CPU/Canvas frame time with display refresh & GPU capability

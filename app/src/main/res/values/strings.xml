@@ -38,41 +38,11 @@
     <string name="action_respawn">RESPAWN</string>
     <string name="checkpoint_saved_banner">CHECKPOINT SAVED</string>
     <string name="next_level_unavailable">MORE STAGES COMING SOON!</string>
-    <string name="mode_select_close">Close Mode Selection</string>
-    <string name="mode_select_header">MODE &amp; STAGE SELECT</string>
-    <string name="selected_mode_prefix">SELECTED MODE:</string>
-    <string name="selected_level_prefix">SELECTED LEVEL:</string>
-    <string name="mode_rank">RANK MODE</string>
-    <string name="mode_pvp">PVP MODE</string>
-    <string name="mode_challenge">CHALLENGE MODE</string>
-    <string name="mode_create_room">CREATE ROOM</string>
-    <string name="mode_rank_subtitle">PRIMARY PROGRESSION</string>
-    <string name="mode_rank_xp_title">ACCOUNT XP</string>
-    <string name="mode_rank_xp_note">Coins, enemies, tasks &amp; 3-heart clears boost Account XP (separate from Game Level).</string>
+    <string name="mode_select_close">Close Stage Selection</string>
     <string name="mode_level_unlocked">UNLOCKED</string>
     <string name="mode_level_locked">LOCKED</string>
     <string name="mode_level_selected">SELECTED</string>
     <string name="mode_level_cleared">CLEARED</string>
-    <string name="mode_pvp_title">PVP ARENA</string>
-    <string name="mode_pvp_desc">Competitive Player vs Player dragon battles. Coming in a future update — backend matchmaking ready.</string>
-    <string name="mode_challenge_title">CHALLENGE CO-OP</string>
-    <string name="mode_challenge_desc">Team up with multiple players on a chosen level to conquer shared objectives. Coming in a future update.</string>
-    <string name="mode_alpha_badge">ALPHA PREVIEW • COMING SOON</string>
-    <string name="room_popup_title">CREATE ROOM</string>
-    <string name="room_popup_subtitle">Select a room type to configure session settings.</string>
-    <string name="room_challenge_title">CHALLENGE ROOM</string>
-    <string name="room_challenge_desc">Co-op squad objective run on a chosen stage.</string>
-    <string name="room_pvp_title">PVP ROOM</string>
-    <string name="room_pvp_desc">Competitive duel match against rival players.</string>
-    <string name="room_config_challenge_header">CHALLENGE SETTINGS</string>
-    <string name="room_config_pvp_header">PVP SETTINGS</string>
-    <string name="room_config_stage_label">STAGE</string>
-    <string name="room_config_squad_label">SQUAD SIZE</string>
-    <string name="room_config_objective_label">OBJECTIVE</string>
-    <string name="room_config_format_label">MATCH FORMAT</string>
-    <string name="room_config_rules_label">VICTORY RULE</string>
-    <string name="room_config_hazards_label">ARENA HAZARDS</string>
-    <string name="room_alpha_notice">Alpha local preview — %1$s hosting activates with multiplayer backend.</string>
     <string name="profile_title">PLAYER PROFILE</string>
     <string name="profile_close">Close Profile</string>
     <string name="profile_nav_overview">OVERVIEW</string>
@@ -82,7 +52,8 @@
     <string name="profile_uid_format">ID: %1$s</string>
     <string name="profile_xp_progress_format">XP %1$d / %2$d</string>
     <string name="profile_xp_next_level_format">%1$d XP TO LV. %2$d</string>
-    <string name="profile_overview_subtitle">ACCOUNT &amp; GAMEPLAY SUMMARY</string>
+    <string name="profile_account_xp_title">ACCOUNT XP</string>
+    <string name="profile_overview_subtitle">OFFLINE PROFILE &amp; GAMEPLAY SUMMARY</string>
     <string name="profile_player_statistics_title">PLAYER STATISTICS</string>
     <string name="profile_stat_play_time">TOTAL PLAY TIME</string>
     <string name="profile_stat_levels_completed">LEVELS COMPLETED</string>
@@ -242,11 +213,8 @@
     <!-- Startup & Loading Experience -->
     <string name="heaven_logo_desc">HEAVEN</string>
     <string name="dragon_king_emblem_desc">Dragon King Emblem</string>
-    <string name="startup_banner_error_title">CONNECTION REQUIRED</string>
-    <string name="loading_error_title">CONNECTION REQUIRED</string>
-    <string name="startup_offline_error">Unable to connect to Dragon King servers. Please check your internet connection and try again.</string>
-    <string name="connection_lost_title">CONNECTION LOST</string>
-    <string name="connection_lost_retry">RETRY</string>
+    <string name="startup_banner_error_title">STARTUP ERROR</string>
+    <string name="loading_error_title">INITIALIZATION ERROR</string>
     <string name="loading_retry">RETRY</string>
     <string name="loading_back_lobby">RETURN TO LOBBY</string>
     <string name="loading_step_ready">Realm ready.</string>
@@ -260,45 +228,45 @@
     <string name="level_loading_step_entities">Spawning warriors, patrols, platforms, and gates...</string>
     <string name="level_loading_step_audio">Initializing stage audio and battle readiness...</string>
 
-    <!-- Authentication Selection -->
-    <string name="auth_heaven">HEAVEN</string>
-    <string name="auth_sign_in_heaven">Sign in with HEAVEN</string>
-    <string name="auth_google_desc">Google</string>
-    <string name="auth_sign_in_google">Sign in with Google</string>
-    <string name="auth_guest_desc">Guest</string>
-    <string name="auth_or_divider">or</string>
-    <string name="auth_more">More</string>
-    <string name="auth_terms_prefix">I agree to the </string>
-    <string name="auth_terms_link">Terms of Service</string>
-    <string name="auth_privacy_prefix">I acknowledge the </string>
-    <string name="auth_privacy_link">Privacy Policy</string>
-    <string name="auth_help_support">Help &amp; Support</string>
-    <string name="auth_accept_policies_error">Please agree to the Terms of Service and Privacy Policy before signing in.</string>
-    <string name="auth_terms_preview_body">By playing Dragon King, you agree to abide by fair-play rules, server-authoritative progression validation, and HEAVEN community standards.</string>
-    <string name="auth_privacy_preview_body">Dragon King stores your online profile, cloud progression, and linked sign-in identifiers securely on HEAVEN / Supabase servers.</string>
-    <string name="auth_help_preview_body">Need help with HEAVEN Email OTP, Google Sign-In, Guest account linking, or progression recovery? Review our policies or contact support.</string>
-
-    <!-- Online Account Settings & Logout -->
-    <string name="settings_account_section_overview">ACCOUNT OVERVIEW</string>
-    <string name="settings_account_section_security">LINKING &amp; ACTIONS</string>
-    <string name="settings_account_section_advanced">ADVANCED ACCOUNT INFORMATION</string>
-    <string name="logout_icon_desc">Log out</string>
-    <string name="logout_confirm_title">LOG OUT</string>
-    <string name="logout_confirm_body">Are you sure you want to log out of Dragon King?</string>
-    <string name="logout_confirm_action">Logout</string>
-    <string name="logout_cancel_action">Cancel</string>
-
-    <!-- Username Creation -->
-    <string name="guest_create_title">Create Your Account</string>
-    <string name="guest_create_subtitle">Claim your adventurer username to enter Dragon King.</string>
-    <string name="guest_username_label">Player Username</string>
-    <string name="guest_username_placeholder">e.g. DragonHero7</string>
+    <!-- Offline Backup Storage Setup & Settings Profile/Backup -->
     <string name="guest_username_hint">Letters &amp; numbers only (A-Z, a-z, 0-9), 3–16 characters</string>
-    <string name="guest_age_label">Age</string>
-    <string name="guest_age_placeholder">Enter age (5–120)</string>
-    <string name="guest_create_submit">CONTINUE</string>
-    <string name="guest_create_back">BACK</string>
-    <string name="guest_privacy_note">Saved securely on Dragon King cloud servers.</string>
+    <string name="backup_setup_title">LOCAL SAVE &amp; BACKUP SETUP</string>
+    <string name="backup_setup_body">Dragon King stores all saves strictly on your device. Choose or create a persistent DragonKing backup folder so your progress survives app uninstalls, or continue now and configure backups anytime in Settings → Profile &amp; Backup.</string>
+    <string name="backup_setup_create_auto">CREATE AUTOMATICALLY</string>
+    <string name="backup_setup_select_folder">SELECT FOLDER</string>
+    <string name="backup_setup_continue_without">CONTINUE WITHOUT FOLDER</string>
+    <string name="backup_existing_found_title">EXISTING BACKUP FOUND</string>
+    <string name="backup_existing_found_body">A valid Dragon King backup was found in this folder (%1$s • LV %2$d • %3$d Coins • %4$d Gems • %5$d Stages).\nRestore it now, or link this folder without overwriting current progress?</string>
+    <string name="backup_link_keep_current">LINK WITHOUT OVERWRITING</string>
+    <string name="backup_restore_action">RESTORE BACKUP</string>
+    <string name="backup_zip_restore_title">RESTORE FROM BACKUP ZIP</string>
+    <string name="backup_restore_preview_body">Profile: %1$s\nPlayer ID: %2$s\nLevel %3$d • %4$d Coins • %5$d Gems • %6$d Stages\n\nRestoring replaces current local save data and settings on this device.</string>
+    <string name="settings_backup_header_btn">BACKUP</string>
+    <string name="settings_profile_section">LOCAL PLAYER PROFILE</string>
+    <string name="settings_profile_username_label">Username</string>
+    <string name="settings_profile_uuid_label">Player UUID</string>
+    <string name="settings_backup_folder_section">EXTERNAL FOLDER BACKUP</string>
+    <string name="backup_folder_status_label">Backup Status</string>
+    <string name="backup_status_not_configured">NOT CONFIGURED</string>
+    <string name="backup_status_configured">CONFIGURED</string>
+    <string name="backup_status_permission_required">PERMISSION REQUIRED</string>
+    <string name="backup_folder_location_label">Linked Folder</string>
+    <string name="backup_folder_none_selected">None selected</string>
+    <string name="backup_last_sync_label">Last Synced</string>
+    <string name="backup_auto_sync_label">Auto-Sync Saves</string>
+    <string name="backup_auto_sync_desc">Automatically updates your linked DragonKing folder on progress &amp; settings changes</string>
+    <string name="backup_folder_actions_label">Folder Storage</string>
+    <string name="backup_folder_actions_desc">Link via Storage Access Framework (no storage permission required)</string>
+    <string name="backup_change_folder_btn">CREATE / CHANGE</string>
+    <string name="backup_sync_now_btn">SYNC NOW</string>
+    <string name="backup_syncing_btn">SYNCING…</string>
+    <string name="settings_backup_zip_section">PORTABLE ZIP ARCHIVE</string>
+    <string name="backup_export_zip_label">Export Backup ZIP</string>
+    <string name="backup_export_zip_desc">Save DragonKing_Backup_YYYY-MM-DD.zip to any folder</string>
+    <string name="backup_export_zip_btn">EXPORT BACKUP ZIP</string>
+    <string name="backup_import_zip_label">Import / Restore ZIP</string>
+    <string name="backup_import_zip_desc">Validate and restore profile, progress, inventory &amp; settings from ZIP</string>
+    <string name="backup_import_zip_btn">IMPORT / RESTORE ZIP</string>
 
     <!-- Level 3: The Forsaken Citadel -->
     <string name="boss_citadel_warden">CITADEL WARDEN</string>
@@ -312,136 +280,8 @@
     <string name="hud_freefall_badge">FREEFALL</string>
     <string name="hud_wind_warning">STORM GUST</string>
 
-    <!-- Stage 1 Batch A: Mode Selection, Team Mode & Horizontal Campaign Level Select -->
-    <string name="mode_hub_title">SELECT MODE</string>
-    <string name="mode_hub_level_mode_title">LEVEL MODE</string>
-    <string name="mode_hub_level_mode_desc">Campaign stages, bosses &amp; progression</string>
-    <string name="mode_hub_random_play_title">RANDOM PLAY</string>
-    <string name="mode_hub_random_play_desc">PvP Arena matchmaking entry</string>
+    <!-- Offline Level Selection -->
     <string name="campaign_level_select_title">LEVEL SELECTION</string>
     <string name="campaign_level_select_close">Close Level Selection</string>
-    <string name="random_play_title">RANDOM PLAY • PVP ARENA</string>
-    <string name="random_play_subtitle">ONLINE MATCHMAKING ENTRY POINT</string>
-    <string name="random_play_notice">Real-time PvP matchmaking and arena battles unlock in an upcoming multiplayer update.</string>
-    <string name="random_play_close">Close Random Play</string>
-    <string name="lobby_team_mode_desc">Team Mode</string>
-    <string name="team_mode_solo">SOLO</string>
-    <string name="team_mode_duo">DUO</string>
-    <string name="team_mode_squad">SQUAD</string>
-
-    <!-- Stage 1 Batch B: Friends Panel, Requests & Profile Social -->
-    <string name="lobby_friends_button_desc">Friends</string>
-    <string name="friends_panel_title">FRIENDS</string>
-    <string name="friends_panel_close">Close Friends</string>
-    <string name="friends_incoming_header">INCOMING REQUESTS</string>
-    <string name="friends_list_header">YOUR FRIENDS</string>
-    <string name="friends_find_header">FIND PLAYERS</string>
-    <string name="friends_search_placeholder">Search username or ID...</string>
-    <string name="friends_search_button">SEARCH</string>
-    <string name="friends_empty_list">No friends yet. Tap a player below to add them.</string>
-    <string name="friends_search_empty">No matching players found.</string>
-    <string name="friends_accept">ACCEPT</string>
-    <string name="friends_reject">REJECT</string>
-    <string name="friends_add_friend">ADD FRIEND</string>
-    <string name="friends_request_pending">PENDING</string>
-    <string name="friends_view_profile">PROFILE</string>
-    <string name="friends_delete_friend">DELETE FRIEND</string>
-    <string name="friends_like">LIKE</string>
-    <string name="friends_liked">LIKED</string>
-    <string name="friends_status_friend">FRIEND</string>
-
-    <!-- Stage 1 Batch C: World Requests & Teams -->
-    <string name="lobby_world_requests_desc">World Requests</string>
-    <string name="world_requests_title">WORLD REQUESTS</string>
-    <string name="world_requests_close">Close World Requests</string>
-    <string name="world_requests_empty">No active world requests. Broadcast your squad below!</string>
-    <string name="world_requests_create">CREATE WORLD REQUEST</string>
-    <string name="world_requests_cancel">CANCEL MY REQUEST</string>
-    <string name="world_requests_join_desc">Instant Join Team</string>
-    <string name="world_requests_leave_team">LEAVE TEAM</string>
-    <string name="world_requests_active_badge">ACTIVE</string>
-
-    <!-- Stage 2: Live Ping Indicator -->
-    <string name="hud_ping_quality_good">Good</string>
-    <string name="hud_ping_quality_moderate">Moderate</string>
-    <string name="hud_ping_quality_poor">Poor</string>
-    <string name="hud_ping_quality_connecting">Connecting</string>
-    <string name="hud_ping_quality_unavailable">Offline</string>
-    <string name="hud_ping_content_desc">Network latency %1$s, connection %2$s</string>
-
-    <!-- Stage 3: Campaign Co-op -->
-    <string name="coop_leader_only_level_notice">TEAM LEADER SELECTS LEVEL</string>
-    <string name="coop_member_ineligible_unlock_notice">NO NEXT-STAGE UNLOCK • REWARDS ONLY</string>
-    <string name="coop_match_status_title">CO-OP CAMPAIGN MATCH</string>
-    <string name="coop_confirm_ready">CONFIRM READY</string>
-    <string name="coop_cancel_prep">CANCEL MATCH</string>
-    <string name="coop_server_blocker_notice">Dedicated multiplayer game server endpoint is not deployed yet.</string>
-
-    <!-- Stage 4 Batch A: Match Lifecycle & Reconnection -->
-    <string name="action_leave_match">LEAVE MATCH</string>
-    <string name="leave_match_confirm_title">LEAVE MATCH?</string>
-    <string name="leave_match_confirm_body">Leaving now forfeits active match participation and you will not automatically reconnect to this match.</string>
-    <string name="leave_match_confirm_action">CONFIRM</string>
-    <string name="leave_match_cancel_action">CANCEL</string>
-    <string name="multiplayer_pause_running_notice">MATCH CONTINUES LIVE IN BACKGROUND</string>
-    <string name="multiplayer_reconnecting_banner">RECONNECTING TO MATCH…</string>
-    <string name="multiplayer_disconnect_protected_banner">DISCONNECT PROTECTION ACTIVE</string>
-
-    <!-- Stage 4 Batch B: Elimination, Spectator & Reporting -->
-    <string name="spectator_mode_badge">SPECTATING</string>
-    <string name="spectator_prev">PREV</string>
-    <string name="spectator_next">NEXT</string>
-    <string name="spectator_no_active_teammates">WAITING FOR TEAMMATES…</string>
-    <string name="spectator_round_ended_title">ROUND ENDED</string>
-    <string name="spectator_round_ended_body">No active teammates remain in this campaign round.</string>
-    <string name="spectator_return_lobby">RETURN TO LOBBY</string>
-    <string name="spectator_like_action">LIKE</string>
-    <string name="spectator_liked_action">LIKED</string>
-    <string name="spectator_report_action">REPORT</string>
-    <string name="spectator_reported_action">REPORTED</string>
-    <string name="spectator_report_dialog_title">REPORT PLAYER</string>
-    <string name="spectator_report_dialog_body">Reports are queued for manual moderation review.</string>
-    <string name="spectator_report_details_hint">Optional details…</string>
-    <string name="spectator_report_cancel">CANCEL</string>
-    <string name="spectator_report_submit">SUBMIT REPORT</string>
-    <string name="spectator_report_submitted">Report submitted for moderation review.</string>
-    <string name="spectator_player_id_prefix">ID</string>
-    <string name="player_profile_fallback">Teammate</string>
-
-    <!-- Stage 4 Batch C: Team Voice Chat -->
-    <string name="voice_lobby_mic_toggle_desc">Toggle Microphone</string>
-    <string name="voice_hud_mic_toggle_desc">Toggle Own Microphone</string>
-    <string name="voice_team_audio_desc">Team Audio Controls</string>
-    <string name="voice_team_audio_title">TEAM AUDIO</string>
-    <string name="voice_pairwise_mute_note">Muting a teammate blocks voice in both directions for you and that player.</string>
-    <string name="voice_mic_on">MIC ON</string>
-    <string name="voice_mic_off">MIC OFF</string>
-    <string name="voice_mute_peer">MUTE</string>
-    <string name="voice_unmute_peer">UNMUTE</string>
-    <string name="voice_permission_denied_notice">Microphone permission is required to speak in team voice.</string>
-    <string name="voice_no_teammates_notice">No teammates in voice room yet.</string>
-
-    <!-- Stage 5: PvP Matchmaking, Confirmation, Results, History & Activity/AFK -->
-    <string name="pvp_hub_subtitle">RANKED ARENA • SERVER-AUTHORITATIVE MATCHMAKING</string>
-    <string name="pvp_mode_1v1">1v1 SOLO</string>
-    <string name="pvp_mode_2v2">2v2 DUO</string>
-    <string name="pvp_mode_4v4">4v4 SQUAD</string>
-    <string name="pvp_enter_queue">FIND MATCH</string>
-    <string name="pvp_cancel_queue">CANCEL QUEUE</string>
-    <string name="pvp_queue_searching">SEARCHING FOR OPPONENTS…</string>
-    <string name="pvp_queue_expanding_hint">Matching skill &amp; latency • search range expands automatically</string>
-    <string name="pvp_match_found_title">MATCH FOUND</string>
-    <string name="pvp_confirm_match">CONFIRM</string>
-    <string name="pvp_decline_match">DECLINE</string>
-    <string name="pvp_match_confirmed_waiting">CONFIRMED • WAITING FOR PLAYERS…</string>
-    <string name="pvp_no_late_join_badge">LOCKED ROSTER • NO LATE JOIN</string>
-    <string name="pvp_results_title">PVP MATCH RESULTS</string>
-    <string name="pvp_history_title">PVP MATCH HISTORY</string>
-    <string name="pvp_open_history">MATCH HISTORY</string>
-    <string name="pvp_history_empty">No completed PvP matches recorded yet.</string>
-    <string name="pvp_afk_warning_title">INACTIVITY WARNING</string>
-    <string name="pvp_afk_warning_format">Move or engage within %1$ds to remain eligible for XP and rewards.</string>
-    <string name="pvp_party_fill_tag">AUTO-FILL</string>
-    <string name="pvp_party_premade_tag">PARTY</string>
-    <string name="pvp_voice_team_only">TEAM VOICE (ALLY ONLY)</string>
+    <string name="campaign_stages_unlocked_format">%1$d / %2$d STAGES</string>
 </resources>

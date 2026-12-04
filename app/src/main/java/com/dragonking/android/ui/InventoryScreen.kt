@@ -118,7 +118,10 @@ fun InventoryPage(
     onDragonDrag: (Float) -> Unit = {},
     onDragonDragEnd: () -> Unit = {},
     graphicsSettings: GraphicsSettingsState = GraphicsSettingsState(),
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    frameTickState: androidx.compose.runtime.LongState? = null,
+    dragonYawProvider: (() -> Float)? = null,
+    animTimeProvider: (() -> Float)? = null
 ) {
     var selectedCategory by remember { mutableStateOf(InventoryCategory.ALL) }
     val visibleItems = remember(progression, selectedCategory) {
@@ -336,6 +339,9 @@ fun InventoryPage(
                                 onDragonDrag = onDragonDrag,
                                 onDragonDragEnd = onDragonDragEnd,
                                 graphicsSettings = graphicsSettings,
+                                frameTickState = frameTickState,
+                                dragonYawProvider = dragonYawProvider,
+                                animTimeProvider = animTimeProvider,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

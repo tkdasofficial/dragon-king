@@ -5,9 +5,10 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import com.dragonking.android.settings.SoundChannelId
 import com.dragonking.android.settings.SoundSettingsState
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLongArray
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -38,10 +39,18 @@ enum class SoundCue(val channel: SoundChannelId) {
 
 /**
  * Lightweight, allocation-minimal 8-bit chiptune PCM sound & music synthesizer.
- * Honors master volume, master toggle, and individual channel volumes/toggles.
+ * Uses pooled streaming AudioTracks with hardware gain control (`setVolume`) and
+ * non-blocking cleanup to avoid binder churn, PCM array copies, or worker stalls.
  * Safe against headless/emulator audio failures.
  */
 class RetroSoundPlayer {
+    private class SfxTrackSlot {
+        val lock = Any()
+        var track: AudioTrack? = null
+        var freeAtMs: Long = 0L
+        var generation: Int = 0
+    }
+
     @Volatile
     var enabled: Boolean = true
 
@@ -58,19 +67,45 @@ class RetroSoundPlayer {
     private val musicLock = Any()
 
     private val sfxThreadCounter = AtomicInteger(0)
-    private val activeSfxCount = AtomicInteger(0)
-    private val lastCuePlayMs = ConcurrentHashMap<SoundCue, Long>()
+    private val sfxSlotCursor = AtomicInteger(0)
+    private val lastCuePlayMs = AtomicLongArray(SoundCue.entries.size)
+    private val sfxSlots = Array(MAX_CONCURRENT_SFX) { SfxTrackSlot() }
+
     @Volatile
     private var released: Boolean = false
 
     private val executor by lazy {
-        Executors.newFixedThreadPool(4) { runnable ->
+        Executors.newFixedThreadPool(2) { runnable ->
             Thread(runnable, "DragonKingSfx-${sfxThreadCounter.incrementAndGet()}").apply {
                 isDaemon = true
             }
         }
     }
-    private val clips: Map<SoundCue, ShortArray> by lazy { buildClips() }
+
+    private val cleanupScheduler by lazy {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "DragonKingSfxCleanup").apply {
+                isDaemon = true
+            }
+        }
+    }
+
+    private val clipsByOrdinal: Array<ShortArray> by lazy { buildClipsByOrdinal() }
+    private val sfxBufferBytes: Int by lazy {
+        var maxClipSamples = 1
+        for (i in clipsByOrdinal.indices) {
+            val len = clipsByOrdinal[i].size
+            if (len > maxClipSamples) maxClipSamples = len
+        }
+        val minBuf = runCatching {
+            AudioTrack.getMinBufferSize(
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+        }.getOrDefault(0)
+        (maxClipSamples * 2).coerceAtLeast(minBuf.coerceAtLeast(2048))
+    }
     private val musicLoopSamples: ShortArray by lazy { buildMusicLoop() }
 
     fun applySettings(settings: SoundSettingsState, allowMusicPlayback: Boolean) {
@@ -99,13 +134,35 @@ class RetroSoundPlayer {
     fun release() {
         released = true
         musicShouldPlay = false
+        synchronized(musicLock) {
+            musicThread?.interrupt()
+            musicThread = null
+        }
         runCatching { executor.shutdownNow() }
+        runCatching { cleanupScheduler.shutdownNow() }
+        for (i in sfxSlots.indices) {
+            val slot = sfxSlots[i]
+            synchronized(slot.lock) {
+                slot.generation++
+                slot.freeAtMs = Long.MAX_VALUE
+                slot.track?.let { t ->
+                    runCatching {
+                        t.pause()
+                        t.flush()
+                        t.stop()
+                    }
+                    runCatching { t.release() }
+                }
+                slot.track = null
+            }
+        }
     }
 
     fun warmUpAudio(): Int {
-        // Materializes synthesized chiptune PCM clips and the background music buffer up front
-        val clipCount = clips.size
+        // Materializes synthesized chiptune PCM clips, buffer sizing, and the background music buffer up front
+        val clipCount = clipsByOrdinal.size
         val loopLen = musicLoopSamples.size
+        sfxBufferBytes
         return clipCount + if (loopLen > 0) 1 else 0
     }
 
@@ -113,34 +170,29 @@ class RetroSoundPlayer {
         if (released || !enabled) return
         val gain = soundSettings.effectiveGain(cue.channel)
         if (gain <= 0.01f) return
+        val ordinal = cue.ordinal
         val nowMs = System.currentTimeMillis()
-        val prevMs = lastCuePlayMs[cue] ?: 0L
+        val prevMs = lastCuePlayMs.get(ordinal)
         if (nowMs - prevMs < 24L) return
-        if (activeSfxCount.get() >= MAX_CONCURRENT_SFX) return
-        lastCuePlayMs[cue] = nowMs
+        if (!lastCuePlayMs.compareAndSet(ordinal, prevMs, nowMs)) return
+
+        val samples = clipsByOrdinal[ordinal]
         runCatching {
-            val samples = clips[cue] ?: return
             executor.execute {
                 if (released) return@execute
-                activeSfxCount.incrementAndGet()
-                try {
-                    playSamples(samples, gain)
-                } finally {
-                    activeSfxCount.decrementAndGet()
-                }
+                playSamplesPooled(samples, gain)
             }
         }
     }
 
     private fun startMusicLoopIfNeeded() {
         synchronized(musicLock) {
-            if (musicThread?.isAlive == true) return
+            if (released || !musicShouldPlay || musicThread?.isAlive == true) return
             val t = Thread({
                 runCatching {
-                    val sampleRate = 22050
                     val chunkSamples = 2205 // 100ms chunks for responsive mute/volume changes
                     val minBufBytes = AudioTrack.getMinBufferSize(
-                        sampleRate,
+                        SAMPLE_RATE,
                         AudioFormat.CHANNEL_OUT_MONO,
                         AudioFormat.ENCODING_PCM_16BIT
                     ).coerceAtLeast(chunkSamples * 4)
@@ -155,7 +207,7 @@ class RetroSoundPlayer {
                         .setAudioFormat(
                             AudioFormat.Builder()
                                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setSampleRate(sampleRate)
+                                .setSampleRate(SAMPLE_RATE)
                                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                                 .build()
                         )
@@ -169,7 +221,7 @@ class RetroSoundPlayer {
                     track.play()
 
                     try {
-                        while (musicShouldPlay && enabled) {
+                        while (!released && musicShouldPlay && enabled && !Thread.currentThread().isInterrupted) {
                             val g = musicGain
                             if (g <= 0.01f) {
                                 Thread.sleep(80L)
@@ -202,48 +254,97 @@ class RetroSoundPlayer {
         }
     }
 
-    private fun playSamples(baseSamples: ShortArray, gain: Float) {
+    private fun playSamplesPooled(baseSamples: ShortArray, gain: Float) {
+        if (released) return
+        val nowMs = System.currentTimeMillis()
+        val startIdx = sfxSlotCursor.getAndIncrement()
+        var chosenSlot: SfxTrackSlot? = null
+        for (offset in 0 until MAX_CONCURRENT_SFX) {
+            val candidate = sfxSlots[((startIdx + offset) and 0x7FFFFFFF) % MAX_CONCURRENT_SFX]
+            if (nowMs >= candidate.freeAtMs) {
+                chosenSlot = candidate
+                break
+            }
+        }
+        val slot = chosenSlot ?: return
+
         runCatching {
-            val sampleRate = 22050
-            val samples = if (gain >= 0.99f) {
-                baseSamples
-            } else {
-                ShortArray(baseSamples.size) { i ->
-                    (baseSamples[i] * gain).roundToInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                        .toShort()
+            val durationMs = ((baseSamples.size * 1000L) / SAMPLE_RATE) + 30L
+            val scheduledGen: Int
+            synchronized(slot.lock) {
+                if (released) return
+                var track = slot.track
+                if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
+                    runCatching { track?.release() }
+                    track = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_GAME)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(SAMPLE_RATE)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(sfxBufferBytes)
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+                    if (track.state != AudioTrack.STATE_INITIALIZED) {
+                        runCatching { track.release() }
+                        slot.track = null
+                        return
+                    }
+                    slot.track = track
+                } else {
+                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        track.pause()
+                    }
+                    track.flush()
+                }
+                track.setVolume(gain.coerceIn(0f, 1f))
+                track.write(baseSamples, 0, baseSamples.size)
+                track.play()
+                slot.freeAtMs = nowMs + durationMs
+                scheduledGen = ++slot.generation
+            }
+
+            if (!released) {
+                runCatching {
+                    cleanupScheduler.schedule({
+                        if (released) return@schedule
+                        synchronized(slot.lock) {
+                            if (!released && slot.generation == scheduledGen) {
+                                slot.freeAtMs = 0L
+                                runCatching {
+                                    slot.track?.let { t ->
+                                        if (t.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                                            t.pause()
+                                            t.flush()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }, durationMs, TimeUnit.MILLISECONDS)
                 }
             }
-            val minBufBytes = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(samples.size * 2)
+        }.onFailure {
+            synchronized(slot.lock) {
+                runCatching { slot.track?.release() }
+                slot.track = null
+                slot.freeAtMs = 0L
+            }
+        }
+    }
 
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(minBufBytes)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-
-            track.write(samples, 0, samples.size)
-            track.play()
-            val durationMs = ((samples.size * 1000L) / sampleRate) + 30L
-            Thread.sleep(durationMs)
-            track.stop()
-            track.release()
+    private fun buildClipsByOrdinal(): Array<ShortArray> {
+        val rawMap = buildClips()
+        return Array(SoundCue.entries.size) { ordinal ->
+            rawMap[SoundCue.entries[ordinal]] ?: ShortArray(1)
         }
     }
 
@@ -350,5 +451,6 @@ class RetroSoundPlayer {
 
     companion object {
         private const val MAX_CONCURRENT_SFX = 6
+        private const val SAMPLE_RATE = 22050
     }
 }

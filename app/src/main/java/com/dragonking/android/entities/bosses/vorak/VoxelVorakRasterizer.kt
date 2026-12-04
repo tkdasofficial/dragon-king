@@ -34,10 +34,57 @@ class VoxelVorakRasterizer(
     private var hiDepth: FloatArray? = null
     private var hiMask: BooleanArray? = null
 
+    private val prevDirtyMinX = intArrayOf(0, 0)
+    private val prevDirtyMaxX = intArrayOf(SCRATCH_W - 1, HI_W - 1)
+    private val prevDirtyMinY = intArrayOf(0, 0)
+    private val prevDirtyMaxY = intArrayOf(SCRATCH_H - 1, HI_H - 1)
+    private val lastPoseKeys = longArrayOf(Long.MIN_VALUE, Long.MIN_VALUE)
+    private var curMinX = 0
+    private var curMaxX = 0
+    private var curMinY = 0
+    private var curMaxY = 0
+
     fun clearCaches() {
+        lastPoseKeys.fill(Long.MIN_VALUE)
         hiPixels = null
         hiDepth = null
         hiMask = null
+        scratchPixels.fill(0)
+        scratchDepth.fill(Float.NEGATIVE_INFINITY)
+        scratchMask.fill(false)
+        prevDirtyMinX[0] = 0; prevDirtyMaxX[0] = SCRATCH_W - 1
+        prevDirtyMinY[0] = 0; prevDirtyMaxY[0] = SCRATCH_H - 1
+        prevDirtyMinX[1] = 0; prevDirtyMaxX[1] = HI_W - 1
+        prevDirtyMinY[1] = 0; prevDirtyMaxY[1] = HI_H - 1
+    }
+
+    fun computePoseKey(
+        rig: VorakRigRuntime,
+        facingRight: Boolean,
+        hitFlashAmount: Float = 0f
+    ): Long {
+        var h = 1469598103934665603L
+        fun mix(v: Int) {
+            h = (h xor v.toLong()) * 1099511628211L
+        }
+        fun q(v: Float): Int = (v * 64f).roundToInt()
+        mix(if (facingRight) 1 else 0)
+        mix((hitFlashAmount.coerceIn(0f, 1f) * 31f).roundToInt())
+        mix(q(rig.pelvisY))
+        mix(q(rig.rootRx))
+        mix(q(rig.torsoRx))
+        mix(q(rig.torsoRy))
+        mix(q(rig.headRx))
+        mix(q(rig.headRy))
+        mix(q(rig.leftArmRx))
+        mix(q(rig.rightArmRx))
+        mix(q(rig.weaponRx))
+        mix(q(rig.weaponRy))
+        mix(q(rig.weaponCenterOffsetY))
+        mix(q(rig.weaponDetachedDropY))
+        mix(q(rig.fragmentOrbitPhase))
+        mix(if (rig.weaponInCenter) 2 else if (rig.weaponDetached) 1 else 0)
+        return if (h == Long.MIN_VALUE) Long.MIN_VALUE + 1L else h
     }
 
     fun rasterizeToScratch(
@@ -45,9 +92,24 @@ class VoxelVorakRasterizer(
         facingRight: Boolean,
         hitFlashAmount: Float = 0f
     ): IntArray {
-        scratchPixels.fill(0)
-        scratchDepth.fill(Float.NEGATIVE_INFINITY)
-        scratchMask.fill(false)
+        val key = computePoseKey(rig, facingRight, hitFlashAmount)
+        if (lastPoseKeys[0] == key) {
+            return scratchPixels
+        }
+        clearDirtyBox(
+            pixels = scratchPixels,
+            depth = scratchDepth,
+            mask = scratchMask,
+            w = SCRATCH_W,
+            minX = prevDirtyMinX[0],
+            maxX = prevDirtyMaxX[0],
+            minY = prevDirtyMinY[0],
+            maxY = prevDirtyMaxY[0]
+        )
+        curMinX = SCRATCH_W
+        curMaxX = -1
+        curMinY = SCRATCH_H
+        curMaxY = -1
         rasterizeInternal(
             rig = rig,
             facingRight = facingRight,
@@ -61,6 +123,8 @@ class VoxelVorakRasterizer(
             anchorY = ANCHOR_Y,
             scale = MODEL_TO_PX
         )
+        recordDirtyBox(0, SCRATCH_W, SCRATCH_H)
+        lastPoseKeys[0] = key
         return scratchPixels
     }
 
@@ -69,12 +133,36 @@ class VoxelVorakRasterizer(
         facingRight: Boolean,
         hitFlashAmount: Float = 0f
     ): IntArray {
-        val pixels = hiPixels ?: IntArray(HI_W * HI_H).also { hiPixels = it }
-        val depth = hiDepth ?: FloatArray(HI_W * HI_H).also { hiDepth = it }
-        val mask = hiMask ?: BooleanArray(HI_W * HI_H).also { hiMask = it }
-        pixels.fill(0)
-        depth.fill(Float.NEGATIVE_INFINITY)
-        mask.fill(false)
+        val existingPixels = hiPixels
+        val existingDepth = hiDepth
+        val existingMask = hiMask
+        val key = computePoseKey(rig, facingRight, hitFlashAmount)
+        if (existingPixels != null && existingDepth != null && existingMask != null) {
+            if (lastPoseKeys[1] == key) {
+                return existingPixels
+            }
+            clearDirtyBox(
+                pixels = existingPixels,
+                depth = existingDepth,
+                mask = existingMask,
+                w = HI_W,
+                minX = prevDirtyMinX[1],
+                maxX = prevDirtyMaxX[1],
+                minY = prevDirtyMinY[1],
+                maxY = prevDirtyMaxY[1]
+            )
+        }
+        val pixels = existingPixels ?: IntArray(HI_W * HI_H).also {
+            hiPixels = it
+            prevDirtyMinX[1] = 0; prevDirtyMaxX[1] = HI_W - 1
+            prevDirtyMinY[1] = 0; prevDirtyMaxY[1] = HI_H - 1
+        }
+        val depth = existingDepth ?: FloatArray(HI_W * HI_H) { Float.NEGATIVE_INFINITY }.also { hiDepth = it }
+        val mask = existingMask ?: BooleanArray(HI_W * HI_H).also { hiMask = it }
+        curMinX = HI_W
+        curMaxX = -1
+        curMinY = HI_H
+        curMaxY = -1
         rasterizeInternal(
             rig = rig,
             facingRight = facingRight,
@@ -88,7 +176,43 @@ class VoxelVorakRasterizer(
             anchorY = HI_ANCHOR_Y,
             scale = HI_MODEL_TO_PX
         )
+        recordDirtyBox(1, HI_W, HI_H)
+        lastPoseKeys[1] = key
         return pixels
+    }
+
+    private fun clearDirtyBox(
+        pixels: IntArray,
+        depth: FloatArray,
+        mask: BooleanArray,
+        w: Int,
+        minX: Int,
+        maxX: Int,
+        minY: Int,
+        maxY: Int
+    ) {
+        if (minX > maxX || minY > maxY) return
+        for (y in minY..maxY) {
+            val rowStart = y * w + minX
+            val rowEnd = y * w + maxX + 1
+            pixels.fill(0, rowStart, rowEnd)
+            depth.fill(Float.NEGATIVE_INFINITY, rowStart, rowEnd)
+            mask.fill(false, rowStart, rowEnd)
+        }
+    }
+
+    private fun recordDirtyBox(tier: Int, w: Int, h: Int) {
+        if (curMaxX < curMinX || curMaxY < curMinY) {
+            prevDirtyMinX[tier] = 1
+            prevDirtyMaxX[tier] = 0
+            prevDirtyMinY[tier] = 1
+            prevDirtyMaxY[tier] = 0
+        } else {
+            prevDirtyMinX[tier] = curMinX.coerceIn(0, w - 1)
+            prevDirtyMaxX[tier] = curMaxX.coerceIn(0, w - 1)
+            prevDirtyMinY[tier] = curMinY.coerceIn(0, h - 1)
+            prevDirtyMaxY[tier] = curMaxY.coerceIn(0, h - 1)
+        }
     }
 
     fun renderVorak(
@@ -195,11 +319,16 @@ class VoxelVorakRasterizer(
             )
         }
 
-        // 7. Crisp 1px Obsidian Outline pass
+        // 7. Crisp 1px Obsidian Outline pass scoped to the occupied bounding box
+        if (curMaxX < curMinX || curMaxY < curMinY) return
         val outlineCol = PixelPalette.OUTLINE
-        for (py in 1 until h - 1) {
+        val minOx = max(1, curMinX - 1)
+        val maxOx = min(w - 2, curMaxX + 1)
+        val minOy = max(1, curMinY - 1)
+        val maxOy = min(h - 2, curMaxY + 1)
+        for (py in minOy..maxOy) {
             val rowOff = py * w
-            for (px in 1 until w - 1) {
+            for (px in minOx..maxOx) {
                 val idx = rowOff + px
                 if (!outMask[idx]) {
                     if (outMask[idx - 1] || outMask[idx + 1] || outMask[idx - w] || outMask[idx + w]) {
@@ -208,6 +337,10 @@ class VoxelVorakRasterizer(
                 }
             }
         }
+        curMinX = minOx
+        curMaxX = maxOx
+        curMinY = minOy
+        curMaxY = maxOy
     }
 
     private fun drawBoxList(
@@ -227,9 +360,13 @@ class VoxelVorakRasterizer(
         anchorY: Float,
         scale: Float
     ) {
+        val cp = cos(pitch)
+        val sp = sin(pitch)
+        val cy = cos(yaw)
+        val sy = sin(yaw)
         for (i in boxes.indices) {
-            drawSingleBox(
-                boxes[i], pivotX, pivotY, pivotZ, pitch, yaw,
+            drawSingleBoxTrig(
+                boxes[i], pivotX, pivotY, pivotZ, cp, sp, cy, sy,
                 hitFlash, outPixels, outDepth, outMask, w, h, anchorX, anchorY, scale
             )
         }
@@ -252,12 +389,32 @@ class VoxelVorakRasterizer(
         anchorY: Float,
         scale: Float
     ) {
-        // Rotate local center by pitch (X) then yaw (Y)
-        val cp = cos(pitch)
-        val sp = sin(pitch)
-        val cy = cos(yaw)
-        val sy = sin(yaw)
+        drawSingleBoxTrig(
+            box, pivotX, pivotY, pivotZ, cos(pitch), sin(pitch), cos(yaw), sin(yaw),
+            hitFlash, outPixels, outDepth, outMask, w, h, anchorX, anchorY, scale
+        )
+    }
 
+    private fun drawSingleBoxTrig(
+        box: VorakBox,
+        pivotX: Float,
+        pivotY: Float,
+        pivotZ: Float,
+        cp: Float,
+        sp: Float,
+        cy: Float,
+        sy: Float,
+        hitFlash: Float,
+        outPixels: IntArray,
+        outDepth: FloatArray,
+        outMask: BooleanArray,
+        w: Int,
+        h: Int,
+        anchorX: Float,
+        anchorY: Float,
+        scale: Float
+    ) {
+        // Rotate local center by precomputed pitch (X) then yaw (Y)
         val py1 = box.py * cp - box.pz * sp
         val pz1 = box.py * sp + box.pz * cp
         val wx = pivotX + box.px * cy + pz1 * sy
@@ -273,6 +430,10 @@ class VoxelVorakRasterizer(
         val maxX = (sxCenter + halfW).roundToInt().coerceIn(1, w - 2)
         val minY = (syCenter - halfH).roundToInt().coerceIn(1, h - 2)
         val maxY = (syCenter + halfH).roundToInt().coerceIn(1, h - 2)
+        if (minX < curMinX) curMinX = minX
+        if (maxX > curMaxX) curMaxX = maxX
+        if (minY < curMinY) curMinY = minY
+        if (maxY > curMaxY) curMaxY = maxY
 
         val bumpSize = VorakModelData.FORGED_BUMP_SIZE
         val baseR = (box.color ushr 16) and 0xFF

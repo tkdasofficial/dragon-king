@@ -51,19 +51,36 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.dragonking.android.R
+import com.dragonking.android.backup.BackupUiState
 import com.dragonking.android.core.MainLoadingUiState
 import com.dragonking.android.core.StartupBannerUiState
 import com.dragonking.android.ui.theme.DragonAmber
 import com.dragonking.android.ui.theme.DragonCrimson
 import com.dragonking.android.ui.theme.DragonGold
 import com.dragonking.android.ui.theme.HudBodyFontFamily
+import com.dragonking.android.ui.theme.UiBorderGold
+import com.dragonking.android.ui.theme.UiBorderGoldSoft
 import com.dragonking.android.ui.theme.UiBorderSubtle
 import com.dragonking.android.ui.theme.UiCrimsonLight
+import com.dragonking.android.ui.theme.UiEmeraldLight
+import com.dragonking.android.ui.theme.UiGlassBottom
+import com.dragonking.android.ui.theme.UiGlassInset
+import com.dragonking.android.ui.theme.UiGlassTop
 import com.dragonking.android.ui.theme.UiGoldDeep
 import com.dragonking.android.ui.theme.UiGoldLight
 import com.dragonking.android.ui.theme.UiGoldMid
 import com.dragonking.android.ui.theme.UiTextPrimary
+import com.dragonking.android.ui.theme.UiTextSecondary
 
 /**
  * Stage 1: Pure #000000 black initialization screen with zero auth, menus, or gameplay overlays.
@@ -412,7 +429,7 @@ internal fun AtmosphericEmberBackdrop(
     primaryGlow: Color = DragonCrimson,
     secondaryGlow: Color = DragonAmber
 ) {
-    val profile = LocalGraphicsSettings.current.toUiVisualQualityProfile()
+    val profile = LocalUiVisualQualityProfile.current
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -451,3 +468,272 @@ internal fun AtmosphericEmberBackdrop(
         }
     }
 }
+
+/**
+ * First-launch offline Backup Storage Setup screen shown once right after Stage 4 loading.
+ * Allows picking a SAF folder for persistent local DragonKing/ backups, restoring existing saves,
+ * or skipping to play immediately while configuring backup later in Settings -> Profile & Backup.
+ */
+@Composable
+fun BackupStorageSetupScreen(
+    playerUsername: String,
+    playerId: String,
+    backupState: BackupUiState,
+    onCreateAutomatically: () -> Unit,
+    onSelectFolder: () -> Unit,
+    onContinueWithoutFolder: () -> Unit,
+    onConfirmRestoreFolder: () -> Unit,
+    onConfirmLinkFolderWithoutOverwrite: () -> Unit,
+    onDismissFolderDecision: () -> Unit,
+    onClearFeedback: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pendingFolderDecision = backupState.pendingFolderBackupDecision
+    BackHandler(enabled = pendingFolderDecision != null || backupState.busy) {
+        if (pendingFolderDecision != null && !backupState.busy) {
+            onDismissFolderDecision()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .testTag("backup_storage_setup_screen")
+    ) {
+        AtmosphericEmberBackdrop(modifier = Modifier.fillMaxSize())
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 320.dp, max = 560.dp)
+                    .fillMaxWidth(0.92f)
+                    .heightIn(max = 420.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = UiGlassTop,
+                        bottomColor = UiGlassBottom,
+                        borderColor = UiBorderGold,
+                        borderWidth = 1.dp
+                    )
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PixelHudIcon(
+                        kind = PixelHudIconKind.DRAGON_CREST,
+                        tint = DragonGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.backup_setup_title),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                letterSpacing = 0.9.sp
+                            ),
+                            color = DragonGold
+                        )
+                        Text(
+                            text = "${playerUsername.ifBlank { "DragonHero" }} • ID ${playerId.take(8).uppercase()}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontSize = 10.sp
+                            ),
+                            color = UiTextSecondary
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(UiGlassInset, RectangleShape)
+                        .border(0.8.dp, UiBorderGoldSoft, RectangleShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.backup_setup_body),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        ),
+                        color = UiTextPrimary
+                    )
+                }
+
+                backupState.errorMessage?.let { err ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(UiCrimsonLight.copy(alpha = 0.14f), RectangleShape)
+                            .border(0.8.dp, UiCrimsonLight, RectangleShape)
+                            .clickable(onClick = onClearFeedback)
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .testTag("backup_setup_error_banner"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = UiCrimsonLight
+                        )
+                    }
+                }
+
+                backupState.statusMessage?.let { msg ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(UiEmeraldLight.copy(alpha = 0.14f), RectangleShape)
+                            .border(0.8.dp, UiEmeraldLight, RectangleShape)
+                            .clickable(onClick = onClearFeedback)
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .testTag("backup_setup_status_banner"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = UiEmeraldLight
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DragonGoldActionButton(
+                        label = stringResource(R.string.backup_setup_create_auto),
+                        onClick = { if (!backupState.busy) onCreateAutomatically() },
+                        tag = "backup_setup_create_auto_button",
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    )
+                    DragonTacticalButton(
+                        label = stringResource(R.string.backup_setup_select_folder),
+                        borderColor = UiBorderGoldSoft,
+                        textColor = DragonGold,
+                        onClick = { if (!backupState.busy) onSelectFolder() },
+                        tag = "backup_setup_select_folder_button",
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    )
+                }
+
+                DragonTacticalButton(
+                    label = stringResource(R.string.backup_setup_continue_without),
+                    borderColor = UiBorderSubtle,
+                    textColor = UiTextSecondary,
+                    onClick = { if (!backupState.busy) onContinueWithoutFolder() },
+                    tag = "backup_setup_skip_button",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                )
+            }
+        }
+
+        if (pendingFolderDecision != null) {
+            val preview = pendingFolderDecision.preview
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xAD06080E))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { if (!backupState.busy) onDismissFolderDecision() }
+                    )
+                    .padding(20.dp)
+                    .testTag("backup_folder_restore_dialog"),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 290.dp, max = 440.dp)
+                        .dragonGlassPanel(
+                            cornerRadius = 0.dp,
+                            topColor = UiGlassTop,
+                            bottomColor = UiGlassBottom,
+                            borderColor = UiBorderGold,
+                            borderWidth = 1.dp
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.backup_existing_found_title),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            letterSpacing = 0.8.sp
+                        ),
+                        color = DragonGold
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.backup_existing_found_body,
+                            preview.username,
+                            preview.accountLevel,
+                            preview.coins,
+                            preview.gems,
+                            preview.unlockedStageCount
+                        ),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        ),
+                        color = UiTextPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DragonTacticalButton(
+                            label = stringResource(R.string.backup_link_keep_current),
+                            onClick = { if (!backupState.busy) onConfirmLinkFolderWithoutOverwrite() },
+                            tag = "backup_folder_link_keep_button",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                        DragonGoldActionButton(
+                            label = stringResource(R.string.backup_restore_action),
+                            onClick = { if (!backupState.busy) onConfirmRestoreFolder() },
+                            tag = "backup_folder_restore_button",
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

@@ -178,12 +178,12 @@ object PlayerCatalog {
         EventActivity(
             id = "act_sunlit_launch",
             title = "Sunlit Citadel Trial",
-            shortDescription = "Clear stages and light the citadel braziers in this development preview activity.",
-            fullDetails = "Local Development Preview Activity (7-Day Template). Complete runs in Level 1 to record real stage clears toward this activity milestone. Backend live timers will synchronize automatically once online services are enabled.",
+            shortDescription = "Clear stages and light the citadel braziers in this offline realm trial.",
+            fullDetails = "Offline Realm Activity (7-Day Cycle). Complete runs across any stage to record real clears toward this activity milestone locally.",
             durationPreset = EventDurationPreset.WEEKLY,
-            scheduleWindowLabel = "Local Preview • 7-Day Window",
-            countdownLabel = "DEMO • 7D TEMPLATE",
-            isDemoPreview = true,
+            scheduleWindowLabel = "Local Activity • 7-Day Cycle",
+            countdownLabel = "OFFLINE • 7D CYCLE",
+            isDemoPreview = false,
             metricType = ActivityMetricType.LEVEL_CLEARS,
             targetValue = 3,
             rewards = GameReward(coins = 150, gems = 10)
@@ -273,19 +273,19 @@ object PlayerCatalog {
         NewsArticle(
             id = "news_upcoming_stages",
             category = NewsCategory.UPCOMING_EVENTS,
-            title = "Stage 2 & Multiplayer Room Roadmap",
+            title = "Stage Progression, Lucky Royale & Dragon Pass",
             publishedLabel = "Roadmap • Local Notes",
-            shortDescription = "Additional stages, Challenge Co-op rooms, and Character Level 2–3 upgrades are planned for upcoming updates.",
-            fullContent = "Development is focused on expanding Dragon King's campaign and progression:\n\n• Stage 2 & future Dragon roster slots are structurally prepared in Level Selection and Characters.\n• Character Level 2 & Level 3 upgrade economies will unlock Ember Surge and Inferno Wings once balanced.\n• Challenge Room and PVP Room configurations are previewable locally ahead of backend matchmaking.",
+            shortDescription = "Conquer all 5 campaign stages, earn Dragon Pass rewards, and spin Lucky Royale offline.",
+            fullContent = "All Dragon King progression systems run 100% locally on your device:\n\n• Five campaign stages culminating in VORAK and The Searing Crucible.\n• Dragon Pass Season 1: Cinderheart with Free and Premium tracks.\n• Offline Luck Royal spins with deterministic pity protection.",
             hasBanner = false
         ),
         NewsArticle(
             id = "news_system_notice",
             category = NewsCategory.IMPORTANT_ANNOUNCEMENTS,
-            title = "Local Persistence & Daily Reset Policy",
+            title = "Local Persistence & External Backups",
             publishedLabel = "System Notice • Local Notes",
-            shortDescription = "Daily missions and daily login rewards reset automatically at midnight local device time.",
-            fullContent = "All Dragon King progression is currently stored locally on your device using Android DataStore.\n\n• Daily Missions reset at the start of each local calendar day.\n• Claimed mail rewards and inventory cosmetics are preserved across restarts.\n• Avoid clearing app data if you wish to retain your local coins, gems, and best stage stars.",
+            shortDescription = "Daily missions reset at midnight local time; back up saves anytime via Settings.",
+            fullContent = "All Dragon King progression is stored locally on your device using Room SQLite and DataStore.\n\n• Configure a DragonKing external backup folder via Storage Access Framework in Settings > Profile & Backup.\n• Export or import a portable DragonKing_Backup ZIP file anytime without an internet connection.",
             hasBanner = false
         )
     )

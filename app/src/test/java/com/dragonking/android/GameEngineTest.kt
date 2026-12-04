@@ -12,11 +12,8 @@ import com.dragonking.android.entities.dragons.reddragon.RedDragonColors
 import com.dragonking.android.entities.dragons.reddragon.RedDragonModel
 import com.dragonking.android.entities.dragons.reddragon.VoxelDragonRasterizer
 import com.dragonking.android.graphics.SpriteAtlas
-import com.dragonking.android.ui.GamePlayMode
 import com.dragonking.android.ui.GameScreenMode
 import com.dragonking.android.ui.GameViewModel
-import com.dragonking.android.ui.RoomDraftConfig
-import com.dragonking.android.ui.RoomType
 import com.dragonking.android.ui.formatProfileDuration
 import com.dragonking.android.ui.formatRunTimer
 import com.dragonking.android.ui.waveSlotForIndex
@@ -915,10 +912,9 @@ class GameEngineTest {
     }
 
     @Test
-    fun `mode selection defaults to rank and level 1, updates modes dynamically, and returns to lobby preserving progress`() {
+    fun `level selection defaults to level 1, blocks locked levels, and returns to lobby preserving progress`() {
         val vm = GameViewModel()
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)
-        assertEquals(GamePlayMode.RANK, vm.selectedMode.value)
         assertEquals("level-1", vm.selectedLevelId.value)
         assertEquals(5, LevelRegistry.all.size)
         assertEquals("level-1", LevelRegistry.all.first().config.id)
@@ -927,7 +923,7 @@ class GameEngineTest {
         assertEquals("level-4", LevelRegistry.all[3].config.id)
         assertEquals("level-5", LevelRegistry.all[4].config.id)
 
-        // Earn stars on Level 1 first to verify Mode Selection never wipes player progress
+        // Earn stars on Level 1 first to verify Level Selection never wipes player progress
         vm.startGame()
         vm.engine.grid[9][4] = TileType.GOAL
         vm.touchRight = true
@@ -942,67 +938,47 @@ class GameEngineTest {
         vm.goHome()
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)
 
-        // Open Mode Selection Page
+        // Open Campaign Level Selection Page
         vm.openModeSelection()
-        assertEquals(GameScreenMode.MODE_SELECT, vm.screenMode.value)
-        assertEquals(GamePlayMode.RANK, vm.selectedMode.value)
+        assertEquals(GameScreenMode.CAMPAIGN_LEVEL_SELECT, vm.screenMode.value)
         assertEquals("level-1", vm.selectedLevelId.value)
 
-        // Switch modes dynamically
-        vm.selectMode(GamePlayMode.PVP)
-        assertEquals(GamePlayMode.PVP, vm.selectedMode.value)
-        vm.selectMode(GamePlayMode.CHALLENGE)
-        assertEquals(GamePlayMode.CHALLENGE, vm.selectedMode.value)
-
-        // Locked / nonexistent levels cannot be selected
+        // Select unlocked level-2 and reject nonexistent/locked levels
+        vm.selectLevel("level-2")
+        assertEquals("level-2", vm.selectedLevelId.value)
         vm.selectLevel("level-99")
-        assertEquals("level-1", vm.selectedLevelId.value)
+        assertEquals("level-2", vm.selectedLevelId.value)
 
-        // Close Mode Selection returns directly to Lobby while preserving mode, level, and stars
-        vm.closeModeSelection()
+        // Close returns directly to Lobby while preserving selection and stars
+        vm.closeCampaignLevelSelection()
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)
-        assertEquals(GamePlayMode.CHALLENGE, vm.selectedMode.value)
-        assertEquals("level-1", vm.selectedLevelId.value)
+        assertEquals("level-2", vm.selectedLevelId.value)
         assertEquals(recordedStars, vm.bestStarsByLevel.value["level-1"])
 
-        // Re-opening Mode Selection preserves existing selection
-        vm.openModeSelection()
-        assertEquals(GamePlayMode.CHALLENGE, vm.selectedMode.value)
-        vm.selectMode(GamePlayMode.RANK)
-        assertEquals(GamePlayMode.RANK, vm.selectedMode.value)
-        vm.closeModeSelection()
-
-        // Existing Level 1 remains playable from Lobby START
+        // Switch back to Level 1 and play
+        vm.openCampaignLevelSelection()
+        vm.selectLevel("level-1")
+        vm.closeCampaignLevelSelection()
         vm.startGame()
         assertEquals(GameScreenMode.PLAYING, vm.screenMode.value)
         assertEquals("level-1", vm.engine.currentLevel.config.id)
     }
 
     @Test
-    fun `level row pattern aligns horizontally at center and room config switches cleanly`() {
+    fun `level row pattern aligns horizontally at center and campaign level screen switches cleanly`() {
         for (i in 0..7) {
             assertEquals("Horizontal slot mismatch at level ${i + 1}", 0f, waveSlotForIndex(i), 0.0001f)
         }
 
         val vm = GameViewModel()
         vm.openModeSelection()
-        assertEquals(GameScreenMode.MODE_SELECT, vm.screenMode.value)
-        vm.openCampaignLevelSelection()
         assertEquals(GameScreenMode.CAMPAIGN_LEVEL_SELECT, vm.screenMode.value)
         vm.closeCampaignLevelSelection()
-        assertEquals(GameScreenMode.MODE_SELECT, vm.screenMode.value)
-        vm.openRandomPlayEntry()
-        assertEquals(GameScreenMode.RANDOM_PLAY_ENTRY, vm.screenMode.value)
-        vm.closeRandomPlayEntry()
-        assertEquals(GameScreenMode.MODE_SELECT, vm.screenMode.value)
+        assertEquals(GameScreenMode.HOME, vm.screenMode.value)
+        vm.openCampaignLevelSelection()
+        assertEquals(GameScreenMode.CAMPAIGN_LEVEL_SELECT, vm.screenMode.value)
         vm.closeModeSelection()
         assertEquals(GameScreenMode.HOME, vm.screenMode.value)
-
-        val challengeConfig = RoomDraftConfig()
-        assertEquals(RoomType.CHALLENGE, challengeConfig.roomType)
-        val pvpConfig = challengeConfig.copy(roomType = RoomType.PVP, pvpFormat = "2V2 CLASH")
-        assertEquals(RoomType.PVP, pvpConfig.roomType)
-        assertEquals("2V2 CLASH", pvpConfig.pvpFormat)
     }
 
     @Test
