@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -21,6 +20,7 @@ import com.dragonking.android.core.InputState
 import com.dragonking.android.entities.dragons.DragonAbilityRegistry
 import com.dragonking.android.entities.dragons.reddragon.RedDragonModel
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemy
+import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyAiState
 import com.dragonking.android.entities.enemies.basicenemy.EnemyConfig
 import com.dragonking.android.settings.ControlMode
 import com.dragonking.android.settings.ControlsSettingsState
@@ -31,11 +31,7 @@ import com.dragonking.android.settings.SettingsCategory
 import com.dragonking.android.settings.SettingsRepository
 import com.dragonking.android.ui.CustomHudEditorOverlay
 import com.dragonking.android.ui.GameTouchControls
-import com.dragonking.android.ui.GameViewModel
 import com.dragonking.android.ui.SettingsWindowOverlay
-import com.dragonking.android.world.BlueprintGameLevel
-import com.dragonking.android.world.LevelBlueprint
-import com.dragonking.android.world.LevelRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -46,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.math.PI
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -54,29 +51,15 @@ class DragonAbilitiesAndHudTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun makeFlatArenaEngine(cols: Int = 30, rows: Int = 12, spawnX: Float = 160f): GameEngine {
-        val gridRows = List(rows) { r ->
-            when (r) {
-                rows - 2 -> "G".repeat(cols)
-                rows - 1 -> "D".repeat(cols)
-                else -> ".".repeat(cols)
-            }
-        }
-        val level = BlueprintGameLevel(
-            LevelBlueprint(
-                config = LevelRegistry.defaultLevel.config.copy(
-                    id = "ability-arena",
-                    cols = cols,
-                    rows = rows,
-                    spawnX = spawnX,
-                    spawnRow = rows - 2
-                ),
-                rows = gridRows,
-                enemySpawns = emptyList()
-            )
-        )
-        return GameEngine(level).also { eng ->
-            repeat(6) { eng.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 360) }
+    /**
+     * Creates a 3D sandbox GameEngine with the dragon rotated to face +X (yaw = +PI/2)
+     * and settled motionless so 3D flames travel along +X at z ≈ 0.
+     */
+    private fun makeDragonFacingPlusXEngine(): GameEngine {
+        return GameEngine().also { eng ->
+            // With camYaw = 0, moveX = -1 steers along +X (yaw = +PI/2)
+            repeat(35) { eng.stepFrame(GameConstants.FIXED_DT, InputState(moveX = -1f)) }
+            repeat(30) { eng.stepFrame(GameConstants.FIXED_DT, InputState()) }
         }
     }
 
@@ -85,7 +68,7 @@ class DragonAbilitiesAndHudTest {
         x: Float,
         y: Float,
         hp: Int = 20,
-        patrolMinX: Float = 20f,
+        patrolMinX: Float = -500f,
         patrolMaxX: Float = 500f
     ): BasicEnemy = BasicEnemy(
         id = id,
@@ -117,7 +100,7 @@ class DragonAbilitiesAndHudTest {
             profile.unlockedAbilities.map { it.id }
         )
 
-        val engine = makeFlatArenaEngine()
+        val engine = GameEngine()
         val hud = engine.getHudSnapshot()
         assertEquals(3, hud.abilitySlots.size)
         assertEquals(0f, hud.abilitySlots[0].cooldownTotal, 0.001f)
@@ -127,16 +110,13 @@ class DragonAbilitiesAndHudTest {
 
     @Test
     fun `normal fire breath fires continuously without cooldown and honors controlled hit interval`() {
-        val engine = makeFlatArenaEngine(spawnX = 120f)
-        // High-HP test enemy within normal fire range (~24px in front of Dragon)
-        val floorY = engine.dragonY + GameConstants.DRAGON_HEIGHT - BasicEnemy.HEIGHT
+        val engine = makeDragonFacingPlusXEngine()
+        // Place enemy directly ahead of dragon mouth along +X at z = 0
         val enemy = makeDummyEnemy(
             id = 1,
-            x = engine.dragonX + GameConstants.DRAGON_WIDTH + 20f,
-            y = floorY,
-            hp = 20,
-            patrolMinX = engine.dragonX + 10f,
-            patrolMaxX = engine.dragonX + 160f
+            x = engine.dragonX + 22f,
+            y = 4f,
+            hp = 20
         )
         engine.enemies.add(enemy)
 
@@ -145,12 +125,11 @@ class DragonAbilitiesAndHudTest {
         repeat(36) {
             engine.stepFrame(
                 GameConstants.FIXED_DT,
-                InputState(fireHeld = true, fireJustPressed = (it == 0)),
-                virtualWidth = 360
+                InputState(fireHeld = true, fireJustPressed = (it == 0))
             )
         }
         val damageDealt = 20 - enemy.hp
-        assertTrue("Normal fire should damage enemy within range (damage=$damageDealt)", damageDealt in 1..4)
+        assertTrue("Normal fire should damage enemy within 3D range (damage=$damageDealt)", damageDealt in 1..4)
         assertEquals(0f, engine.getHudSnapshot().abilitySlots[0].cooldownRemaining, 0.001f)
     }
 
@@ -165,29 +144,12 @@ class DragonAbilitiesAndHudTest {
         }
         assertTrue("Rigged tail must sweep nearly full 360 degrees (maxYaw=$maxTailYaw)", maxTailYaw > (PI.toFloat() * 1.85f))
 
-        val engine = makeFlatArenaEngine(spawnX = 180f)
+        val engine = GameEngine()
         val startX = engine.dragonX
-        val floorY = engine.dragonY + GameConstants.DRAGON_HEIGHT - BasicEnemy.HEIGHT
-        val behindEnemy = makeDummyEnemy(
-            id = 10,
-            x = startX - 18f,
-            y = floorY,
-            hp = 5,
-            patrolMinX = 40f,
-            patrolMaxX = 340f
-        )
-        val frontEnemy = makeDummyEnemy(
-            id = 11,
-            x = startX + GameConstants.DRAGON_WIDTH + 14f,
-            y = floorY,
-            hp = 5,
-            patrolMinX = 40f,
-            patrolMaxX = 340f
-        )
+        val behindEnemy = makeDummyEnemy(id = 10, x = startX - 15f, y = 0f, hp = 5)
+        val frontEnemy = makeDummyEnemy(id = 11, x = startX + 7f, y = 0f, hp = 5)
         engine.enemies.add(behindEnemy)
         engine.enemies.add(frontEnemy)
-        val behindStartX = behindEnemy.x
-        val frontStartX = frontEnemy.x
 
         val events = mutableListOf<GameplayEvent>()
         engine.drainEvents(events)
@@ -196,34 +158,31 @@ class DragonAbilitiesAndHudTest {
         // Trigger Tail Swipe (slot 1)
         engine.stepFrame(
             GameConstants.FIXED_DT,
-            InputState(abilityHeldMask = (1 shl 1), abilityJustPressedMask = (1 shl 1)),
-            virtualWidth = 360
+            InputState(abilityHeldMask = (1 shl 1), abilityJustPressedMask = (1 shl 1))
         )
         engine.drainEvents(events)
         assertTrue(events.any { it is GameplayEvent.PlayerTailSwiped })
         assertEquals("Dragon position must not teleport during Tail Swipe", startX, engine.dragonX, 0.001f)
         assertEquals(5 - GameConstants.TAIL_SWIPE_DAMAGE, behindEnemy.hp)
         assertEquals(5 - GameConstants.TAIL_SWIPE_DAMAGE, frontEnemy.hp)
-
-        // Step a few frames to observe away-knockback velocities / displacements
-        repeat(8) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 360) }
-        assertTrue("Behind enemy must be knocked backward (left)", behindEnemy.x < behindStartX - 2f)
-        assertTrue("Front enemy must be knocked backward (right)", frontEnemy.x > frontStartX + 2f)
+        assertEquals(BasicEnemyAiState.HIT, behindEnemy.aiState)
+        assertEquals(BasicEnemyAiState.HIT, frontEnemy.aiState)
+        assertTrue("Behind enemy must receive negative away-knockback velocity", behindEnemy.vx < -20f)
+        assertTrue("Front enemy must receive positive away-knockback velocity", frontEnemy.vx > 20f)
 
         // Attempt immediate re-trigger while on 1.0s cooldown -> must be blocked
         val hpBeforeCooldownAttempt = frontEnemy.hp
         events.clear()
         engine.stepFrame(
             GameConstants.FIXED_DT,
-            InputState(abilityHeldMask = (1 shl 1), abilityJustPressedMask = (1 shl 1)),
-            virtualWidth = 360
+            InputState(abilityHeldMask = (1 shl 1), abilityJustPressedMask = (1 shl 1))
         )
         engine.drainEvents(events)
         assertFalse("Tail Swipe must stay on 1s cooldown", events.any { it is GameplayEvent.PlayerTailSwiped })
         assertEquals(hpBeforeCooldownAttempt, frontEnemy.hp)
 
         // Advance past 1.0s cooldown -> Tail Swipe becomes ready again
-        repeat(60) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 360) }
+        repeat(60) { engine.stepFrame(GameConstants.FIXED_DT, InputState()) }
         assertEquals(0f, engine.getHudSnapshot().abilitySlots[1].cooldownRemaining, 0.001f)
     }
 
@@ -233,25 +192,21 @@ class DragonAbilitiesAndHudTest {
         assertEquals(GameConstants.NORMAL_FIRE_DAMAGE * 3, GameConstants.FIRE_BLAST_DAMAGE)
         assertEquals(5.0f, GameConstants.FIRE_BLAST_COOLDOWN, 0.001f)
 
-        // Target at ~1.5x normal fire range beyond mouth (beyond Normal Fire Breath 64px, within Fire Blast 128px)
-        val engine = makeFlatArenaEngine(cols = 40, spawnX = 80f)
-        val floorY = engine.dragonY + GameConstants.DRAGON_HEIGHT - BasicEnemy.HEIGHT
+        val engine = makeDragonFacingPlusXEngine()
+        // Beyond Normal Fire Breath (34u from mouth), well within Fire Blast (68u from mouth)
         val farEnemy = makeDummyEnemy(
             id = 20,
-            x = engine.dragonX + GameConstants.DRAGON_WIDTH + GameConstants.FIRE_RANGE_X * 1.5f,
-            y = floorY,
-            hp = 10,
-            patrolMinX = 20f,
-            patrolMaxX = 500f
+            x = engine.dragonX + 54f,
+            y = 4f,
+            hp = 10
         )
         engine.enemies.add(farEnemy)
 
-        // Hold normal fire for 0.6s -> must NOT reach farEnemy at 1.6x range
+        // Hold normal fire for 0.6s -> must NOT reach farEnemy beyond 1x range
         repeat(36) {
             engine.stepFrame(
                 GameConstants.FIXED_DT,
-                InputState(fireHeld = true, fireJustPressed = (it == 0)),
-                virtualWidth = 420
+                InputState(fireHeld = true, fireJustPressed = (it == 0))
             )
         }
         assertEquals("Normal Fire Breath must NOT hit beyond 1x range", 10, farEnemy.hp)
@@ -262,42 +217,40 @@ class DragonAbilitiesAndHudTest {
         events.clear()
         engine.stepFrame(
             GameConstants.FIXED_DT,
-            InputState(abilityHeldMask = (1 shl 2), abilityJustPressedMask = (1 shl 2)),
-            virtualWidth = 420
+            InputState(abilityHeldMask = (1 shl 2), abilityJustPressedMask = (1 shl 2))
         )
-        repeat(30) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 420)
+        repeat(35) {
+            engine.stepFrame(GameConstants.FIXED_DT, InputState())
         }
         engine.drainEvents(events)
         assertTrue(events.any { it is GameplayEvent.PlayerFireBlasted })
         assertEquals(
-            "Fire Blast must deal exact 3x Normal Fire damage (${GameConstants.FIRE_BLAST_DAMAGE}) at 1.6x range",
+            "Fire Blast must deal exact 3x Normal Fire damage (${GameConstants.FIRE_BLAST_DAMAGE}) at extended 3D range",
             10 - GameConstants.FIRE_BLAST_DAMAGE,
             farEnemy.hp
         )
 
         val blastCdAfterHalfSec = engine.getHudSnapshot().abilitySlots[2].cooldownRemaining
-        assertTrue("5s cooldown must still be >4s active after 0.5s (got $blastCdAfterHalfSec)", blastCdAfterHalfSec > 4.0f)
+        assertTrue("5s cooldown must still be >4s active after 0.6s (got $blastCdAfterHalfSec)", blastCdAfterHalfSec > 4.0f)
 
         // Attempting re-cast at 2.0s must be ignored
         events.clear()
-        repeat(90) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 420) }
+        repeat(90) { engine.stepFrame(GameConstants.FIXED_DT, InputState()) }
         engine.stepFrame(
             GameConstants.FIXED_DT,
-            InputState(abilityHeldMask = (1 shl 2), abilityJustPressedMask = (1 shl 2)),
-            virtualWidth = 420
+            InputState(abilityHeldMask = (1 shl 2), abilityJustPressedMask = (1 shl 2))
         )
         engine.drainEvents(events)
         assertFalse("Fire Blast must not re-fire before 5s cooldown completes", events.any { it is GameplayEvent.PlayerFireBlasted })
 
         // Finish remaining ~3s cooldown -> becomes ready
-        repeat(200) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 420) }
+        repeat(200) { engine.stepFrame(GameConstants.FIXED_DT, InputState()) }
         assertEquals(0f, engine.getHudSnapshot().abilitySlots[2].cooldownRemaining, 0.001f)
     }
 
     @Config(qualifiers = "w800dp-h480dp-land")
     @Test
-    fun `circular gameplay HUD renders exact 6 controls for Red Dragon and dynamically shows 1 to 6 slots while hiding unused`() {
+    fun `3D HUD renders bottom-left joystick, run button, right-half camera drag zone, jump, and dynamic ability slots`() {
         val redSlots = DragonAbilityRegistry.RED_DRAGON_PROFILE.unlockedAbilities.map {
             HudAbilitySlotSnapshot(
                 abilityId = it.id,
@@ -309,29 +262,42 @@ class DragonAbilitiesAndHudTest {
             )
         }
 
-        var leftCount = 0
+        var lastMoveVec = 0f to 0f
+        var runHeldSeen = false
+        var runToggleCount = 0
+        var cameraDeltaYawSum = 0f
+        var cameraDeltaPitchSum = 0f
         var jumpCount = 0
         var fireBlastActive = false
         var activeProfile by mutableStateOf(redSlots)
 
         composeRule.setContent {
             GameTouchControls(
-                onLeftChanged = { if (it) leftCount++ },
+                onLeftChanged = {},
                 onRightChanged = {},
                 onJumpChanged = { if (it) jumpCount++ },
                 onFireChanged = {},
-                controlsSettings = ControlsSettingsState(controlMode = ControlMode.BUTTONS),
+                controlsSettings = ControlsSettingsState(),
                 enabled = true,
                 abilitySlots = activeProfile,
                 onAbilityChanged = { slot, pressed ->
                     if (slot == 2 && pressed) fireBlastActive = true
+                },
+                onMoveVectorChanged = { mx, my -> lastMoveVec = mx to my },
+                isRunActive = false,
+                onRunHeldChanged = { if (it) runHeldSeen = true },
+                onRunToggle = { runToggleCount++ },
+                onCameraRotate = { dYaw, dPitch ->
+                    cameraDeltaYawSum += dYaw
+                    cameraDeltaPitchSum += dPitch
                 }
             )
         }
 
-        // Red Dragon shows exact 6 controls (dpad_left, dpad_right, jump_button, ability_slot_1..3)
-        composeRule.onNodeWithTag("dpad_left").assertExists()
-        composeRule.onNodeWithTag("dpad_right").assertExists()
+        // Left: virtual joystick + separate Run button; Right: camera drag zone, jump button, 3 ability slots
+        composeRule.onNodeWithTag("joystick_pad").assertExists()
+        composeRule.onNodeWithTag("run_button").assertExists()
+        composeRule.onNodeWithTag("camera_drag_zone").assertExists()
         composeRule.onNodeWithTag("jump_button").assertExists()
         composeRule.onNodeWithTag("ability_slot_1").assertExists()
         composeRule.onNodeWithTag("ability_slot_2").assertExists()
@@ -340,20 +306,44 @@ class DragonAbilitiesAndHudTest {
         composeRule.onNodeWithTag("ability_slot_5").assertDoesNotExist()
         composeRule.onNodeWithTag("ability_slot_6").assertDoesNotExist()
 
-        // Cooldown text displays on ability 3 ("3.4") while movement and jumping remain unblocked
-        composeRule.onNodeWithTag("ability_cooldown_3").assertExists()
-        composeRule.onNodeWithTag("dpad_pad").performTouchInput {
-            down(pointerId = 1, Offset(width * 0.2f, height * 0.5f))
+        // Drag joystick diagonally up-right -> updates analog 360 vector cleanly
+        composeRule.onNodeWithTag("joystick_pad").performTouchInput {
+            down(pointerId = 1, center)
+            moveBy(pointerId = 1, Offset(width * 0.35f, -height * 0.35f))
+        }
+        assertTrue("Diagonal joystick drag should produce positive X (got ${lastMoveVec.first})", lastMoveVec.first > 0.3f)
+        assertTrue("Diagonal joystick drag should produce positive forward Y (got ${lastMoveVec.second})", lastMoveVec.second > 0.3f)
+        composeRule.onNodeWithTag("joystick_pad").performTouchInput {
             up(pointerId = 1)
         }
+        assertEquals(0f, lastMoveVec.first, 0.001f)
+        assertEquals(0f, lastMoveVec.second, 0.001f)
+
+        // Tap Run button -> triggers hold & tap-toggle cleanly
+        composeRule.onNodeWithTag("run_button").performTouchInput {
+            down(pointerId = 4, center)
+            up(pointerId = 4)
+        }
+        assertTrue("Run button hold should trigger onRunHeldChanged(true)", runHeldSeen)
+        assertEquals("Quick tap on Run button should toggle run state", 1, runToggleCount)
+
+        // Drag on right-half camera zone -> emits yaw & pitch rotation deltas
+        composeRule.onNodeWithTag("camera_drag_zone").performTouchInput {
+            down(pointerId = 5, Offset(width * 0.25f, height * 0.35f))
+            moveBy(pointerId = 5, Offset(80f, -45f))
+            up(pointerId = 5)
+        }
+        assertTrue("Horizontal drag should emit yaw delta ($cameraDeltaYawSum)", abs(cameraDeltaYawSum) > 0.05f)
+        assertTrue("Vertical drag should emit pitch delta ($cameraDeltaPitchSum)", abs(cameraDeltaPitchSum) > 0.05f)
+
+        // Cooldown text displays on ability 3 while jump & abilities remain interactive
+        composeRule.onNodeWithTag("ability_cooldown_3").assertExists()
         composeRule.onNodeWithTag("jump_button").performTouchInput {
             down(pointerId = 2, center)
             up(pointerId = 2)
         }
-        assertEquals(1, leftCount)
         assertEquals(1, jumpCount)
 
-        // Pressing Tail Swipe / Fire Blast still registers multi-touch cleanly
         composeRule.onNodeWithTag("ability_slot_3").performTouchInput {
             down(pointerId = 3, center)
             up(pointerId = 3)
@@ -398,7 +388,6 @@ class DragonAbilitiesAndHudTest {
             )
         }
 
-        // Pause, Move Left, Move Right, Jump, and Special Ability Slots 1..6 all exist
         composeRule.onNodeWithTag("hud_editor_item_pause").assertExists()
         composeRule.onNodeWithTag("hud_editor_item_move_left").assertExists()
         composeRule.onNodeWithTag("hud_editor_item_move_right").assertExists()
@@ -409,12 +398,10 @@ class DragonAbilitiesAndHudTest {
             composeRule.onNodeWithText(n.toString(), useUnmergedTree = true).assertExists()
         }
 
-        // Attack names must NEVER appear inside HUD Edit Mode
         composeRule.onNodeWithText("Normal Fire Breath", substring = true, ignoreCase = true).assertDoesNotExist()
         composeRule.onNodeWithText("Tail Swipe", substring = true, ignoreCase = true).assertDoesNotExist()
         composeRule.onNodeWithText("Dragon Fire Blast", substring = true, ignoreCase = true).assertDoesNotExist()
 
-        // Select Special Ability Slot 2, resize it, select Move Right and resize it, then Save
         composeRule.onNodeWithTag("hud_editor_item_ability_2").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("SLOT 2").assertExists()
@@ -481,15 +468,21 @@ class DragonAbilitiesAndHudTest {
     }
 
     @Test
-    fun `InputController handles simultaneous movement, jump, and multi-slot ability triggers cleanly`() {
+    fun `InputController handles simultaneous 3D movement, run, camera delta, jump, and multi-slot ability triggers cleanly`() {
         val controller = InputController()
-        controller.setTouchRight(true)
+        controller.setTouchMoveVector(0.6f, 0.8f)
+        controller.setTouchRunHeld(true)
+        controller.addCameraRotationDelta(0.12f, -0.05f)
         controller.setTouchJump(true)
         controller.setTouchAbility(1, true)
         controller.setTouchAbility(2, true)
 
         val frame1 = controller.consumeFrameInput()
-        assertTrue(frame1.moveRight)
+        assertEquals(0.6f, frame1.moveX, 0.001f)
+        assertEquals(0.8f, frame1.moveY, 0.001f)
+        assertTrue(frame1.runHeld)
+        assertEquals(0.12f, frame1.cameraDeltaYawRad, 0.0001f)
+        assertEquals(-0.05f, frame1.cameraDeltaPitchRad, 0.0001f)
         assertTrue(frame1.jumpHeld)
         assertTrue(frame1.jumpJustPressed)
         assertTrue(frame1.isAbilityHeld(1))
@@ -498,13 +491,19 @@ class DragonAbilitiesAndHudTest {
         assertTrue(frame1.isAbilityJustPressed(2))
 
         val frame2 = controller.consumeFrameInput()
+        assertEquals("One-shot camera deltas must drain per frame", 0f, frame2.cameraDeltaYawRad, 0.0001f)
+        assertEquals(0f, frame2.cameraDeltaPitchRad, 0.0001f)
         assertFalse(frame2.jumpJustPressed)
         assertFalse(frame2.isAbilityJustPressed(1))
         assertFalse(frame2.isAbilityJustPressed(2))
 
+        controller.toggleTouchRun()
+        assertTrue(controller.touchRunToggled)
         controller.clearAll()
         val frame3 = controller.consumeFrameInput()
-        assertFalse(frame3.moveRight)
+        assertEquals(0f, frame3.moveX, 0.0001f)
+        assertEquals(0f, frame3.moveY, 0.0001f)
+        assertFalse(frame3.runHeld)
         assertFalse(frame3.isAbilityHeld(1))
         assertFalse(frame3.isAbilityHeld(2))
     }

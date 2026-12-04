@@ -25,24 +25,26 @@ class OptimizationBenchmarkTest {
 
     @Test
     fun `jvm microbenchmarks - engine, vorak rasterizer, 2_5d renderer, and audio`() {
-        // 1. GameEngine.stepFrame + getHudSnapshot across Level 1 and Level 5
-        val engineL1 = GameEngine(LevelRegistry.LEVEL_1)
-        val engineL5 = GameEngine(LevelRegistry.LEVEL_5)
-        val inputWalkFire = InputState(moveRight = true, fireHeld = true)
+        // 1. GameEngine.stepFrame + getHudSnapshot in 3D third-person arena
+        val engine3D = GameEngine()
+        val inputWalkFire = InputState(moveX = 0.7f, moveY = 0.7f, runHeld = true, fireHeld = true)
         repeat(60) {
-            engineL1.stepFrame(GameConstants.FIXED_DT, inputWalkFire, 340)
-            engineL1.getHudSnapshot()
+            engine3D.stepFrame(GameConstants.FIXED_DT, inputWalkFire, 340)
+            engine3D.getHudSnapshot()
         }
         val t0 = System.nanoTime()
         var hudAccum = 0L
         repeat(1000) { idx ->
-            val inp = if (idx % 30 == 0) InputState(moveRight = true, jumpJustPressed = true, jumpHeld = true) else inputWalkFire
-            engineL1.stepFrame(GameConstants.FIXED_DT, inp, 340)
-            hudAccum += engineL1.getHudSnapshot().distancePercent
-            engineL5.stepFrame(GameConstants.FIXED_DT, inp, 340)
-            hudAccum += engineL5.getHudSnapshot().hp
+            val inp = if (idx % 30 == 0) {
+                InputState(moveY = 1f, jumpJustPressed = true, jumpHeld = true)
+            } else {
+                inputWalkFire
+            }
+            engine3D.stepFrame(GameConstants.FIXED_DT, inp, 340)
+            val snap = engine3D.getHudSnapshot()
+            hudAccum += snap.hp + snap.elapsedSeconds
         }
-        val engineStepUs = (System.nanoTime() - t0) / 2_000_000.0
+        val engineStepUs = (System.nanoTime() - t0) / 1_000_000.0
 
         // 2. VoxelVorakRasterizer steady pose vs changing pose (120 calls each at 252x240)
         val vorak = VoxelVorakRasterizer()
@@ -64,9 +66,9 @@ class OptimizationBenchmarkTest {
         }
         val vorakAnimUs = (System.nanoTime() - t2) / 120_000.0
 
-        // 3. PixelRenderer 2.5D Canvas render across STANDARD and HDR (non-TAA avoids Robolectric ShadowLegacyCanvas ping-pong)
+        // 3. PixelRenderer Canvas render across STANDARD and HDR
         val renderer = PixelRenderer()
-        val renderEngine = GameEngine(LevelRegistry.LEVEL_3)
+        val renderEngine = GameEngine()
         repeat(15) {
             renderEngine.stepFrame(GameConstants.FIXED_DT, inputWalkFire, renderer.virtualWidth, renderer.virtualHeight)
         }

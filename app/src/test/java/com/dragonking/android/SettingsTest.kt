@@ -372,9 +372,21 @@ class SettingsTest {
         val renderer = PixelRenderer()
         renderer.updateVirtualWidth(1280, 720, allocateBitmap = false)
 
-        val levels = listOf(LevelRegistry.LEVEL_1, LevelRegistry.LEVEL_2)
-        for (level in levels) {
-            val baselineEngine = GameEngine(level)
+        val baselineEngine = GameEngine()
+        for (step in 0 until 90) {
+            val input = InputState(
+                moveRight = true,
+                jumpJustPressed = (step == 10 || step == 40),
+                jumpHeld = (step in 10..20 || step in 40..50),
+                fireHeld = (step in 25..35)
+            )
+            baselineEngine.stepFrame(GameConstants.FIXED_DT, input, renderer.virtualWidth, renderer.virtualHeight)
+        }
+
+        for (quality in GraphicsQuality.entries) {
+            renderer.graphicsQuality = quality
+            renderer.shadowsEnabled = quality.profile.shadowsDefaultEnabled
+            val testEngine = GameEngine()
             for (step in 0 until 90) {
                 val input = InputState(
                     moveRight = true,
@@ -382,40 +394,26 @@ class SettingsTest {
                     jumpHeld = (step in 10..20 || step in 40..50),
                     fireHeld = (step in 25..35)
                 )
-                baselineEngine.stepFrame(GameConstants.FIXED_DT, input, renderer.virtualWidth, renderer.virtualHeight)
+                testEngine.stepFrame(GameConstants.FIXED_DT, input, renderer.virtualWidth, renderer.virtualHeight)
             }
 
-            for (quality in GraphicsQuality.entries) {
-                renderer.graphicsQuality = quality
-                renderer.shadowsEnabled = quality.profile.shadowsDefaultEnabled
-                val testEngine = GameEngine(level)
-                for (step in 0 until 90) {
-                    val input = InputState(
-                        moveRight = true,
-                        jumpJustPressed = (step == 10 || step == 40),
-                        jumpHeld = (step in 10..20 || step in 40..50),
-                        fireHeld = (step in 25..35)
-                    )
-                    testEngine.stepFrame(GameConstants.FIXED_DT, input, renderer.virtualWidth, renderer.virtualHeight)
-                }
+            assertEquals(baselineEngine.dragonX, testEngine.dragonX, 0.0001f)
+            assertEquals(baselineEngine.dragonY, testEngine.dragonY, 0.0001f)
+            assertEquals(baselineEngine.dragonZ, testEngine.dragonZ, 0.0001f)
+            assertEquals(baselineEngine.dragonVx, testEngine.dragonVx, 0.0001f)
+            assertEquals(baselineEngine.dragonVy, testEngine.dragonVy, 0.0001f)
+            assertEquals(baselineEngine.dragonVz, testEngine.dragonVz, 0.0001f)
+            assertEquals(baselineEngine.gemsCollected, testEngine.gemsCollected)
+            assertEquals(baselineEngine.hp, testEngine.hp)
 
-                assertEquals(baselineEngine.dragonX, testEngine.dragonX, 0.0001f)
-                assertEquals(baselineEngine.dragonY, testEngine.dragonY, 0.0001f)
-                assertEquals(baselineEngine.dragonVx, testEngine.dragonVx, 0.0001f)
-                assertEquals(baselineEngine.dragonVy, testEngine.dragonVy, 0.0001f)
-                assertEquals(baselineEngine.gemsCollected, testEngine.gemsCollected)
-                assertEquals(baselineEngine.hp, testEngine.hp)
-                assertEquals(baselineEngine.enemies.map { it.x to it.hp }, testEngine.enemies.map { it.x to it.hp })
-
-                // Verify live software buffer rendering completes cleanly under each quality mode
-                val pixels = renderer.renderToBuffer(
-                    engine = testEngine,
-                    targetWidth = 1280,
-                    targetHeight = 720,
-                    allocateBitmap = false
-                )
-                assertEquals(renderer.virtualWidth * renderer.virtualHeight, pixels.size)
-            }
+            // Verify live lobby buffer rendering completes cleanly under each quality mode
+            val pixels = renderer.renderLobbyToBuffer(
+                engine = testEngine,
+                targetWidth = 1280,
+                targetHeight = 720,
+                allocateBitmap = false
+            )
+            assertEquals(renderer.virtualWidth * renderer.virtualHeight, pixels.size)
         }
     }
 
@@ -481,9 +479,6 @@ class SettingsTest {
     @Test
     fun `hold to jump mode triggers mid-air double jump while holding button`() {
         val engine = GameEngine()
-        for (r in 0..9) {
-            for (c in 0..10) engine.grid[r][c] = TileType.EMPTY
-        }
         repeat(5) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
         assertTrue(engine.onGround)
 
@@ -502,28 +497,24 @@ class SettingsTest {
     }
 
     @Test
-    fun `view distance adjusts vertical camera framing cleanly`() {
+    fun `view distance adjusts 3D third-person camera framing cleanly`() {
         val engineClose = GameEngine()
+        engineClose.setViewDistance(ViewDistance.CLOSE)
         repeat(10) {
-            engineClose.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(),
-                virtualWidth = 280,
-                virtualHeight = ViewDistance.CLOSE.virtualHeight
-            )
+            engineClose.stepFrame(GameConstants.FIXED_DT, InputState())
         }
-        assertTrue("Close view should pan cameraY > 0 around ground dragon", engineClose.cameraY > 0f)
+        assertEquals(GameConstants.CAMERA_DIST_CLOSE, engineClose.cameraDistance, 0.001f)
 
         val engineNormal = GameEngine()
+        engineNormal.setViewDistance(ViewDistance.NORMAL)
         repeat(10) {
-            engineNormal.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(),
-                virtualWidth = 340,
-                virtualHeight = ViewDistance.NORMAL.virtualHeight
-            )
+            engineNormal.stepFrame(GameConstants.FIXED_DT, InputState())
         }
-        assertEquals(0f, engineNormal.cameraY, 0.001f)
+        assertEquals(GameConstants.CAMERA_DIST_NORMAL, engineNormal.cameraDistance, 0.001f)
+        assertTrue(
+            "Close camera should frame closer to dragon than Normal (closeZ=${engineClose.camPosZ}, normalZ=${engineNormal.camPosZ})",
+            engineClose.camPosZ > engineNormal.camPosZ
+        )
     }
 
     @Test
@@ -783,62 +774,60 @@ class SettingsTest {
         val dt60 = 1f / 60f
         val dt90 = 1f / 90f
 
-        for (level in listOf(LevelRegistry.LEVEL_1, LevelRegistry.LEVEL_2)) {
-            val eng30 = GameEngine(level)
-            val eng60 = GameEngine(level)
-            val eng90 = GameEngine(level)
+        val eng30 = GameEngine()
+        val eng60 = GameEngine()
+        val eng90 = GameEngine()
 
-            // 1.5 seconds of identical action across 30, 60, and 90 FPS step intervals
-            val totalSeconds = 1.5f
-            val steps30 = (totalSeconds / dt30).toInt()
-            val steps60 = (totalSeconds / dt60).toInt()
-            val steps90 = (totalSeconds / dt90).toInt()
+        // 1.5 seconds of identical 3D action across 30, 60, and 90 FPS step intervals
+        val totalSeconds = 1.5f
+        val steps30 = (totalSeconds / dt30).toInt()
+        val steps60 = (totalSeconds / dt60).toInt()
+        val steps90 = (totalSeconds / dt90).toInt()
 
-            repeat(steps30) { i ->
-                val t = i * dt30
-                eng30.stepFrame(
-                    rawDeltaSeconds = dt30,
-                    input = InputState(
-                        moveRight = true,
-                        jumpJustPressed = (i == 15),
-                        jumpHeld = (i in 15..22),
-                        fireHeld = (t in 0.4f..0.7f)
-                    ),
-                    virtualWidth = 340
-                )
-            }
-            repeat(steps60) { i ->
-                val t = i * dt60
-                eng60.stepFrame(
-                    rawDeltaSeconds = dt60,
-                    input = InputState(
-                        moveRight = true,
-                        jumpJustPressed = (i == 30),
-                        jumpHeld = (i in 30..44),
-                        fireHeld = (t in 0.4f..0.7f)
-                    ),
-                    virtualWidth = 340
-                )
-            }
-            repeat(steps90) { i ->
-                val t = i * dt90
-                eng90.stepFrame(
-                    rawDeltaSeconds = dt90,
-                    input = InputState(
-                        moveRight = true,
-                        jumpJustPressed = (i == 45),
-                        jumpHeld = (i in 45..66),
-                        fireHeld = (t in 0.4f..0.7f)
-                    ),
-                    virtualWidth = 340
-                )
-            }
-
-            // 90 FPS step (11.1ms < 16.67ms) MUST NOT drop jumpJustPressed
-            assertTrue("90 FPS jump tap must advance dragon off start (x=${eng90.dragonX})", eng90.dragonX > 100f)
-            assertEquals(eng60.dragonX, eng90.dragonX, 12f)
-            assertEquals(eng60.dragonX, eng30.dragonX, 12f)
+        repeat(steps30) { i ->
+            val t = i * dt30
+            eng30.stepFrame(
+                rawDeltaSeconds = dt30,
+                input = InputState(
+                    moveY = 1f,
+                    jumpJustPressed = (i == 15),
+                    jumpHeld = (i in 15..22),
+                    fireHeld = (t in 0.4f..0.7f)
+                ),
+                virtualWidth = 340
+            )
         }
+        repeat(steps60) { i ->
+            val t = i * dt60
+            eng60.stepFrame(
+                rawDeltaSeconds = dt60,
+                input = InputState(
+                    moveY = 1f,
+                    jumpJustPressed = (i == 30),
+                    jumpHeld = (i in 30..44),
+                    fireHeld = (t in 0.4f..0.7f)
+                ),
+                virtualWidth = 340
+            )
+        }
+        repeat(steps90) { i ->
+            val t = i * dt90
+            eng90.stepFrame(
+                rawDeltaSeconds = dt90,
+                input = InputState(
+                    moveY = 1f,
+                    jumpJustPressed = (i == 45),
+                    jumpHeld = (i in 45..66),
+                    fireHeld = (t in 0.4f..0.7f)
+                ),
+                virtualWidth = 340
+            )
+        }
+
+        // 90 FPS step (11.1ms < 16.67ms) MUST NOT drop movement or jump
+        assertTrue("90 FPS walk must advance dragon forward along +Z (z=${eng90.dragonZ})", eng90.dragonZ > 25f)
+        assertEquals(eng60.dragonZ, eng90.dragonZ, 3f)
+        assertEquals(eng60.dragonZ, eng30.dragonZ, 3f)
     }
 
     @Test

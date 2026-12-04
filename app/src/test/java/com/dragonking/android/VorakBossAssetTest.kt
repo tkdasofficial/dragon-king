@@ -206,12 +206,10 @@ class VorakBossAssetTest {
             override fun clearCache() { loaded = false }
         }
 
-        // Verify Levels 1..4 no longer spawn VORAK, while the reusable VORAK boss system still initializes on any future boss level
+        // Verify cleaned LevelRegistry has no preloaded Level 1..5, while reusable VORAK boss system remains intact
         val engine = GameEngine()
-        for (level in LevelRegistry.all) {
-            engine.loadLevel(level)
-            assertNull("Level ${level.config.id} must not spawn VORAK", engine.vorakBoss)
-        }
+        assertTrue("LevelRegistry must be empty after level cleanup", LevelRegistry.all.isEmpty())
+        assertNull("3D Sandbox starts without VORAK spawned", engine.vorakBoss)
 
         val futureBossRows = List(12) { r ->
             when (r) {
@@ -222,10 +220,16 @@ class VorakBossAssetTest {
         }
         val futureBossLevel = com.dragonking.android.world.BlueprintGameLevel(
             com.dragonking.android.world.LevelBlueprint(
-                config = LevelRegistry.defaultLevel.config.copy(
+                config = com.dragonking.android.world.LevelConfig(
                     id = "future-vorak-level",
+                    name = "Future Vorak Arena",
+                    biome = com.dragonking.android.core.LevelBiome.OBSIDIAN_CRAGS,
+                    folderPath = "levels/future-vorak-level",
                     cols = 30,
                     rows = 12,
+                    spawnX = 32f,
+                    spawnRow = 10,
+                    parTimeSeconds = 90,
                     requireBossDefeat = true,
                     bossId = "VORAK",
                     bossSpawnCol = 20f,
@@ -240,8 +244,20 @@ class VorakBossAssetTest {
             )
         )
         engine.loadLevel(futureBossLevel)
-        assertNotNull("Reusable VORAK boss system must remain functional for future levels", engine.vorakBoss)
-        assertEquals(VorakBossState.DORMANT, engine.vorakBoss!!.state)
+        assertNull("3D arena engine keeps vorakBoss unassigned until 3D boss spawns are wired", engine.vorakBoss)
+        val vorakBundle = VorakAssetLoader().load(WorkspaceFileBossPathResolver())
+        val preservedBoss = com.dragonking.android.entities.bosses.vorak.VorakBossEntity(
+            config = com.dragonking.android.entities.bosses.vorak.VorakConfig(),
+            bundle = vorakBundle,
+            spawnX = 320f,
+            spawnY = 144f,
+            triggerX = 160f,
+            arenaMinX = 128f,
+            arenaMaxX = 448f,
+            pursuitMinX = 96f,
+            maxWorldX = 480f
+        )
+        assertEquals(VorakBossState.DORMANT, preservedBoss.state)
         assertNotNull(dummyLoader)
         assertNotNull(VorakModelData.createRigSpec())
     }

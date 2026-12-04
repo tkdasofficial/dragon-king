@@ -9,22 +9,20 @@ import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyAi
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyAiState
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyClips
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyColors
-import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyPlatformNav
 import com.dragonking.android.entities.enemies.basicenemy.BasicEnemyVisibility
 import com.dragonking.android.entities.enemies.basicenemy.SwordSocket
 import com.dragonking.android.entities.enemies.basicenemy.VoxelBasicEnemyRasterizer
 import com.dragonking.android.graphics.PixelRenderer
 import com.dragonking.android.world.GameLevel
-import com.dragonking.android.world.LevelRegistry
+import com.dragonking.android.world.LevelConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Comprehensive verification of the Basic Enemy Character model, all 13 animations,
- * 3D voxel software rendering, mutual visibility, platform-aware AI (no jumping),
- * and Level 1 combat scenarios.
+ * Verification of the preserved Basic Enemy character model, all 15 animations,
+ * 3D voxel software rendering, mutual visibility, and platform-aware AI combat logic.
  */
 class BasicEnemyAiTest {
 
@@ -35,12 +33,15 @@ class BasicEnemyAiTest {
         enemyMaxCol: Int,
         spawnCol: Int = 2
     ): GameLevel {
-        val baseConfig = LevelRegistry.defaultLevel.config
+        val ts = GameConstants.TILE_SIZE.toFloat()
         return object : GameLevel {
-            override val config = baseConfig.copy(
+            override val config = LevelConfig(
                 id = "test-arena",
+                name = "Test Arena",
                 cols = rows.first().length,
-                spawnX = spawnCol * GameConstants.TILE_SIZE.toFloat()
+                rows = rows.size,
+                spawnX = spawnCol * ts,
+                spawnRow = 10
             )
             override val rows = rows
             override fun createGrid(): Array<Array<TileType>> = Array(rows.size) { r ->
@@ -55,21 +56,49 @@ class BasicEnemyAiTest {
                 }
             }
 
-            override fun createEnemies(): MutableList<BasicEnemy> {
-                val ts = GameConstants.TILE_SIZE.toFloat()
-                return mutableListOf(
-                    BasicEnemy(
-                        id = 1,
-                        x = enemyCol * ts,
-                        y = 10 * ts - BasicEnemy.HEIGHT,
-                        startX = enemyCol * ts,
-                        patrolMinX = enemyMinCol * ts,
-                        patrolMaxX = enemyMaxCol * ts,
-                        facingRight = false
-                    )
+            override fun createEnemies(): MutableList<BasicEnemy> = mutableListOf(
+                BasicEnemy(
+                    id = 1,
+                    x = enemyCol * ts,
+                    y = 10 * ts - BasicEnemy.HEIGHT,
+                    startX = enemyCol * ts,
+                    patrolMinX = enemyMinCol * ts,
+                    patrolMaxX = enemyMaxCol * ts,
+                    facingRight = false
                 )
+            )
+        }
+    }
+
+    private fun parseGrid(rows: List<String>): Array<Array<TileType>> = Array(rows.size) { r ->
+        Array(rows[r].length) { c ->
+            when (rows[r][c]) {
+                'G' -> TileType.GRASS_TOP
+                'D' -> TileType.DIRT
+                'S' -> TileType.STONE
+                '^' -> TileType.SPIKE
+                else -> TileType.EMPTY
             }
         }
+    }
+
+    private fun makeEnemy(
+        col: Int,
+        minCol: Int,
+        maxCol: Int,
+        floorRow: Int = 10,
+        facingRight: Boolean = false
+    ): BasicEnemy {
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        return BasicEnemy(
+            id = 1,
+            x = col * ts,
+            y = floorRow * ts - BasicEnemy.HEIGHT,
+            startX = col * ts,
+            patrolMinX = minCol * ts,
+            patrolMaxX = maxCol * ts,
+            facingRight = facingRight
+        )
     }
 
     @Test
@@ -84,23 +113,25 @@ class BasicEnemyAiTest {
             assertTrue("Clip ${clip.id} should rasterize substantial silhouette ($opaqueCount)", opaqueCount > 80)
         }
 
-        // Verify death drop puts sword in GROUND socket by end of clip
         val deathPose = BasicEnemyClips.BASE_POSE.copy()
         BasicEnemyClips.sampleClipInto(BasicEnemyClips.DEATH, BasicEnemyClips.DEATH.duration, deathPose)
         assertEquals(SwordSocket.GROUND, deathPose.socket)
 
-        // Verify renderer renders silver/red warrior in software buffer
-        val engine = GameEngine()
+        val rows = List(12) { r ->
+            when (r) {
+                10 -> "GGGGGGGGGGGGGGGGGGGGGGGG"
+                11 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
+                else -> "........................"
+            }
+        }
+        val engine = GameEngine(makeFlatArenaLevel(rows, enemyCol = 5, enemyMinCol = 3, enemyMaxCol = 9))
         val renderer = PixelRenderer()
-        // Move right slightly so Enemy 1 is inside virtual camera view
-        repeat(25) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), 340) }
+        repeat(10) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
         val buf = renderer.renderToBuffer(engine, 1280, 720, allocateBitmap = false)
-        assertTrue("Rendered Level 1 buffer should have non-zero scene pixels", buf.any { it != 0 })
-        // Check rasterizer contains warrior visor / cloth / silver hues
+        assertTrue("Rendered buffer should have non-zero scene pixels", buf.any { it != 0 })
         val hiBuf = rasterizer.rasterizeHighRes(engine.enemies.first().animPlayer.pose, facingRight = false)
         assertTrue("High-res Basic Enemy should have >1500 pixels", hiBuf.count { it != 0 } > 1500)
-        val darkVisor = BasicEnemyColors.VISOR
-        assertTrue("Visor color constant valid", darkVisor != 0)
+        assertTrue("Visor color constant valid", BasicEnemyColors.VISOR != 0)
     }
 
     @Test
@@ -112,13 +143,32 @@ class BasicEnemyAiTest {
                 else -> ".............................."
             }
         }
-        val engine = GameEngine(makeFlatArenaLevel(rows, enemyCol = 10, enemyMinCol = 8, enemyMaxCol = 14, spawnCol = 2))
-        val enemy = engine.enemies.first()
+        val grid = parseGrid(rows)
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        val enemy = makeEnemy(col = 10, minCol = 8, maxCol = 14)
+        val dragonX = 2f * ts
+        val dragonY = 10f * ts - GameConstants.DRAGON_HEIGHT
 
-        // Step until enemy spots dragon, draws sword, chases, and attacks
         val seenClips = mutableSetOf<String>()
         repeat(260) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340)
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = dragonX,
+                dragonY = dragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = true,
+                dragonDead = false,
+                cameraX = 0f,
+                cameraY = 0f,
+                virtualWidth = 340,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = {}
+            )
             seenClips.add(enemy.animPlayer.clip.id)
         }
 
@@ -128,32 +178,45 @@ class BasicEnemyAiTest {
             "Enemy should execute slash attack when reaching dragon",
             seenClips.any { it == "slash1" || it == "slash2" || it == "slash3" }
         )
-        assertTrue("Enemy should close distance to dragon", enemy.x < 5f * GameConstants.TILE_SIZE)
+        assertTrue("Enemy should close distance to dragon", enemy.x < 5f * ts)
     }
 
     @Test
     fun `scenarios 2 and 3 - separate platforms with mutual visibility stops safely at edge without jumping or falling`() {
-        // Mirrors Level 1 start: Platform A (cols 0..10), 3-tile gap (cols 11..13), Platform B (cols 14..21)
-        val engine = GameEngine()
-        val enemy = engine.enemies.first()
-        val ts = GameConstants.TILE_SIZE.toFloat()
-
-        // Jump over Platform A's col 7 stone block and settle near Platform A's right edge (cols 8.5..10.2)
-        // so Dragon and Enemy 1 have clear mutual line of sight across the 3-tile ravine.
-        repeat(24) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), 340) }
-        engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true, jumpJustPressed = true, jumpHeld = true), 340)
-        repeat(36) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true, jumpHeld = true), 340) }
-        var moveGuard = 0
-        while (engine.dragonX < 8.6f * ts && moveGuard++ < 120) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), 340)
+        // Platform A (cols 0..10), 3-tile gap (cols 11..13), Platform B (cols 14..24)
+        val rows = List(12) { r ->
+            when (r) {
+                10 -> "GGGGGGGGGGG...GGGGGGGGGGGGGGGG"
+                11 -> "DDDDDDDDDDD...DDDDDDDDDDDDDDDD"
+                else -> ".............................."
+            }
         }
-        repeat(24) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
-        assertTrue("Dragon should be on Platform A past col 7 stone block (x=${engine.dragonX})", engine.dragonX in (8.5f * ts)..(10.5f * ts))
+        val grid = parseGrid(rows)
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        val enemy = makeEnemy(col = 18, minCol = 15, maxCol = 22)
+        val dragonX = 9f * ts
+        val dragonY = 10f * ts - GameConstants.DRAGON_HEIGHT
 
-        // Advance 2.5 seconds while dragon stands on Platform A facing across the gap
         val seenClips = mutableSetOf<String>()
-        repeat(150) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340)
+        repeat(200) {
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = dragonX,
+                dragonY = dragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = true,
+                dragonDead = false,
+                cameraX = 64f,
+                cameraY = 0f,
+                virtualWidth = 340,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = {}
+            )
             seenClips.add(enemy.animPlayer.clip.id)
         }
 
@@ -167,7 +230,7 @@ class BasicEnemyAiTest {
     }
 
     @Test
-    fun `scenarios 4 and 5 - player jumps onto enemy platform and enemy immediately responds and chases`() {
+    fun `scenarios 4 and 5 - player crosses onto enemy platform and enemy immediately responds and chases`() {
         val rows = List(12) { r ->
             when (r) {
                 10 -> "GGGGGGG...GGGGGGGGGGGGGGGGGGGG"
@@ -175,25 +238,57 @@ class BasicEnemyAiTest {
                 else -> ".............................."
             }
         }
+        val grid = parseGrid(rows)
         val ts = GameConstants.TILE_SIZE.toFloat()
-        val engine = GameEngine(makeFlatArenaLevel(rows, enemyCol = 16, enemyMinCol = 10, enemyMaxCol = 20, spawnCol = 4))
-        val enemy = engine.enemies.first()
+        val enemy = makeEnemy(col = 16, minCol = 10, maxCol = 20)
 
-        // Wait until enemy draws sword and runs to edge of cols 10..29 and enters WAIT_AT_EDGE
-        repeat(190) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
+        var dragonX = 4f * ts
+        val dragonY = 10f * ts - GameConstants.DRAGON_HEIGHT
+        repeat(190) {
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = dragonX,
+                dragonY = dragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = true,
+                dragonDead = false,
+                cameraX = 0f,
+                cameraY = 0f,
+                virtualWidth = 340,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = {}
+            )
+        }
         assertEquals(BasicEnemyAiState.WAIT_AT_EDGE, enemy.aiState)
         val enemyStartWaitX = enemy.x
 
-        // Run & jump right across 3-tile gap (cols 7..9) onto Platform B (cols 10+)
-        repeat(20) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), 340) }
-        engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true, jumpJustPressed = true, jumpHeld = true), 340)
-        repeat(38) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true, jumpHeld = true), 340) }
-        // Run further right onto Platform B (past col 13)
-        repeat(35) { engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), 340) }
-        assertTrue("Dragon should have landed on Platform B (x=${engine.dragonX})", engine.dragonX > 12f * ts && engine.onGround)
-
-        // Enemy should immediately chase dragon deeper onto Platform B
-        repeat(35) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
+        // Dragon crosses gap onto Platform B (col 13)
+        dragonX = 13f * ts
+        repeat(35) {
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = dragonX,
+                dragonY = dragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = true,
+                dragonDead = false,
+                cameraX = 64f,
+                cameraY = 0f,
+                virtualWidth = 340,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = {}
+            )
+        }
         assertTrue("Enemy should immediately chase right onto Platform B (was $enemyStartWaitX, now ${enemy.x})", enemy.x > enemyStartWaitX + 16f)
         assertTrue(
             "Enemy should be chasing or slashing after player landed",
@@ -213,19 +308,33 @@ class BasicEnemyAiTest {
                 else -> ".............................."
             }
         }
-        val engine = GameEngine(makeFlatArenaLevel(rows, enemyCol = 8, enemyMinCol = 5, enemyMaxCol = 12, spawnCol = 6))
-        val enemy = engine.enemies.first()
+        val grid = parseGrid(rows)
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        val enemy = makeEnemy(col = 8, minCol = 5, maxCol = 12)
+        val dragonX = 6f * ts
+        val highDragonY = 5.5f * ts - GameConstants.DRAGON_HEIGHT
 
-        // Let enemy spot dragon and begin draw, then double-jump above enemy (outside vertical melee range)
-        repeat(22) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
+        repeat(110) {
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = dragonX,
+                dragonY = highDragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = false,
+                dragonDead = false,
+                cameraX = 0f,
+                cameraY = 0f,
+                virtualWidth = 340,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = {}
+            )
+        }
 
-        // Hover high above enemy via jump + double jump centered near enemy X
-        engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpJustPressed = true, jumpHeld = true), 340)
-        repeat(18) { engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340) }
-        engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpJustPressed = true, jumpHeld = true), 340)
-        repeat(30) { engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), 340) }
-
-        // Enemy directly below airborne dragon enters lowered tracking stance & pitches head upward (headRx < 0)
         assertTrue(
             "Enemy waiting below hovering player should use lowered stance or track (clip=${enemy.animPlayer.clip.id}, state=${enemy.aiState})",
             enemy.animPlayer.clip.id == "lowered" || enemy.aiState == BasicEnemyAiState.LOWERED_TRACK || enemy.aiState == BasicEnemyAiState.WAIT_AT_EDGE
@@ -235,7 +344,6 @@ class BasicEnemyAiTest {
 
     @Test
     fun `scenario 7 - solid obstacle blocks mutual visibility and stops hidden tracking`() {
-        // Place solid stone pillar at col 6 (rows 7..9) between player (col 2) and enemy (col 11)
         val rows = List(12) { r ->
             when (r) {
                 7, 8, 9 -> "......S......................."
@@ -244,10 +352,30 @@ class BasicEnemyAiTest {
                 else -> ".............................."
             }
         }
-        val engine = GameEngine(makeFlatArenaLevel(rows, enemyCol = 11, enemyMinCol = 9, enemyMaxCol = 14, spawnCol = 2))
-        val enemy = engine.enemies.first()
+        val grid = parseGrid(rows)
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        val enemy = makeEnemy(col = 11, minCol = 9, maxCol = 14)
 
-        repeat(180) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
+        repeat(180) {
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = 2f * ts,
+                dragonY = 10f * ts - GameConstants.DRAGON_HEIGHT,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = true,
+                dragonDead = false,
+                cameraX = 0f,
+                cameraY = 0f,
+                virtualWidth = 340,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = {}
+            )
+        }
 
         assertFalse("Enemy must NOT draw sword when occluded behind solid wall", enemy.hasDrawnSword)
         assertTrue(
@@ -258,8 +386,6 @@ class BasicEnemyAiTest {
 
     @Test
     fun `scenarios 8 and 11 - off-camera enemy stops tracking, searches, sheaths sword, and patrols`() {
-        // Platform A (cols 0..17) separated by ravine (cols 18..19) from Platform B (cols 20..59)
-        // so enemy stays on Platform B (x >= 322px) and exits the 256px camera frustum when dragon retreats left.
         val rows = List(12) { r ->
             when (r) {
                 10 -> "G".repeat(18) + ".." + "G".repeat(40)
@@ -267,37 +393,61 @@ class BasicEnemyAiTest {
                 else -> ".".repeat(60)
             }
         }
-        val engine = GameEngine(makeFlatArenaLevel(rows, enemyCol = 21, enemyMinCol = 20, enemyMaxCol = 26, spawnCol = 14))
-        val enemy = engine.enemies.first()
+        val grid = parseGrid(rows)
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        val enemy = makeEnemy(col = 21, minCol = 20, maxCol = 26)
+        val dragonY = 10f * ts - GameConstants.DRAGON_HEIGHT
 
-        // Step with narrow viewport 256 so enemy at col 21 (336px) is visible inside camera frustum centered near col 14
-        repeat(90) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 256) }
+        // Visible in frustum [140..396]
+        repeat(90) {
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = 14f * ts,
+                dragonY = dragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = true,
+                dragonDead = false,
+                cameraX = 140f,
+                cameraY = 0f,
+                virtualWidth = 256,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = {}
+            )
+        }
         assertTrue("Enemy should spot player and draw sword while in camera view", enemy.hasDrawnSword)
 
-        // Move dragon left to col 0 so cameraX = 0 -> frustum [0..256], leaving enemy at >=322px off-camera!
-        // Begin recording recovery clips as soon as the enemy leaves the camera frustum.
-        val recoveryClips = mutableSetOf<String>()
-        repeat(190) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(moveLeft = true), 256)
-            if (!BasicEnemyVisibility.isWithinCameraFrustum(
-                    enemy.x, enemy.y, enemy.width, enemy.height,
-                    engine.cameraX, engine.cameraY, 256, GameConstants.VIRTUAL_HEIGHT
-                )
-            ) {
-                recoveryClips.add(enemy.animPlayer.clip.id)
-            }
-        }
+        // Move camera to [0..256] so enemy at >=322px is off-camera
         assertFalse(
-            "Enemy should be outside camera frustum [0..256] (enemyX=${enemy.x}, camX=${engine.cameraX})",
             BasicEnemyVisibility.isWithinCameraFrustum(
                 enemy.x, enemy.y, enemy.width, enemy.height,
-                engine.cameraX, engine.cameraY, 256, GameConstants.VIRTUAL_HEIGHT
+                0f, 0f, 256, GameConstants.VIRTUAL_HEIGHT
             )
         )
-
-        // Continue ticking while off-camera -> enemy searches ("look") -> sheaths ("sheath") -> returns to patrol ("walk"/"idle")
-        repeat(320) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), 256)
+        val recoveryClips = mutableSetOf<String>()
+        repeat(360) {
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = 1f * ts,
+                dragonY = dragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = true,
+                dragonDead = false,
+                cameraX = 0f,
+                cameraY = 0f,
+                virtualWidth = 256,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = {}
+            )
             recoveryClips.add(enemy.animPlayer.clip.id)
         }
 
@@ -319,30 +469,44 @@ class BasicEnemyAiTest {
                 else -> "........................"
             }
         }
-        val engine = GameEngine(makeFlatArenaLevel(rows, enemyCol = 5, enemyMinCol = 4, enemyMaxCol = 9, spawnCol = 2))
-        val enemy = engine.enemies.first()
+        val grid = parseGrid(rows)
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        val enemy = makeEnemy(col = 5, minCol = 4, maxCol = 9)
+        val dragonY = 10f * ts - GameConstants.DRAGON_HEIGHT
 
-        // Let dragon settle facing right and breathe fire to injure then defeat the 3-HP knight
-        repeat(10) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340) }
-        var sawHitReaction = false
-        repeat(140) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(fireHeld = true), 340)
-            if (enemy.animPlayer.clip.id == "hit" || enemy.aiState == BasicEnemyAiState.HIT) {
-                sawHitReaction = true
-            }
-        }
+        // Non-lethal hits trigger hit reaction, lethal hit transitions permanently to DEAD
+        BasicEnemyAi.applyDamage(enemy, amount = 1, knockbackDir = 1f)
+        assertEquals("hit", enemy.animPlayer.clip.id)
+        assertEquals(BasicEnemyAiState.HIT, enemy.aiState)
+        assertTrue(enemy.alive)
 
-        assertTrue("Enemy should play hit reaction when burned by non-lethal hits", sawHitReaction)
+        enemy.hitInvulnTimer = 0f
+        BasicEnemyAi.applyDamage(enemy, amount = 2, knockbackDir = 1f)
         assertFalse("Enemy HP should drop to 0 and mark dead", enemy.alive)
         assertEquals(0, enemy.hp)
         assertEquals(BasicEnemyAiState.DEAD, enemy.aiState)
         assertEquals("death", enemy.animPlayer.clip.id)
-        assertTrue("Defeat counter should increment", engine.enemiesDefeated >= 1)
 
-        // Advance through death clip completion -> sword switches to ground, zero movement/resurrection
         val deadX = enemy.x
         repeat(160) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), 340)
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = 4f * ts,
+                dragonY = dragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = true,
+                dragonDead = false,
+                cameraX = 0f,
+                cameraY = 0f,
+                virtualWidth = 340,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = {}
+            )
         }
         assertFalse("Dead enemy must stay dead permanently", enemy.alive)
         assertEquals(deadX, enemy.x, 0.0001f)
@@ -351,7 +515,7 @@ class BasicEnemyAiTest {
     }
 
     @Test
-    fun `scenario 10 - enemy cycles through all three slashes, recovers, and defeats player when hp reaches zero`() {
+    fun `scenario 10 - enemy cycles through all three slashes, recovers, and hits player`() {
         val rows = List(12) { r ->
             when (r) {
                 10 -> "GGGGGGGGGGGGGGGGGGGGGGGG"
@@ -359,24 +523,41 @@ class BasicEnemyAiTest {
                 else -> "........................"
             }
         }
-        val engine = GameEngine(makeFlatArenaLevel(rows, enemyCol = 5, enemyMinCol = 2, enemyMaxCol = 8, spawnCol = 4))
-        val enemy = engine.enemies.first()
+        val grid = parseGrid(rows)
+        val ts = GameConstants.TILE_SIZE.toFloat()
+        val enemy = makeEnemy(col = 5, minCol = 2, maxCol = 8)
+        val dragonX = 4f * ts
+        val dragonY = 10f * ts - GameConstants.DRAGON_HEIGHT
 
         val slashClipsSeen = mutableSetOf<String>()
         var sawRecover = false
+        var hitsLanded = 0
         var guard = 0
-        while (!engine.isDead && guard++ < 700) {
-            // Keep dragon near enemy between knockbacks so knight lands 3 hits across varied slashes
-            val moveRight = engine.dragonX < enemy.x - 16f
-            val moveLeft = engine.dragonX > enemy.x + 16f
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(moveLeft = moveLeft, moveRight = moveRight), 340)
+        while (hitsLanded < 3 && guard++ < 700) {
+            BasicEnemyAi.update(
+                enemy = enemy,
+                dt = GameConstants.FIXED_DT,
+                grid = grid,
+                levelCols = rows.first().length,
+                levelRows = rows.size,
+                dragonX = dragonX,
+                dragonY = dragonY,
+                dragonWidth = GameConstants.DRAGON_WIDTH,
+                dragonHeight = GameConstants.DRAGON_HEIGHT,
+                dragonOnGround = true,
+                dragonDead = false,
+                cameraX = 0f,
+                cameraY = 0f,
+                virtualWidth = 340,
+                virtualHeight = GameConstants.VIRTUAL_HEIGHT,
+                onHitPlayer = { hitsLanded++ }
+            )
             val cid = enemy.animPlayer.clip.id
             if (cid.startsWith("slash")) slashClipsSeen.add(cid)
             if (cid == "recover") sawRecover = true
         }
 
-        assertTrue("Enemy should defeat player when player HP reaches 0", engine.isDead)
-        assertEquals(0, engine.hp)
+        assertTrue("Enemy should land at least 3 hits on dragon in range", hitsLanded >= 3)
         assertTrue("Enemy should cycle varied slash animations (saw $slashClipsSeen)", slashClipsSeen.size >= 2)
         assertTrue("Enemy should play recover animation after slashing", sawRecover)
     }

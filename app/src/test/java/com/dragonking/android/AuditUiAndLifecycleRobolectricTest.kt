@@ -65,9 +65,10 @@ class AuditUiAndLifecycleRobolectricTest {
             )
         }
 
-        // Hold Move Right and Fire while overlapping two fingers on Jump
-        composeRule.onNodeWithTag("dpad_pad").performTouchInput {
-            down(pointerId = 10, Offset(width * 0.8f, height * 0.5f))
+        // Hold Move Right via joystick and Fire while overlapping two fingers on Jump
+        composeRule.onNodeWithTag("joystick_pad").performTouchInput {
+            down(pointerId = 10, center)
+            moveBy(pointerId = 10, Offset(44f, 0f))
         }
         composeRule.onNodeWithTag("fire_button").performTouchInput {
             down(pointerId = 11, center)

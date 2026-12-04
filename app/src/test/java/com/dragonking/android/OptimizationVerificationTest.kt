@@ -76,7 +76,31 @@ class OptimizationVerificationTest {
 
     @Test
     fun `PixelRenderer static terrain chunks invalidate on grid edit and trim cleanly on memory pressure`() {
-        val engine = GameEngine(LevelRegistry.LEVEL_3)
+        val rows = List(12) { r ->
+            when (r) {
+                10 -> "GGGGGGGGGGGGGGGGGGGGGGGG"
+                11 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
+                else -> "........................"
+            }
+        }
+        val customLevel = com.dragonking.android.world.BlueprintGameLevel(
+            com.dragonking.android.world.LevelBlueprint(
+                config = com.dragonking.android.world.LevelConfig(
+                    id = "chunk-cache-test",
+                    name = "Chunk Test",
+                    biome = com.dragonking.android.core.LevelBiome.EMERALD_FOOTHILLS,
+                    folderPath = "levels/chunk-cache-test",
+                    cols = 24,
+                    rows = 12,
+                    spawnX = 32f,
+                    spawnRow = 10,
+                    parTimeSeconds = 60
+                ),
+                rows = rows,
+                enemySpawns = emptyList()
+            )
+        )
+        val engine = GameEngine(customLevel)
         val renderer = PixelRenderer().apply {
             graphicsSettings = GraphicsSettingsState().withPreset(GraphicsQuality.STANDARD)
         }
@@ -139,29 +163,24 @@ class OptimizationVerificationTest {
 
     @Test
     fun `GameEngine getHudSnapshot reuses cached instance when unchanged and updates on state change`() {
-        val engine = GameEngine(LevelRegistry.LEVEL_3)
+        val engine = GameEngine()
         val s1 = engine.getHudSnapshot()
         val s2 = engine.getHudSnapshot()
         assertSame("Consecutive calls without state change should return cached HudSnapshot", s1, s2)
-        assertTrue("Level 3 starts with alive elites so goal is locked", engine.isGoalLocked)
 
-        // Advance simulation with movement -> distancePercent or timers will update
+        // Advance simulation with 3D movement & camera rotation -> snapshot updates
         repeat(35) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), 340)
+            engine.stepFrame(
+                GameConstants.FIXED_DT,
+                InputState(moveY = 1f, cameraDeltaYawRad = 0.01f),
+                340
+            )
         }
         val s3 = engine.getHudSnapshot()
         assertNotSame(s1, s3)
-        assertTrue(s3.distancePercent >= s1.distancePercent)
+        assertTrue(s3.dragonZ != s1.dragonZ || s3.cameraYawRad != s1.cameraYawRad)
         val s4 = engine.getHudSnapshot()
         assertSame(s3, s4)
-
-        // Defeat all elites -> goal unlocks & snapshot updates
-        engine.eliteEnemies.forEach { it.hp = 0; it.alive = false }
-        engine.enemies.filter { it.isElite }.forEach { it.hp = 0; it.alive = false }
-        assertFalse(engine.isGoalLocked)
-        val s5 = engine.getHudSnapshot()
-        assertNotSame(s4, s5)
-        assertFalse(s5.goalLocked)
     }
 
     @Test

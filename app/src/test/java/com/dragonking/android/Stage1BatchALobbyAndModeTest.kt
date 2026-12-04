@@ -43,11 +43,12 @@ class Stage1BatchALobbyAndModeTest {
                 val stars by vm.bestStarsByLevel.collectAsState()
                 val allLevels = LevelRegistry.all
                 val idx = allLevels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
+                val stageName = allLevels.getOrNull(idx)?.config?.name ?: LevelRegistry.SANDBOX_LEVEL_NAME
 
                 when (screenMode) {
                     GameScreenMode.HOME -> MainLobbyOverlay(
                         selectedLevelNumber = idx + 1,
-                        stageName = allLevels[idx].config.name,
+                        stageName = stageName,
                         bestStars = stars[selectedLevelId] ?: 0,
                         soundEnabled = true,
                         activePlaceholder = null,
@@ -78,28 +79,10 @@ class Stage1BatchALobbyAndModeTest {
         composeRule.onAllNodesWithTag("lobby_friends_button").assertCountEquals(0)
         composeRule.onAllNodesWithTag("lobby_world_requests_button").assertCountEquals(0)
 
-        // Level Selection opens Campaign Level Selection directly
+        // Level Selection opens Campaign Level Selection directly even when cleaned level list is empty
         composeRule.onNodeWithTag("lobby_level_select_button").performClick()
         assertEquals(GameScreenMode.CAMPAIGN_LEVEL_SELECT, vm.screenMode.value)
         composeRule.onNodeWithTag("mode_selection_page").assertIsDisplayed()
-
-        // Hexagons appear in ONE straight horizontal row, left-to-right, distinguishing unlocked vs locked
-        val node1 = composeRule.onNodeWithTag("mode_level_node_level-1").getUnclippedBoundsInRoot()
-        val node2 = composeRule.onNodeWithTag("mode_level_node_level-2").getUnclippedBoundsInRoot()
-        val node3 = composeRule.onNodeWithTag("mode_level_node_level-3").getUnclippedBoundsInRoot()
-        assertTrue("Levels must be ordered left to right", node1.right < node2.left && node2.right < node3.left)
-        assertTrue(
-            "All hexagons must align in one straight horizontal row",
-            abs(node1.top.value - node2.top.value) <= 2f && abs(node2.top.value - node3.top.value) <= 2f
-        )
-
-        // Level 1 unlocked/selected, Level 2 locked with lock badge
-        composeRule.onNodeWithTag("level_2_lock_icon", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("level_2_locked_label").assertIsDisplayed()
-        composeRule.onNodeWithText("SELECTED").assertIsDisplayed()
-
-        // Locked level cannot be selected
-        composeRule.onNodeWithTag("mode_level_node_level-2").performClick()
-        assertEquals("level-1", vm.selectedLevelId.value)
+        assertTrue(LevelRegistry.all.isEmpty())
     }
 }

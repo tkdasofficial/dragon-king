@@ -2,228 +2,38 @@ package com.dragonking.android
 
 import com.dragonking.android.audio.RetroSoundPlayer
 import com.dragonking.android.audio.SoundCue
-import com.dragonking.android.core.CollapsingPlatform
 import com.dragonking.android.core.GameConstants
 import com.dragonking.android.core.GameEngine
-import com.dragonking.android.core.GameplayEvent
 import com.dragonking.android.core.InputState
 import com.dragonking.android.core.PlayerMovementState
-import com.dragonking.android.core.TileType
-import com.dragonking.android.core.WaterZone
 import com.dragonking.android.settings.TargetFps
 import com.dragonking.android.settings.ViewDistance
 import com.dragonking.android.ui.GameViewModel
-import com.dragonking.android.world.BlueprintGameLevel
-import com.dragonking.android.world.LevelBlueprint
-import com.dragonking.android.world.LevelRegistry
-import com.dragonking.android.world.level3.Level3
-import com.dragonking.android.world.level4.Level4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.abs
+import kotlin.math.PI
 
 class JumpLockAndAuditRegressionTest {
 
     @Test
-    fun `blocked low ceiling jump stays grounded with zero camera shake and jumps cleanly once clear`() {
-        val ts = GameConstants.TILE_SIZE
-        // Row 9..10 floor at row 10 (y=160). Dragon height=18 -> feet=160, head=142.
-        // Low ceiling at row 8 (y=128..144) ends above cols 0..4, leaving zero/negative-1px headroom!
-        // Wait: row 8 bottom = 9*16 = 144, wait -> let's use world rows = 14 with ceiling at row 9 (bottom 160),
-        // floor at row 11 (top 176 -> dragon feet=176, head=158 -> headroom = 158 - 160? Wait: place dragon under col 2 where row 9 bottom is 160, NO wait:
-        // Floor row 11 top = 176. Dragon top = 176 - 18 = 158.
-        // If row 9 bottom = 160, that overlaps 2px; if row 8 bottom = 144, headroom = 158 - 144 = 14px.
-        // To test < 2px headroom cleanly, add a solid closed LockedGate or low DestructibleObject/MovingPlatform 0.5px above dragon head!
-        val rows = List(14) { r ->
-            when (r) {
-                11 -> "GGGGGGGGGGGGGGGGGGGGGGGG"
-                12 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
-                13 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
-                else -> "........................"
-            }
-        }
-        val level = BlueprintGameLevel(
-            LevelBlueprint(
-                config = LevelRegistry.defaultLevel.config.copy(
-                    id = "ceiling-lock-test",
-                    cols = 24,
-                    rows = 14,
-                    spawnX = 32f,
-                    spawnRow = 11
-                ),
-                rows = rows,
-                enemySpawns = emptyList()
-            )
-        )
-        val engine = GameEngine(level)
-        // Put a solid overhead slab 0.5px above the settled dragon head spanning cols 1..3 (x=16..56)
-        val ceilingObj = com.dragonking.android.core.DestructibleObject(
-            id = 9001,
-            x = 16f,
-            y = (11 * ts - GameConstants.DRAGON_HEIGHT) - 16.5f,
-            width = 40f,
-            height = 16f,
-            material = com.dragonking.android.core.DestructibleMaterial.CRATE,
-            maxHp = 99
-        )
-        engine.destructibles.add(ceilingObj)
-
-        val closeVh = ViewDistance.CLOSE.virtualHeight // 156 < worldHeight(224), so cameraY tracks actively
-        repeat(50) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = closeVh)
-        }
-        assertTrue(engine.onGround)
-        val settledY = engine.dragonY
-        val settledCamY = engine.cameraY
-        val events = mutableListOf<GameplayEvent>()
-        engine.drainEvents(events)
-        events.clear()
-
-        // Press Jump repeatedly under the 0.5px overhead ceiling
-        repeat(5) {
-            engine.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(jumpHeld = true, jumpJustPressed = true),
-                virtualWidth = 320,
-                virtualHeight = closeVh
-            )
-            engine.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(jumpHeld = false),
-                virtualWidth = 320,
-                virtualHeight = closeVh
-            )
-            engine.drainEvents(events)
-        }
-
-        assertTrue("Dragon must remain grounded when blocked overhead", engine.onGround)
-        assertEquals("Dragon Y must not twitch upward into low ceiling", settledY, engine.dragonY, 0.001f)
-        assertEquals("Camera Y must have ZERO ground/background shake on blocked jump", settledCamY, engine.cameraY, 0.001f)
-        assertEquals("Screen shake must stay zero", 0f, engine.screenShakeTimer, 0.0001f)
-        assertFalse(
-            "Blocked jump must not emit false PlayerJumped event",
-            events.any { it is GameplayEvent.PlayerJumped }
-        )
-
-        // Walk out from under the overhead slab to open sky and jump immediately
-        repeat(40) {
-            engine.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(moveRight = true),
-                virtualWidth = 320,
-                virtualHeight = closeVh
-            )
-        }
-        assertTrue(engine.dragonX > 58f)
-        assertTrue(engine.onGround)
-
-        engine.stepFrame(
-            GameConstants.FIXED_DT,
-            InputState(jumpHeld = true, jumpJustPressed = true),
-            virtualWidth = 320,
-            virtualHeight = closeVh
-        )
-        repeat(20) {
-            engine.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(jumpHeld = true),
-                virtualWidth = 320,
-                virtualHeight = closeVh
-            )
-        }
-        assertTrue(
-            "Jump must launch normally once clear of ceiling (was y=${engine.dragonY}, ground=$settledY)",
-            engine.dragonY < settledY - 35f
-        )
-    }
-
-    @Test
-    fun `water surface and shallow submerged floor jump exits water cleanly without minus 86 clamp`() {
-        val ts = GameConstants.TILE_SIZE.toFloat()
-        val rows = List(14) { r ->
-            when (r) {
-                11 -> "GGGGGGGGGGGGGGGGGGGGGGGG"
-                12 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
-                13 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
-                else -> "........................"
-            }
-        }
-        val level = BlueprintGameLevel(
-            LevelBlueprint(
-                config = LevelRegistry.defaultLevel.config.copy(
-                    id = "water-exit-test",
-                    cols = 24,
-                    rows = 14,
-                    spawnX = 64f,
-                    spawnRow = 11
-                ),
-                rows = rows,
-                enemySpawns = emptyList()
-            )
-        )
-        val engine = GameEngine(level)
-        // Shallow water surface ~10px above ground feet (row 11 = 176, dragon centerY = 167 -> water surface at 162)
-        val zone = WaterZone(
-            id = 1,
-            x = 0f,
-            y = 162f,
-            width = 320f,
-            height = 48f,
-            tideAmplitude = 0f
-        )
-        engine.waterZones.add(zone)
-
-        repeat(10) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = ViewDistance.CLOSE.virtualHeight)
-        }
-        assertTrue("Dragon should be standing on shallow submerged floor", engine.onGround)
-        assertTrue("Dragon center should be in water zone", engine.playerController.isUnderwater)
-
-        val vyTrace = mutableListOf<Float>()
-        var minY = engine.dragonY
-        for (i in 0 until 24) {
-            engine.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(jumpHeld = true, jumpJustPressed = (i == 0)),
-                virtualWidth = 320,
-                virtualHeight = ViewDistance.CLOSE.virtualHeight
-            )
-            vyTrace.add(engine.dragonVy)
-            minY = minOf(minY, engine.dragonY)
-        }
-
-        // Verify upward velocity was NOT crushed down to -86f on step 2
-        assertTrue(
-            "Water surface jump velocity must preserve strong upward launch (>140px/s up), trace=$vyTrace",
-            vyTrace[1] < -140f
-        )
-        assertFalse(
-            "Dragon must exit water surface cleanly instead of getting trapped bobbing",
-            engine.playerController.isUnderwater
-        )
-        assertTrue("Dragon should rise clearly out of shallow water (minY=$minY)", minY < 130f)
-    }
-
-    @Test
-    fun `jump remains reliable after knockback respawn pause and FPS mode switches`() {
+    fun `jump remains reliable after knockback respawn pause and FPS mode switches in 3D`() {
         val vm = GameViewModel()
         vm.startGame()
         repeat(10) { vm.tick(GameConstants.FIXED_DT) }
         assertTrue(vm.engine.onGround)
 
-        // Apply hit knockback, settle back down, and verify jump works immediately
+        // Apply hit knockback, settle back down on ground plane y = 0, and verify jump works immediately
         vm.engine.playerController.applyHitKnockback(facingRight = true)
-        repeat(50) { vm.tick(GameConstants.FIXED_DT) }
+        repeat(60) { vm.tick(GameConstants.FIXED_DT) }
         assertTrue("Should land cleanly after knockback", vm.engine.onGround)
 
         val groundBefore = vm.engine.dragonY
         vm.inputController.setTouchJump(true)
         repeat(15) { vm.tick(GameConstants.FIXED_DT) }
         vm.inputController.setTouchJump(false)
-        assertTrue("Jump must work immediately after hit knockback landing", vm.engine.dragonY < groundBefore - 25f)
+        assertTrue("Jump must lift dragon in +Y immediately after knockback landing (y=${vm.engine.dragonY})", vm.engine.dragonY > groundBefore + 3.0f)
 
         // Pause mid-air while holding jump, resume, settle, and jump again across 90 FPS -> 30 FPS
         vm.inputController.setTouchJump(true)
@@ -231,7 +41,7 @@ class JumpLockAndAuditRegressionTest {
         assertFalse(vm.inputController.touchJump)
         vm.resumeGame()
         vm.setTargetFps(TargetFps.FPS_90)
-        repeat(80) { vm.tick(1f / 90f) }
+        repeat(90) { vm.tick(1f / 90f) }
         assertTrue(vm.engine.onGround)
 
         vm.inputController.setTouchJump(true)
@@ -247,282 +57,61 @@ class JumpLockAndAuditRegressionTest {
         assertTrue(player.warmUpAudio() > 0)
         player.play(SoundCue.JUMP)
         player.release()
-        // Should be a safe no-op after release without throwing RejectedExecutionException
+        // Safe no-op after release without throwing RejectedExecutionException
         player.play(SoundCue.COIN)
         player.stopMusic()
     }
 
     @Test
-    fun `blocked jump under collapsing platform with tight 3_5px gap stays grounded with zero camera shake`() {
-        val ts = GameConstants.TILE_SIZE
-        val rows = List(14) { r ->
-            when (r) {
-                11 -> "GGGGGGGGGGGGGGGGGGGGGGGG"
-                12 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
-                13 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
-                else -> "........................"
-            }
-        }
-        val level = BlueprintGameLevel(
-            LevelBlueprint(
-                config = LevelRegistry.defaultLevel.config.copy(
-                    id = "collapsing-ceiling-lock",
-                    cols = 24,
-                    rows = 14,
-                    spawnX = 32f,
-                    spawnRow = 11
-                ),
-                rows = rows,
-                enemySpawns = emptyList()
-            )
-        )
-        val engine = GameEngine(level)
-        // Place collapsing platform 3.5px above dragon's settled head (< 4.5f headroom threshold)
-        val headY = 11 * ts - GameConstants.DRAGON_HEIGHT
-        val bridgeHeight = 6f
-        engine.collapsingPlatforms.add(
-            CollapsingPlatform(
-                id = 501,
-                x = 16f,
-                y = headY - 3.5f - bridgeHeight,
-                width = 40f,
-                height = bridgeHeight
-            )
-        )
-
-        val closeVh = ViewDistance.CLOSE.virtualHeight
-        repeat(50) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = closeVh)
-        }
+    fun `holdToJump triggers 3D jump and mid-air double jump cleanly while grounded holds re-jump safely`() {
+        val engine = GameEngine()
+        repeat(8) { engine.stepFrame(GameConstants.FIXED_DT, InputState()) }
         assertTrue(engine.onGround)
-        val settledY = engine.dragonY
-        val settledCamY = engine.cameraY
-        val events = mutableListOf<GameplayEvent>()
-        engine.drainEvents(events)
-        events.clear()
 
-        repeat(4) {
-            engine.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(jumpHeld = true, jumpJustPressed = true),
-                virtualWidth = 320,
-                virtualHeight = closeVh
-            )
-            engine.stepFrame(
-                GameConstants.FIXED_DT,
-                InputState(jumpHeld = false),
-                virtualWidth = 320,
-                virtualHeight = closeVh
-            )
-            engine.drainEvents(events)
-        }
-
-        assertTrue("Dragon must remain grounded under low collapsing bridge", engine.onGround)
-        assertEquals(settledY, engine.dragonY, 0.001f)
-        assertEquals(settledCamY, engine.cameraY, 0.001f)
-        assertEquals(0f, engine.screenShakeTimer, 0.0001f)
-        assertFalse(events.any { it is GameplayEvent.PlayerJumped })
-
-        // Walk past the collapsing bridge and verify jump works immediately once clear
-        repeat(35) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), virtualWidth = 320, virtualHeight = closeVh)
-        }
-        assertTrue(engine.dragonX > 58f)
-        engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true, jumpJustPressed = true), virtualWidth = 320, virtualHeight = closeVh)
-        repeat(15) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), virtualWidth = 320, virtualHeight = closeVh)
-        }
-        assertTrue("Jump must succeed once clear of collapsing bridge", engine.dragonY < settledY - 30f)
-    }
-
-    @Test
-    fun `buffered jump and holdToJump exit shallow water surface cleanly`() {
-        val rows = List(14) { r ->
-            when (r) {
-                11 -> "GGGGGGGGGGGGGGGGGGGGGGGG"
-                12 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
-                13 -> "DDDDDDDDDDDDDDDDDDDDDDDD"
-                else -> "........................"
-            }
-        }
-        val level = BlueprintGameLevel(
-            LevelBlueprint(
-                config = LevelRegistry.defaultLevel.config.copy(
-                    id = "water-buffer-hold-test",
-                    cols = 24,
-                    rows = 14,
-                    spawnX = 64f,
-                    spawnRow = 11
-                ),
-                rows = rows,
-                enemySpawns = emptyList()
-            )
-        )
-        val engine = GameEngine(level)
-        engine.waterZones.add(WaterZone(id = 1, x = 0f, y = 162f, width = 320f, height = 48f, tideAmplitude = 0f))
-
-        repeat(15) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = ViewDistance.CLOSE.virtualHeight)
-        }
-        assertTrue(engine.onGround)
-        assertTrue(engine.playerController.isUnderwater)
-
-        // Hold-to-jump mode must cleanly launch out of shallow water without getting clamped to -86
-        var minY = engine.dragonY
-        for (i in 0 until 24) {
+        var maxY = engine.dragonY
+        repeat(24) {
             engine.stepFrame(
                 GameConstants.FIXED_DT,
                 InputState(jumpHeld = true, jumpJustPressed = false),
-                virtualWidth = 320,
-                virtualHeight = ViewDistance.CLOSE.virtualHeight,
                 holdToJump = true
             )
-            minY = minOf(minY, engine.dragonY)
+            maxY = maxOf(maxY, engine.dragonY)
         }
-        assertFalse("holdToJump must exit shallow water cleanly", engine.playerController.isUnderwater)
-        assertTrue("Dragon should arc above water surface in holdToJump mode (minY=$minY)", minY < 130f)
+        assertFalse("holdToJump should have launched off ground", engine.onGround)
+        assertTrue("holdToJump should climb cleanly in +Y (maxY=$maxY)", maxY > 5.0f)
+
+        // Settle back on ground
+        repeat(80) { engine.stepFrame(GameConstants.FIXED_DT, InputState(), holdToJump = false) }
+        assertTrue(engine.onGround)
+        assertEquals(PlayerMovementState.GROUNDED, engine.movementState)
     }
 
     @Test
-    fun `Level 3 switch unlocks gate and 2 elite enemies defeat unlocks Golden Gate`() {
-        val engine = GameEngine(Level3)
-        val ts = GameConstants.TILE_SIZE.toFloat()
+    fun `third person camera follows behind dragon smoothly with clamped pitch and zero unwanted drift`() {
+        val engine = GameEngine()
+        repeat(10) { engine.stepFrame(GameConstants.FIXED_DT, InputState()) }
+        val initialYaw = engine.cameraYawRad
+        val initialPitch = engine.cameraPitchRad
 
-        assertEquals(2, engine.eliteEnemies.size)
-        assertTrue("Level 3 Golden Gate must start locked behind 2 Elite Enemies", engine.isGoalLocked)
-        val gate = engine.lockedGates.first()
-        assertFalse("Level 3 switch gate starts closed", gate.isOpen)
-
-        // Move player over Switch at col 53, row 9
-        engine.playerController.respawnAt(53f * ts + 2f, 9f * ts - 2f)
-        repeat(6) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = 192)
+        // Move straight forward without camera drag -> cameraYaw and cameraPitch must NEVER auto-rotate
+        repeat(45) {
+            engine.stepFrame(GameConstants.FIXED_DT, InputState(moveX = 0f, moveY = 1f))
         }
-        assertTrue("Stepping on Level 3 switch must activate it", engine.switches.first().activated)
-        assertTrue("Level 3 LockedGate must open when switch activates", gate.isOpen)
+        assertEquals("Camera yaw must not drift without touch rotation", initialYaw, engine.cameraYawRad, 0.0001f)
+        assertEquals("Camera pitch must not drift without touch rotation", initialPitch, engine.cameraPitchRad, 0.0001f)
+        assertTrue("Camera target Z should follow dragon forward (+Z)", engine.camTargetZ > 5f)
+        assertTrue("Camera position Z should stay behind target", engine.camPosZ < engine.camTargetZ)
 
-        // Attempt Golden Gate before Elite defeat: must remain blocked
-        engine.playerController.respawnAt(153f * ts + 2f, 9f * ts - 2f)
-        repeat(4) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = 192)
-        }
-        assertFalse("Golden Gate must stay locked while Elite Enemies live", engine.levelCleared)
+        // Extreme vertical deltas clamp cleanly inside [CAMERA_PITCH_MIN, CAMERA_PITCH_MAX]
+        engine.stepFrame(GameConstants.FIXED_DT, InputState(cameraDeltaYawRad = PI.toFloat(), cameraDeltaPitchRad = 10f))
+        assertEquals(GameConstants.CAMERA_PITCH_MAX, engine.cameraPitchRad, 0.0001f)
+        engine.stepFrame(GameConstants.FIXED_DT, InputState(cameraDeltaPitchRad = -10f))
+        assertEquals(GameConstants.CAMERA_PITCH_MIN, engine.cameraPitchRad, 0.0001f)
 
-        // Defeat both Level 3 Elite Enemies with real flame breath and verify Golden Gate unlocks & clears
-        for ((index, elite) in engine.eliteEnemies.withIndex()) {
-            var steps = 0
-            while (!elite.isPermanentlyDead && steps < 500) {
-                if (engine.isDead) engine.respawnAtCheckpoint()
-                if (steps % 4 == 0) {
-                    engine.playerController.respawnAt(
-                        elite.x - GameConstants.DRAGON_WIDTH - 10f,
-                        elite.y + elite.height - GameConstants.DRAGON_HEIGHT
-                    )
-                }
-                engine.stepFrame(
-                    GameConstants.FIXED_DT,
-                    InputState(moveRight = true, fireHeld = true, fireJustPressed = steps % 4 == 0),
-                    virtualWidth = 320,
-                    virtualHeight = 192
-                )
-                steps++
-            }
-            assertTrue("Level 3 Elite ${elite.id} must be permanently defeated", elite.isPermanentlyDead)
-            if (index == 0) {
-                assertTrue("Golden Gate must remain locked while 1 Elite Enemy still lives", engine.isGoalLocked)
-            }
-        }
-        assertFalse("Golden Gate must unlock after all Level 3 Elite Enemies are defeated", engine.isGoalLocked)
-
-        engine.playerController.respawnAt(152.5f * ts, 9f * ts - 2f)
-        repeat(24) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), virtualWidth = 320, virtualHeight = 192)
-        }
-        assertTrue("Reaching Golden Gate after defeating both Elite Enemies must clear Level 3", engine.levelCleared)
-    }
-
-    @Test
-    fun `Level 4 underwater air pocket, updraft glide, pressure plate, respawn reset, and 4 elite enemies unlock Golden Gate`() {
-        val engine = GameEngine(Level4)
-        val ts = GameConstants.TILE_SIZE.toFloat()
-        assertNull("Level 4 must NOT spawn VORAK boss", engine.vorakBoss)
-        assertEquals("Level 4 must spawn 4 Elite Enemies in the final encounter", 4, engine.eliteEnemies.size)
-        assertTrue("Level 4 Golden Gate must start locked behind the 4 Elite Enemies", engine.isGoalLocked)
-
-        // 1. Sunken water basin + air pocket oxygen recharge (col 25.5, row 58.2)
-        engine.playerController.respawnAt(25.2f * ts, 58f * ts)
-        engine.playerController.oxygenSeconds = 3.0f
-        repeat(10) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = 192)
-        }
-        assertTrue(engine.playerController.isUnderwater)
-        assertTrue("Air pocket must recharge oxygen underwater", engine.playerController.oxygenSeconds > 3.5f)
-
-        // 2. Vertical updraft WindZone + GlideZone shaft (cols 43..54, rows 31..55; open air at col 45.5, row 42.5)
-        engine.playerController.respawnAt(45.5f * ts, 42.5f * ts)
-        val startGlideY = engine.dragonY
-        repeat(20) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(jumpHeld = true), virtualWidth = 320, virtualHeight = 192)
-        }
-        assertTrue("Holding Jump inside Level 4 glide shaft activates gliding", engine.playerController.isGliding)
-        assertTrue(
-            "Updraft WindZone + GlideZone must strongly cushion descent (drop=${engine.dragonY - startGlideY}px)",
-            engine.dragonY - startGlideY < 10f
-        )
-
-        // 3. PressurePlate (col 74, row 29) opens TimedDoor (col 79), and pit respawn resets transient mechanics
-        val door = engine.timedDoors.first()
-        assertFalse(door.isOpen)
-        engine.playerController.respawnAt(74f * ts + 2f, 29f * ts)
-        repeat(10) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = 192)
-        }
-        assertTrue("Pressure plate must open TimedDoor", door.isOpen)
-
-        // Trigger pit fall respawn and verify transient mechanics reset cleanly
-        engine.playerController.respawnAt(50f * ts, engine.worldHeight + 24f)
-        engine.stepFrame(GameConstants.FIXED_DT, InputState(), virtualWidth = 320, virtualHeight = 192)
-        assertFalse("TimedDoor must reset on pit respawn", door.isOpen)
-        assertFalse("Player stays alive with remaining HP after pit respawn", engine.isDead)
-
-        // 4. Burn all 4 Level 4 Elite Enemies to unlock Golden Gate
-        val events = mutableListOf<GameplayEvent>()
-        engine.drainEvents(events)
-        events.clear()
-        for ((index, elite) in engine.eliteEnemies.withIndex()) {
-            var safetySteps = 0
-            while (!elite.isPermanentlyDead && safetySteps < 550) {
-                if (engine.isDead) engine.respawnAtCheckpoint()
-                val standX = (elite.x - GameConstants.DRAGON_WIDTH - 10f).coerceAtLeast(116f * ts)
-                val standY = elite.y + elite.height - GameConstants.DRAGON_HEIGHT
-                if (safetySteps % 4 == 0) {
-                    engine.playerController.respawnAt(standX, standY)
-                }
-                engine.stepFrame(
-                    GameConstants.FIXED_DT,
-                    InputState(
-                        moveRight = true,
-                        fireHeld = true,
-                        fireJustPressed = safetySteps % 4 == 0
-                    ),
-                    virtualWidth = 320,
-                    virtualHeight = 192
-                )
-                engine.drainEvents(events)
-                safetySteps++
-            }
-            assertTrue("Level 4 Elite ${elite.id} must be permanently defeated", elite.isPermanentlyDead)
-            if (index < 3) {
-                assertTrue("Golden Gate must stay locked until all 4 Elites fall", engine.isGoalLocked)
-            }
-        }
-        assertEquals(4, events.filterIsInstance<GameplayEvent.EliteDefeated>().size)
-        assertFalse("Golden Gate must unlock once all 4 Elite Enemies are defeated", engine.isGoalLocked)
-
-        engine.playerController.respawnAt(162.5f * ts, 29f * ts - 2f)
-        repeat(24) {
-            engine.stepFrame(GameConstants.FIXED_DT, InputState(moveRight = true), virtualWidth = 320, virtualHeight = 192)
-        }
-        assertTrue("Reaching Golden Gate after defeating all 4 Elite Enemies must clear Level 4", engine.levelCleared)
+        // ViewDistance adjusts camera follow distance smoothly
+        engine.setViewDistance(ViewDistance.FAR)
+        assertEquals(GameConstants.CAMERA_DIST_FAR, engine.cameraDistance, 0.001f)
+        engine.setViewDistance(ViewDistance.CLOSE)
+        assertEquals(GameConstants.CAMERA_DIST_CLOSE, engine.cameraDistance, 0.001f)
     }
 }

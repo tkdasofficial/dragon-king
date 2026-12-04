@@ -369,13 +369,13 @@ class StartupAndGuestAuthTest {
     }
 
     @Test
-    fun `reusable level loading screen handles level 1 start, level 2 transition, error retry, and cancel`() = runTest {
+    fun `reusable level loading screen handles sandbox start, error retry, and cancel`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        var failLevel2 = false
+        var failBuildMap = true
         val hooks = object : LoadingExecutionHooks {
             override fun onBeforeLevelStep(levelId: String, step: LevelLoadingStep) {
-                if (failLevel2 && levelId == "level-2" && step == LevelLoadingStep.BUILD_MAP) {
-                    error("Simulated Level 2 tile build failure")
+                if (failBuildMap && step == LevelLoadingStep.BUILD_MAP) {
+                    error("Simulated arena build failure")
                 }
             }
         }
@@ -406,34 +406,25 @@ class StartupAndGuestAuthTest {
 
         vm.startGame()
         advanceUntilIdle()
+        assertEquals(GameScreenMode.LEVEL_LOADING, vm.screenMode.value)
+        assertEquals("level-1", vm.levelLoadingState.value.levelId)
+        assertNotNull(vm.levelLoadingState.value.errorMessage)
+
+        l1Percents.clear()
+        failBuildMap = false
+        vm.retryLevelLoading()
+        advanceUntilIdle()
         mJob.cancel()
         pJob.cancel()
 
         assertTrue(l1Modes.contains(GameScreenMode.LEVEL_LOADING))
         assertEquals(GameScreenMode.PLAYING, vm.screenMode.value)
-        assertEquals("level-1", vm.engine.currentLevel.config.id)
         assertEquals(LevelBiome.EMERALD_FOOTHILLS, vm.levelLoadingState.value.biome)
         assertEquals(100, vm.levelLoadingState.value.percent)
         assertTrue(l1Percents.zipWithNext().all { (a, b) -> b >= a })
 
-        failLevel2 = true
-        vm.playNextLevel()
-        advanceUntilIdle()
-        assertEquals(GameScreenMode.LEVEL_LOADING, vm.screenMode.value)
-        assertEquals("level-2", vm.levelLoadingState.value.levelId)
-        assertEquals(2, vm.levelLoadingState.value.levelNumber)
-        assertEquals(LevelBiome.OBSIDIAN_CRAGS, vm.levelLoadingState.value.biome)
-        assertNotNull(vm.levelLoadingState.value.errorMessage)
-
-        failLevel2 = false
-        vm.retryLevelLoading()
-        advanceUntilIdle()
-        assertEquals(GameScreenMode.PLAYING, vm.screenMode.value)
-        assertEquals("level-2", vm.engine.currentLevel.config.id)
-        assertEquals(100, vm.levelLoadingState.value.percent)
-
-        failLevel2 = true
-        vm.selectLevel("level-2")
+        failBuildMap = true
+        vm.goHome()
         vm.startGame()
         advanceUntilIdle()
         assertEquals(GameScreenMode.LEVEL_LOADING, vm.screenMode.value)
