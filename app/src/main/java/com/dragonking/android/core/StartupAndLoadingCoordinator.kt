@@ -212,15 +212,18 @@ class StartupAndLoadingCoordinator(
 
         emit(8, LevelLoadingStep.VALIDATE_LEVEL)
         hooks.onBeforeLevelStep(levelId, LevelLoadingStep.VALIDATE_LEVEL)
-        check(resolvedLevel.rows.isNotEmpty()) { "Stage layout is empty for ${resolvedLevel.config.name}." }
+        val has3DWorld = resolvedLevel.createWorld3D() != null
+        check(has3DWorld || resolvedLevel.rows.isNotEmpty()) { "Stage layout is empty for ${resolvedLevel.config.name}." }
         yield()
         emit(18, LevelLoadingStep.VALIDATE_LEVEL)
 
         emit(25, LevelLoadingStep.BUILD_MAP)
         hooks.onBeforeLevelStep(levelId, LevelLoadingStep.BUILD_MAP)
-        val previewGrid = resolvedLevel.createGrid()
-        check(previewGrid.isNotEmpty() && previewGrid[0].isNotEmpty()) {
-            "Failed to build tile grid for ${resolvedLevel.config.name}."
+        if (!has3DWorld) {
+            val previewGrid = resolvedLevel.createGrid()
+            check(previewGrid.isNotEmpty() && previewGrid[0].isNotEmpty()) {
+                "Failed to build tile grid for ${resolvedLevel.config.name}."
+            }
         }
         yield()
         emit(42, LevelLoadingStep.BUILD_MAP)

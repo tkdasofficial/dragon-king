@@ -66,38 +66,10 @@ object RedDragonSnapshotUpdater {
         val targetVH = viewDistance.virtualHeight
         val vpW = spec.viewportDrawWidth.coerceAtLeast(1f)
         val vpH = spec.viewportDrawHeight.coerceAtLeast(1f)
-        val scaleY = vpH / targetVH.toFloat()
-        val scaleX = scaleY
 
-        val shakeX = if (engine.screenShakeTimer > 0f) {
-            (((engine.animTime * 90f).toInt() % 3) - 1) * 0.9f
+        val shakeOffset = if (engine.screenShakeTimer > 0f) {
+            (((engine.animTime * 90f).toInt() % 3) - 1) * 0.22f
         } else 0f
-        val camX = engine.renderCameraX + shakeX
-        val camY = engine.renderCameraY
-
-        val drawDragonX = engine.renderDragonX
-        val drawDragonY = engine.renderDragonY
-        val dragonMidX = drawDragonX + GameConstants.DRAGON_WIDTH * 0.5f
-        val dragonBottomY = drawDragonY + GameConstants.DRAGON_HEIGHT
-
-        var groundDropVoxels = 0f
-        if (!engine.onGround && graphicsSettings.shadowsEnabled && adv.shadowQuality >= ShadowTier.HIGH) {
-            val ts = GameConstants.TILE_SIZE
-            val col = (dragonMidX / ts).toInt().coerceIn(0, (engine.levelCols - 1).coerceAtLeast(0))
-            val startRow = (dragonBottomY / ts).toInt().coerceIn(0, (engine.levelRows - 1).coerceAtLeast(0))
-            var groundTopY = -1f
-            for (r in startRow until engine.levelRows) {
-                if (engine.grid[r][col].solid) {
-                    groundTopY = (r * ts).toFloat()
-                    break
-                }
-            }
-            groundDropVoxels = if (groundTopY > dragonBottomY) {
-                (groundTopY - dragonBottomY) / 1.24f
-            } else {
-                -1f
-            }
-        }
 
         target.mode = RedDragon3DRenderMode.GAMEPLAY
         target.pose.copyFrom(engine.dragonModel)
@@ -108,13 +80,13 @@ object RedDragonSnapshotUpdater {
         target.viewportDrawWidth = vpW
         target.viewportDrawHeight = vpH
         target.virtualHeight = targetVH
-        target.feetU = ((dragonMidX - camX) * scaleX) / vpW
-        target.feetV = ((dragonBottomY - camY) * scaleY) / vpH
+        target.feetU = 0.5f
+        target.feetV = 0.5f
         target.facingRight = engine.facingRight
         target.isDead = engine.isDead
         target.invulnBlinkHidden = engine.invulnTimer > 0f && ((engine.animTime * 18f).toInt() % 2 == 0)
         target.onGround = engine.onGround
-        target.groundShadowDropVoxels = groundDropVoxels
+        target.groundShadowDropVoxels = 0f
         target.groundShadowAlpha = 0.85f
         target.velocityX = engine.dragonVx
         target.velocityY = engine.dragonVy
@@ -130,6 +102,129 @@ object RedDragonSnapshotUpdater {
         target.reflectionQuality = adv.reflectionQuality
         target.particleTier = adv.particleQuality
         target.motionBlur = adv.postProcessing.motionBlur
+
+        // Fill full 3D World + Third-Person Camera + Enemies + Particles snapshot
+        val w3d = target.world3D
+        val world = engine.activeWorld3D
+        w3d.world = world
+        w3d.dragonX = engine.renderDragonX
+        w3d.dragonY = engine.renderDragonY
+        w3d.dragonZ = engine.renderDragonZ
+        w3d.dragonYawRad = engine.dragonYawRad
+        w3d.camPosX = engine.camPosX + shakeOffset
+        w3d.camPosY = engine.camPosY + shakeOffset * 0.5f
+        w3d.camPosZ = engine.camPosZ
+        w3d.camTargetX = engine.camTargetX
+        w3d.camTargetY = engine.camTargetY
+        w3d.camTargetZ = engine.camTargetZ
+        w3d.animTime = engine.animTime
+        w3d.isIndoor = engine.currentSection?.isIndoor == true
+        w3d.goalLocked = engine.isGoalLocked
+        w3d.viewDistance = viewDistance
+
+        w3d.enemySnapshots.clear()
+        for (e in engine.enemy3DController.instances) {
+            if (!e.isAlive) continue
+            val isWalk = kotlin.math.hypot(e.vx, e.vz) > 0.8f
+            w3d.enemySnapshots.add(
+                com.dragonking.android.graphics.gl3d.Enemy3DRenderItem(
+                    x = e.x, y = e.y, z = e.z,
+                    yawRad = e.yawRad,
+                    isElite = e.isElite,
+                    alive = e.isAlive,
+                    hitFlash = e.hitFlashTimer > 0f,
+                    walkPhase = if (isWalk) e.animTime * 8.5f else 0f,
+                    swingActive = e.aiState3D == 2 || e.aiState3D == 3
+                )
+            )
+        }
+
+        w3d.particleSnapshots.clear()
+        for (p in engine.particles) {
+            if (!p.active) continue
+            val lr = (p.life / p.maxLife.coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+            w3d.particleSnapshots.add(
+                com.dragonking.android.graphics.gl3d.Particle3DRenderItem(
+                    x = p.x, y = p.y, z = p.z,
+                    size = p.size.toFloat(),
+                    kind = p.kind,
+                    isFireBlast = p.isFireBlast,
+                    lifeRatio = lr
+                )
+            )
+        }
+
+        w3d.movingPlatformPositions.clear()
+        w3d.gateStates.clear()
+        w3d.doorStates.clear()
+        w3d.hazardStates.clear()
+        w3d.coinStates.clear()
+        w3d.checkpointStates.clear()
+        w3d.brazierStates.clear()
+        w3d.switchStates.clear()
+        w3d.breakableStates.clear()
+
+        if (world != null) {
+            for (mp in world.movingPlatforms) {
+                w3d.movingPlatformPositions.add(
+                    com.dragonking.android.graphics.gl3d.MovingPlatformRenderItem(
+                        mp.x, mp.y, mp.z, mp.halfW, mp.height, mp.halfD, mp.material.colorHex
+                    )
+                )
+            }
+            for (g in world.gates) {
+                w3d.gateStates.add(
+                    com.dragonking.android.graphics.gl3d.GateRenderItem(
+                        g.minX, g.minY, g.minZ, g.maxX, g.maxY, g.maxZ, g.kind, g.openProgress
+                    )
+                )
+            }
+            for (d in world.timedDoors) {
+                w3d.doorStates.add(
+                    com.dragonking.android.graphics.gl3d.DoorRenderItem(
+                        d.minX, d.minY, d.minZ, d.maxX, d.maxY, d.maxZ, d.openProgress
+                    )
+                )
+            }
+            for (h in world.hazards) {
+                w3d.hazardStates.add(
+                    com.dragonking.android.graphics.gl3d.HazardRenderItem(
+                        h.x, h.y, h.z, h.halfW, h.height, h.halfD, h.lethal, h.warning
+                    )
+                )
+            }
+            for (c in world.coins) {
+                if (!c.collected) {
+                    w3d.coinStates.add(
+                        com.dragonking.android.graphics.gl3d.CoinRenderItem(c.x, c.y, c.z, c.isCrystal)
+                    )
+                }
+            }
+            for (cp in world.checkpoints) {
+                w3d.checkpointStates.add(
+                    com.dragonking.android.graphics.gl3d.CheckpointRenderItem(cp.x, cp.y, cp.z, cp.activated)
+                )
+            }
+            for (br in world.braziers) {
+                w3d.brazierStates.add(
+                    com.dragonking.android.graphics.gl3d.BrazierRenderItem(br.x, br.y, br.z, br.lit)
+                )
+            }
+            for (sw in world.switches) {
+                w3d.switchStates.add(
+                    com.dragonking.android.graphics.gl3d.SwitchRenderItem(sw.x, sw.y, sw.z, sw.activated)
+                )
+            }
+            for (prop in world.breakables) {
+                if (!prop.broken) {
+                    w3d.breakableStates.add(
+                        com.dragonking.android.graphics.gl3d.BreakableRenderItem(
+                            prop.x, prop.y, prop.z, prop.halfW, prop.height, prop.halfD, prop.material.colorHex
+                        )
+                    )
+                }
+            }
+        }
     }
 
     fun fillLobbySnapshot(

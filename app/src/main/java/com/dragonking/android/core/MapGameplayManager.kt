@@ -34,7 +34,7 @@ class MapGameplayManager {
     val trapCoordinator = TrapMechanismCoordinator()
     val crucibleCoordinator = CrucibleMechanismCoordinator()
 
-    lateinit var grid: Array<Array<TileType>>
+    var grid: Array<Array<TileType>> = Array(15) { Array(24) { TileType.EMPTY } }
         private set
 
     val levelRows: Int get() = grid.size

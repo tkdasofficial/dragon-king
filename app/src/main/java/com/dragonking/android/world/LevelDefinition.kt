@@ -42,14 +42,14 @@ import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemySpawnConfig
 data class LevelConfig(
     val id: String,
     val name: String,
-    val folderPath: String,
-    val tileSize: Int,
+    val folderPath: String = "world/$id",
+    val tileSize: Int = GameConstants.TILE_SIZE,
     val rows: Int,
     val cols: Int,
     val spawnX: Float,
     val spawnRow: Int,
-    val floatingPlatformMinRow: Int,
-    val floatingPlatformMaxRow: Int,
+    val floatingPlatformMinRow: Int = 5,
+    val floatingPlatformMaxRow: Int = 7,
     val defaultDragonId: String = "red-dragon",
     val parTimeSeconds: Int = 60,
     val biome: LevelBiome = LevelBiome.EMERALD_FOOTHILLS,
@@ -830,6 +830,7 @@ interface GameLevel {
     fun createThermalUpdrafts(): MutableList<ThermalUpdraftZone> = mutableListOf()
     fun createRotatingHammers(): MutableList<RotatingForgeHammer> = mutableListOf()
     fun createQuirkLaunchers(): MutableList<QuirkSlagLauncher> = mutableListOf()
+    fun createWorld3D(): com.dragonking.android.core.world3d.World3DLevel? = null
 }
 
 open class BlueprintGameLevel(
@@ -917,44 +918,15 @@ open class BlueprintGameLevel(
 }
 
 object LevelRegistry {
-    const val SANDBOX_LEVEL_NAME = "Coming Soon"
+    const val DEFAULT_SANDBOX_LEVEL_ID = "level-1"
+    const val SANDBOX_LEVEL_NAME = "Emerald Foothills"
 
-    val all: List<GameLevel> = emptyList()
+    val all: List<GameLevel> by lazy {
+        listOf(com.dragonking.android.world.level1.EmeraldFoothillsLevel)
+    }
 
-    val defaultLevel: GameLevel = BlueprintGameLevel(
-        LevelBlueprint(
-            config = LevelConfig(
-                id = "sandbox",
-                name = SANDBOX_LEVEL_NAME,
-                folderPath = "world/sandbox",
-                tileSize = GameConstants.TILE_SIZE,
-                rows = 12,
-                cols = 24,
-                spawnX = 32f,
-                spawnRow = 9,
-                floatingPlatformMinRow = 5,
-                floatingPlatformMaxRow = 7,
-                defaultDragonId = "red-dragon",
-                parTimeSeconds = 60,
-                biome = LevelBiome.EMERALD_FOOTHILLS
-            ),
-            rows = listOf(
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "........................",
-                "GGGGGGGGGGGGGGGGGGGGGGGG",
-                "DDDDDDDDDDDDDDDDDDDDDDDD"
-            ),
-            enemySpawns = emptyList()
-        )
-    )
+    val defaultLevel: GameLevel
+        get() = all.first()
 
     fun getById(id: String): GameLevel = all.firstOrNull { it.config.id == id } ?: defaultLevel
 

@@ -4,6 +4,8 @@ import android.opengl.GLES20
 import android.opengl.Matrix
 import com.dragonking.android.core.GameConstants
 import com.dragonking.android.graphics.PixelPalette
+import com.dragonking.android.graphics.gl3d.World3DDynamicSnapshot
+import com.dragonking.android.graphics.gl3d.World3DGlRenderer
 import com.dragonking.android.settings.LightingTier
 import com.dragonking.android.settings.ParticleTier
 import com.dragonking.android.settings.ReflectionQuality
@@ -65,6 +67,8 @@ class RedDragonRenderSnapshot {
     var particleTier: ParticleTier = ParticleTier.HIGH
     var motionBlur: Boolean = false
 
+    val world3D = World3DDynamicSnapshot()
+
     fun copyFrom(other: RedDragonRenderSnapshot) {
         mode = other.mode
         legLCopy(other)
@@ -95,6 +99,7 @@ class RedDragonRenderSnapshot {
         reflectionQuality = other.reflectionQuality
         particleTier = other.particleTier
         motionBlur = other.motionBlur
+        world3D.copyFrom(other.world3D)
     }
 
     private fun legLCopy(other: RedDragonRenderSnapshot) {
@@ -281,6 +286,7 @@ class RedDragonGlRenderer {
 
     // Preallocated rendering scratch matrices (zero per-frame GC allocations)
     private val boneHierarchy = RedDragonBoneHierarchy()
+    private val world3DGlRenderer = World3DGlRenderer()
     private val rootMatrix = FloatArray(16)
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -358,11 +364,14 @@ class RedDragonGlRenderer {
         uploadFloatVbo(ringVboId, rvb, RedDragon3DMesh.RING_VERTICES.size)
         uploadShortIbo(ringIboId, rib, RedDragon3DMesh.RING_INDICES.size)
 
+        world3DGlRenderer.onSurfaceCreated()
+
         glInitialized = true
         return true
     }
 
     fun release() {
+        world3DGlRenderer.release()
         val bufs = intArrayOf(cubeVboId, cubeIboId, discVboId, discIboId, ringVboId, ringIboId)
         var deleteCount = 0
         for (i in bufs.indices) {
@@ -395,10 +404,15 @@ class RedDragonGlRenderer {
     fun drawFrame(snapshot: RedDragonRenderSnapshot) {
         if (!glInitialized) return
 
+        if (snapshot.mode == RedDragon3DRenderMode.GAMEPLAY) {
+            drawGameplayWorldFrame(snapshot)
+            return
+        }
+
         val surfW = snapshot.surfaceWidth.coerceAtLeast(1)
         val surfH = snapshot.surfaceHeight.coerceAtLeast(1)
 
-        // Clear full surface to transparent alpha = 0 so PixelRenderer canvas shows behind cleanly
+        // Clear full surface to transparent alpha = 0 so Lobby/Inventory canvas shows behind cleanly
         GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glViewport(0, 0, surfW, surfH)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
@@ -549,6 +563,130 @@ class RedDragonGlRenderer {
 
         GLES20.glDepthMask(true)
         GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
+    }
+
+    private fun drawGameplayWorldFrame(snapshot: RedDragonRenderSnapshot) {
+        val surfW = snapshot.surfaceWidth.coerceAtLeast(1)
+        val surfH = snapshot.surfaceHeight.coerceAtLeast(1)
+        val w3d = snapshot.world3D
+
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glViewport(0, 0, surfW, surfH)
+        if (w3d.isIndoor) {
+            GLES20.glClearColor(0.06f, 0.06f, 0.11f, 1.0f)
+        } else {
+            GLES20.glClearColor(0.46f, 0.74f, 0.92f, 1.0f)
+        }
+        GLES20.glDepthMask(true)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+
+        val aspect = surfW.toFloat() / surfH.toFloat()
+        Matrix.perspectiveM(projMatrix, 0, 54f, aspect, 0.7f, 620f)
+        Matrix.setLookAtM(
+            viewMatrix, 0,
+            w3d.camPosX, w3d.camPosY, w3d.camPosZ,
+            w3d.camTargetX, w3d.camTargetY, w3d.camTargetZ,
+            0f, 1f, 0f
+        )
+        Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
+
+        // 1. Draw static 3D World Chunks (batched terrain, ramps, trees, ruins, dungeon, ceilings)
+        world3DGlRenderer.drawWorldChunks(vpMatrix, w3d)
+
+        // 2. Shared cube shader for dynamic world props, gates, enemies, dragon, and 3D particles
+        GLES20.glUseProgram(programId)
+        GLES20.glUniform3f(uCameraPosLoc, w3d.camPosX, w3d.camPosY, w3d.camPosZ)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        GLES20.glFrontFace(GLES20.GL_CCW)
+
+        bindMesh(cubeVboId, cubeIboId)
+        world3DGlRenderer.drawDynamicEntitiesAndEffects(
+            vpMatrix = vpMatrix,
+            snap = w3d,
+            uMvpLoc = uMvpMatrixLoc,
+            uModelLoc = uModelMatrixLoc,
+            uNormalLoc = uNormalMatrixLoc,
+            uColorLoc = uColorLoc,
+            uAlphaLoc = uAlphaLoc,
+            uEmissiveLoc = uEmissiveLoc,
+            uEffectModeLoc = uEffectModeLoc
+        )
+
+        // 3. Draw 3D Red Dragon inside the same world space (scale 0.24f => ~4.3m tall)
+        if (!snapshot.isDead && !snapshot.invulnBlinkHidden) {
+            val dragonScale = 0.24f
+
+            // Contact shadow disc under dragon feet
+            if (snapshot.shadowTier != ShadowTier.NONE) {
+                RedDragonBoneHierarchy.setIdentity(effectMatrix)
+                RedDragonBoneHierarchy.translate(effectMatrix, w3d.dragonX, w3d.dragonY + 0.02f, w3d.dragonZ)
+                RedDragonBoneHierarchy.scale(effectMatrix, 2.2f, 1f, 2.2f)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glDepthMask(false)
+                bindMesh(discVboId, discIboId)
+                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, effectMatrix, 0)
+                RedDragonBoneHierarchy.computeNormalMatrix3x3(effectMatrix, normalMatrix3x3)
+                GLES20.glUniformMatrix4fv(uMvpMatrixLoc, 1, false, mvpMatrix, 0)
+                GLES20.glUniformMatrix4fv(uModelMatrixLoc, 1, false, effectMatrix, 0)
+                GLES20.glUniformMatrix3fv(uNormalMatrixLoc, 1, false, normalMatrix3x3, 0)
+                GLES20.glUniform3f(uColorLoc, 0.04f, 0.04f, 0.07f)
+                GLES20.glUniform1f(uAlphaLoc, if (snapshot.onGround) 0.45f else 0.22f)
+                GLES20.glUniform1f(uEmissiveLoc, 0f)
+                GLES20.glUniform1f(uEffectModeLoc, 1.0f)
+                GLES20.glDrawElements(GLES20.GL_TRIANGLES, RedDragon3DMesh.DISC_INDICES.size, GLES20.GL_UNSIGNED_SHORT, 0)
+                GLES20.glDepthMask(true)
+                GLES20.glDisable(GLES20.GL_BLEND)
+            }
+
+            // Tail Swipe 3D Orbital Ring
+            if (snapshot.tailSwipeProgress in 0f..1f) {
+                val prog = snapshot.tailSwipeProgress
+                val radius = 2.5f + prog * 18f
+                RedDragonBoneHierarchy.setIdentity(effectMatrix)
+                RedDragonBoneHierarchy.translate(effectMatrix, w3d.dragonX, w3d.dragonY + 1.8f, w3d.dragonZ)
+                RedDragonBoneHierarchy.scale(effectMatrix, radius, 1f, radius)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glDepthMask(false)
+                GLES20.glDisable(GLES20.GL_CULL_FACE)
+                bindMesh(ringVboId, ringIboId)
+                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, effectMatrix, 0)
+                RedDragonBoneHierarchy.computeNormalMatrix3x3(effectMatrix, normalMatrix3x3)
+                GLES20.glUniformMatrix4fv(uMvpMatrixLoc, 1, false, mvpMatrix, 0)
+                GLES20.glUniformMatrix4fv(uModelMatrixLoc, 1, false, effectMatrix, 0)
+                GLES20.glUniformMatrix3fv(uNormalMatrixLoc, 1, false, normalMatrix3x3, 0)
+                GLES20.glUniform3f(uColorLoc, 1.0f, 0.78f, 0.22f)
+                GLES20.glUniform1f(uAlphaLoc, (1f - prog) * 0.8f)
+                GLES20.glUniform1f(uEmissiveLoc, 2f)
+                GLES20.glUniform1f(uEffectModeLoc, 2.0f)
+                GLES20.glDrawElements(GLES20.GL_TRIANGLES, RedDragon3DMesh.RING_INDICES.size, GLES20.GL_UNSIGNED_SHORT, 0)
+                GLES20.glEnable(GLES20.GL_CULL_FACE)
+                GLES20.glDepthMask(true)
+                GLES20.glDisable(GLES20.GL_BLEND)
+            }
+
+            RedDragonBoneHierarchy.setIdentity(rootMatrix)
+            RedDragonBoneHierarchy.translate(
+                rootMatrix,
+                w3d.dragonX,
+                RedDragon3DMesh.computeRootWorldY(w3d.dragonY, dragonScale),
+                w3d.dragonZ
+            )
+            RedDragonBoneHierarchy.rotateY(rootMatrix, w3d.dragonYawRad)
+            RedDragonBoneHierarchy.scale(rootMatrix, dragonScale, dragonScale, dragonScale)
+
+            GLES20.glDisable(GLES20.GL_BLEND)
+            GLES20.glDepthMask(true)
+            GLES20.glFrontFace(GLES20.GL_CCW)
+            boneHierarchy.evaluate(snapshot.pose, rootMatrix)
+            drawDragonHierarchy(alpha = 1.0f)
+        }
+
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
     }

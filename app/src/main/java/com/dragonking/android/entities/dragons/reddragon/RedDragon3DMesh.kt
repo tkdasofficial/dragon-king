@@ -23,6 +23,17 @@ object RedDragon3DMesh {
     const val VERTEX_STRIDE_BYTES = FLOATS_PER_VERTEX * BYTES_PER_FLOAT
 
     /**
+     * In local [RedDragonBoneHierarchy] space at idle stance, hips sit at y = +5.0 and
+     * foot/claw bottoms reach y = -4.75 relative to the hip pivot, so the lowest foot vertex
+     * sits at +0.25 local units above root origin.
+     */
+    const val FOOT_BOTTOM_LOCAL_Y = 0.25f
+
+    /** Computes root world Y so the dragon's standing feet rest flush on [groundY]. */
+    fun computeRootWorldY(groundY: Float, scale: Float): Float =
+        groundY - (FOOT_BOTTOM_LOCAL_Y * scale)
+
+    /**
      * Unit cube centered at origin (-0.5..+0.5 on each axis), 24 vertices (4 per face),
      * ordered CCW for right-hand outward normals.
      */

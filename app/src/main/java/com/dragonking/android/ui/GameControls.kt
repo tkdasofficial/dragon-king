@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,6 +42,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -163,6 +168,26 @@ private val PaletteSkyNova = CircularButtonPalette(
     iconAccent = DragonGold
 )
 
+private val PaletteRun = CircularButtonPalette(
+    highlightColor = Color(0xFF43B5C9),
+    midColor = Color(0xFF1F6F82),
+    deepColor = Color(0xFF0E3845),
+    rimColor = Color(0xFF8BE9FD),
+    activeRimColor = DragonGold,
+    iconPrimary = DragonIvory,
+    iconAccent = Color(0xFFFFE082)
+)
+
+private val PaletteRunActive = CircularButtonPalette(
+    highlightColor = Color(0xFFFFE45E),
+    midColor = Color(0xFFF59E0B),
+    deepColor = Color(0xFF9A4D00),
+    rimColor = DragonGold,
+    activeRimColor = DragonIvory,
+    iconPrimary = DragonIvory,
+    iconAccent = Color(0xFFFFF8C5)
+)
+
 internal fun paletteForAbilityIcon(kind: DragonAbilityIconKind): CircularButtonPalette = when (kind) {
     DragonAbilityIconKind.FIRE_BREATH -> PaletteFireBreath
     DragonAbilityIconKind.TAIL_SWIPE -> PaletteTailSwipe
@@ -175,6 +200,7 @@ internal fun paletteForAbilityIcon(kind: DragonAbilityIconKind): CircularButtonP
 private enum class CircularIconKind {
     LEFT,
     RIGHT,
+    RUN,
     JUMP,
     FIRE_BREATH,
     TAIL_SWIPE,
@@ -223,9 +249,10 @@ internal fun abilitySlotBaseOffsetsDp(slotIndex: Int): Pair<Dp, Dp> = when (slot
 }
 
 /**
- * Dynamic 3D-inspired circular tactile HUD touch controls & optional tactical joystick.
- * Supports up to 6 unlocked character ability slots, radial cooldown feedback, per-control
- * transforms, opacity scaling, and simultaneous multi-touch input without pointer locking.
+ * Full 3D third-person mobile HUD controls:
+ * - Left Side: Bottom-left 360-degree analog virtual joystick (`joystick_pad`) + continuous/hold Run toggle button (`run_button`).
+ * - Right Side: Empty space camera rotation drag zone (`camera_drag_zone`) behind responsive Jump (`jump_button`)
+ *   and dynamic Attack 1..3+ ability slots (`ability_slot_1..6`), supporting full multi-touch without camera bleed.
  */
 @Composable
 fun GameTouchControls(
@@ -239,7 +266,12 @@ fun GameTouchControls(
     abilitySlots: List<HudAbilitySlotSnapshot> = remember { defaultRedDragonAbilitySlots() },
     onAbilityChanged: (Int, Boolean) -> Unit = { slotIndex, pressed ->
         if (slotIndex == 0) onFireChanged(pressed)
-    }
+    },
+    onMoveVectorChanged: (Float, Float) -> Unit = { _, _ -> },
+    isRunActive: Boolean = false,
+    onRunHeldChanged: (Boolean) -> Unit = {},
+    onRunToggle: () -> Unit = {},
+    onCameraRotate: (Float, Float) -> Unit = { _, _ -> }
 ) {
     val hud = controlsSettings.hudLayout
     val controlOpacity = controlsSettings.clampedOpacity
@@ -256,104 +288,61 @@ fun GameTouchControls(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val areaWPx = with(density) { maxWidth.toPx() }
         val areaHPx = with(density) { maxHeight.toPx() }
-
         val moveT = hud.moveControl.clamped()
-        val moveLeftT = hud.moveLeftButton.clamped()
-        val moveRightT = hud.moveRightButton.clamped()
-        val hasIndividualMoveOffsets =
-            moveLeftT != HudElementTransform() || moveRightT != HudElementTransform()
 
-        if (controlsSettings.controlMode == ControlMode.BUTTONS) {
-            if (!hasIndividualMoveOffsets) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .graphicsLayer {
-                            translationX = areaWPx * moveT.offsetXFraction
-                            translationY = areaHPx * moveT.offsetYFraction
-                            scaleX = moveT.scale
-                            scaleY = moveT.scale
-                            alpha = moveT.alpha
-                        }
-                ) {
-                    HorizontalCircularPad(
-                        enabled = enabled,
-                        controlOpacity = controlOpacity,
-                        onLeftChanged = onLeftChanged,
-                        onRightChanged = onRightChanged
-                    )
+        // Right half empty-space camera drag zone (placed behind buttons in z-order so buttons never rotate camera)
+        CameraRotationDragZone(
+            enabled = enabled,
+            onCameraRotate = onCameraRotate,
+            modifier = Modifier
+                .fillMaxWidth(0.5f)
+                .fillMaxHeight()
+                .align(Alignment.CenterEnd)
+        )
+
+        // Bottom-left 360-degree analog virtual joystick
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .graphicsLayer {
+                    translationX = areaWPx * moveT.offsetXFraction
+                    translationY = areaHPx * moveT.offsetYFraction
+                    scaleX = moveT.scale
+                    scaleY = moveT.scale
+                    alpha = moveT.alpha
                 }
-            } else {
-                val leftSizeDp = 62.dp
-                val rightBaseOffsetPx = with(density) { 76.dp.toPx() }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .testTag("dpad_pad")
-                ) {
-                    Box(
-                        modifier = Modifier.graphicsLayer {
-                            translationX = areaWPx * (moveT.offsetXFraction + moveLeftT.offsetXFraction)
-                            translationY = areaHPx * (moveT.offsetYFraction + moveLeftT.offsetYFraction)
-                            scaleX = (moveT.scale * moveLeftT.scale).coerceIn(0.6f, 1.6f)
-                            scaleY = (moveT.scale * moveLeftT.scale).coerceIn(0.6f, 1.6f)
-                            alpha = moveT.alpha * moveLeftT.alpha
-                        }
-                    ) {
-                        TactileCircleActionButton(
-                            diameter = leftSizeDp,
-                            kind = CircularIconKind.LEFT,
-                            palette = PaletteMove,
-                            controlOpacity = controlOpacity,
-                            contentDesc = "Move Left",
-                            tag = "dpad_left",
-                            enabled = enabled,
-                            onPressedChange = onLeftChanged
-                        )
-                    }
-                    Box(
-                        modifier = Modifier.graphicsLayer {
-                            translationX = rightBaseOffsetPx +
-                                areaWPx * (moveT.offsetXFraction + moveRightT.offsetXFraction)
-                            translationY = areaHPx * (moveT.offsetYFraction + moveRightT.offsetYFraction)
-                            scaleX = (moveT.scale * moveRightT.scale).coerceIn(0.6f, 1.6f)
-                            scaleY = (moveT.scale * moveRightT.scale).coerceIn(0.6f, 1.6f)
-                            alpha = moveT.alpha * moveRightT.alpha
-                        }
-                    ) {
-                        TactileCircleActionButton(
-                            diameter = leftSizeDp,
-                            kind = CircularIconKind.RIGHT,
-                            palette = PaletteMove,
-                            controlOpacity = controlOpacity,
-                            contentDesc = "Move Right",
-                            tag = "dpad_right",
-                            enabled = enabled,
-                            onPressedChange = onRightChanged
-                        )
-                    }
+        ) {
+            TacticalJoystickControl(
+                mode = controlsSettings.joystickMode,
+                controlOpacity = controlOpacity,
+                enabled = enabled,
+                onLeftChanged = onLeftChanged,
+                onRightChanged = onRightChanged,
+                onMoveVectorChanged = onMoveVectorChanged
+            )
+        }
+
+        // Left-side Run toggle/hold button positioned cleanly above the virtual joystick in higher Z-order (>= 48dp target)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = 26.dp, y = (-148f * moveT.scale).dp)
+                .graphicsLayer {
+                    translationX = areaWPx * moveT.offsetXFraction
+                    translationY = areaHPx * moveT.offsetYFraction
+                    scaleX = moveT.scale
+                    scaleY = moveT.scale
+                    alpha = moveT.alpha
                 }
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .graphicsLayer {
-                        translationX = areaWPx * moveT.offsetXFraction
-                        translationY = areaHPx * moveT.offsetYFraction
-                        scaleX = moveT.scale
-                        scaleY = moveT.scale
-                        alpha = moveT.alpha
-                    }
-            ) {
-                TacticalJoystickControl(
-                    mode = controlsSettings.joystickMode,
-                    controlOpacity = controlOpacity,
-                    enabled = enabled,
-                    onLeftChanged = onLeftChanged,
-                    onRightChanged = onRightChanged
-                )
-            }
+        ) {
+            TactileRunToggleButton(
+                diameter = 52.dp,
+                isRunActive = isRunActive,
+                controlOpacity = controlOpacity,
+                enabled = enabled,
+                onRunHeldChanged = onRunHeldChanged,
+                onRunToggle = onRunToggle
+            )
         }
 
         // Dynamic Special Ability Circular Buttons (only unlocked slots rendered; unused hidden)
@@ -539,12 +528,172 @@ internal fun HudAbilityEditBadge(
 }
 
 @Composable
+private fun CameraRotationDragZone(
+    enabled: Boolean,
+    onCameraRotate: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentOnCameraRotate by rememberUpdatedState(onCameraRotate)
+    val densityScale = density.density.coerceAtLeast(1f)
+
+    Box(
+        modifier = modifier
+            .testTag("camera_drag_zone")
+            .semantics { contentDescription = "Camera Rotation Area" }
+            .pointerInput(densityScale) {
+                awaitPointerEventScope {
+                    var activePointerId: PointerId? = null
+                    var lastX = 0f
+                    var lastY = 0f
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (!currentEnabled) {
+                                activePointerId = null
+                                continue
+                            }
+                            if (activePointerId == null) {
+                                val down = event.changes.firstOrNull { change ->
+                                    change.pressed && change.changedToDown() && !change.isConsumed
+                                }
+                                if (down != null) {
+                                    activePointerId = down.id
+                                    lastX = down.position.x
+                                    lastY = down.position.y
+                                    down.consume()
+                                }
+                            } else {
+                                val tracked = event.changes.firstOrNull { it.id == activePointerId }
+                                if (tracked == null || !tracked.pressed || tracked.isConsumed) {
+                                    activePointerId = null
+                                } else {
+                                    val dx = tracked.position.x - lastX
+                                    val dy = tracked.position.y - lastY
+                                    lastX = tracked.position.x
+                                    lastY = tracked.position.y
+                                    if (dx != 0f || dy != 0f) {
+                                        val dpDx = dx / densityScale
+                                        val dpDy = dy / densityScale
+                                        val dYaw = -dpDx * 0.0085f
+                                        val dPitch = dpDy * 0.0062f
+                                        currentOnCameraRotate(dYaw, dPitch)
+                                    }
+                                    tracked.consume()
+                                }
+                            }
+                        }
+                    } finally {
+                        activePointerId = null
+                    }
+                }
+            }
+    )
+}
+
+@Composable
+private fun TactileRunToggleButton(
+    diameter: Dp,
+    isRunActive: Boolean,
+    controlOpacity: Float,
+    enabled: Boolean,
+    onRunHeldChanged: (Boolean) -> Unit,
+    onRunToggle: () -> Unit
+) {
+    val density = LocalDensity.current
+    val touchSlopPx = remember(density) { with(density) { 36.dp.toPx() } }
+    var pressed by remember { mutableStateOf(false) }
+    var pressStartMs by remember { mutableLongStateOf(0L) }
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentOnRunHeld by rememberUpdatedState(onRunHeldChanged)
+    val currentOnRunToggle by rememberUpdatedState(onRunToggle)
+
+    fun releaseRun(wasTap: Boolean) {
+        if (pressed) {
+            pressed = false
+            currentOnRunHeld(false)
+            if (wasTap && currentEnabled) {
+                currentOnRunToggle()
+            }
+        }
+    }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) releaseRun(wasTap = false)
+    }
+    DisposableEffect(Unit) {
+        onDispose { releaseRun(wasTap = false) }
+    }
+
+    TactileCircleButtonVisual(
+        diameter = diameter,
+        kind = CircularIconKind.RUN,
+        palette = if (isRunActive || pressed) PaletteRunActive else PaletteRun,
+        pressed = pressed,
+        isActiveEffect = isRunActive,
+        controlOpacity = controlOpacity,
+        modifier = Modifier
+            .testTag("run_button")
+            .semantics { contentDescription = "Toggle Run" }
+            .pointerInput(touchSlopPx) {
+                awaitPointerEventScope {
+                    var activePointerId: PointerId? = null
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (!currentEnabled) {
+                                activePointerId = null
+                                releaseRun(wasTap = false)
+                                continue
+                            }
+                            if (activePointerId == null) {
+                                val down = event.changes.firstOrNull { change ->
+                                    change.pressed &&
+                                        (change.changedToDownIgnoreConsumed() || event.type == PointerEventType.Press) &&
+                                        change.position.x in 0f..size.width.toFloat() &&
+                                        change.position.y in 0f..size.height.toFloat()
+                                }
+                                if (down != null) {
+                                    activePointerId = down.id
+                                    pressStartMs = System.currentTimeMillis()
+                                    pressed = true
+                                    currentOnRunHeld(true)
+                                    down.consume()
+                                }
+                            } else {
+                                val tracked = event.changes.firstOrNull { it.id == activePointerId }
+                                if (tracked == null || !tracked.pressed) {
+                                    val elapsedMs = (System.currentTimeMillis() - pressStartMs).coerceAtLeast(0L)
+                                    val inside = tracked != null &&
+                                        tracked.position.x in -touchSlopPx..(size.width + touchSlopPx) &&
+                                        tracked.position.y in -touchSlopPx..(size.height + touchSlopPx)
+                                    activePointerId = null
+                                    releaseRun(wasTap = inside && elapsedMs < 1500L)
+                                    tracked?.consume()
+                                } else {
+                                    tracked.consume()
+                                }
+                            }
+                        }
+                    } finally {
+                        activePointerId = null
+                        releaseRun(wasTap = false)
+                    }
+                }
+            }
+    )
+}
+
+@Composable
 private fun TacticalJoystickControl(
     mode: JoystickMode,
     controlOpacity: Float,
     enabled: Boolean,
     onLeftChanged: (Boolean) -> Unit,
-    onRightChanged: (Boolean) -> Unit
+    onRightChanged: (Boolean) -> Unit,
+    onMoveVectorChanged: (Float, Float) -> Unit = { _, _ -> }
 ) {
     val density = LocalDensity.current
     val baseSize = 118.dp
@@ -555,7 +704,7 @@ private fun TacticalJoystickControl(
     val zoneWidthPx = with(density) { zoneWidth.toPx() }
     val zoneHeightPx = with(density) { zoneHeight.toPx() }
     val maxTravelPx = baseRadiusPx * 0.56f
-    val deadzonePx = baseRadiusPx * 0.16f
+    val deadzonePx = baseRadiusPx * 0.14f
 
     var active by remember { mutableStateOf(false) }
     var anchorX by remember { mutableFloatStateOf(0f) }
@@ -569,6 +718,7 @@ private fun TacticalJoystickControl(
     val currentMode by rememberUpdatedState(mode)
     val currentOnLeftChanged by rememberUpdatedState(onLeftChanged)
     val currentOnRightChanged by rememberUpdatedState(onRightChanged)
+    val currentOnMoveVectorChanged by rememberUpdatedState(onMoveVectorChanged)
 
     fun releaseJoystick() {
         active = false
@@ -576,6 +726,7 @@ private fun TacticalJoystickControl(
         knobDy = 0f
         anchorX = 0f
         anchorY = 0f
+        currentOnMoveVectorChanged(0f, 0f)
         if (leftActive) {
             leftActive = false
             currentOnLeftChanged(false)
@@ -599,9 +750,9 @@ private fun TacticalJoystickControl(
             .testTag("joystick_pad")
             .semantics {
                 contentDescription = if (mode == JoystickMode.DYNAMIC) {
-                    "Dynamic Movement Joystick"
+                    "Dynamic 360 Movement Joystick"
                 } else {
-                    "Fixed Movement Joystick"
+                    "Fixed 360 Movement Joystick"
                 }
             }
             .pointerInput(Unit) {
@@ -631,6 +782,19 @@ private fun TacticalJoystickControl(
                         }
                         knobDx = clampedDx
                         knobDy = clampedDy
+
+                        val clampedDist = hypot(clampedDx, clampedDy)
+                        val vecX: Float
+                        val vecY: Float
+                        if (clampedDist <= deadzonePx || maxTravelPx <= deadzonePx) {
+                            vecX = 0f
+                            vecY = 0f
+                        } else {
+                            vecX = (clampedDx / maxTravelPx).coerceIn(-1f, 1f)
+                            vecY = (-clampedDy / maxTravelPx).coerceIn(-1f, 1f)
+                        }
+                        currentOnMoveVectorChanged(vecX, vecY)
+
                         val nextLeft = clampedDx < -deadzonePx
                         val nextRight = clampedDx > deadzonePx
                         if (nextLeft != leftActive) {
@@ -1260,6 +1424,39 @@ private fun CircularActionVectorIcon(
                     start = Offset(6.2f * u, 16.4f * u),
                     end = Offset(10.4f * u, 12f * u),
                     strokeWidth = stroke * 0.9f,
+                    cap = StrokeCap.Round
+                )
+            }
+            CircularIconKind.RUN -> {
+                // Crisp sprinting double-chevron + motion streaks icon
+                val lead = Path().apply {
+                    moveTo(11.6f * u, 4.4f * u)
+                    lineTo(19.6f * u, 12f * u)
+                    lineTo(11.6f * u, 19.6f * u)
+                    lineTo(14.0f * u, 12f * u)
+                    close()
+                }
+                drawPath(path = lead, color = primaryColor)
+                val trail = Path().apply {
+                    moveTo(5.6f * u, 6.4f * u)
+                    lineTo(11.4f * u, 12f * u)
+                    lineTo(5.6f * u, 17.6f * u)
+                    lineTo(7.4f * u, 12f * u)
+                    close()
+                }
+                drawPath(path = trail, color = accentColor)
+                drawLine(
+                    color = accentColor,
+                    start = Offset(2.6f * u, 9.6f * u),
+                    end = Offset(5.4f * u, 9.6f * u),
+                    strokeWidth = stroke * 0.85f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = accentColor,
+                    start = Offset(2.6f * u, 14.4f * u),
+                    end = Offset(5.4f * u, 14.4f * u),
+                    strokeWidth = stroke * 0.85f,
                     cap = StrokeCap.Round
                 )
             }

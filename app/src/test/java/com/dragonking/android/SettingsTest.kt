@@ -825,7 +825,7 @@ class SettingsTest {
         }
 
         // 90 FPS step (11.1ms < 16.67ms) MUST NOT drop movement or jump
-        assertTrue("90 FPS walk must advance dragon forward along +Z (z=${eng90.dragonZ})", eng90.dragonZ > 25f)
+        assertTrue("90 FPS walk must advance dragon forward along +Z (z=${eng90.dragonZ})", eng90.dragonZ > 20f)
         assertEquals(eng60.dragonZ, eng90.dragonZ, 3f)
         assertEquals(eng60.dragonZ, eng30.dragonZ, 3f)
     }

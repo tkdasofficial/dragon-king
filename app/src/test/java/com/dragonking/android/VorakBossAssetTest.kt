@@ -206,9 +206,10 @@ class VorakBossAssetTest {
             override fun clearCache() { loaded = false }
         }
 
-        // Verify cleaned LevelRegistry has no preloaded Level 1..5, while reusable VORAK boss system remains intact
+        // Verify LevelRegistry only contains 3D Level 1 (Emerald Foothills), while reusable VORAK boss system remains intact
         val engine = GameEngine()
-        assertTrue("LevelRegistry must be empty after level cleanup", LevelRegistry.all.isEmpty())
+        assertEquals("LevelRegistry should contain only Level 1", 1, LevelRegistry.all.size)
+        assertEquals("level-1", LevelRegistry.defaultLevel.config.id)
         assertNull("3D Sandbox starts without VORAK spawned", engine.vorakBoss)
 
         val futureBossRows = List(12) { r ->
@@ -245,9 +246,9 @@ class VorakBossAssetTest {
         )
         engine.loadLevel(futureBossLevel)
         assertNull("3D arena engine keeps vorakBoss unassigned until 3D boss spawns are wired", engine.vorakBoss)
-        val vorakBundle = VorakAssetLoader().load(WorkspaceFileBossPathResolver())
+        val vorakBundle = com.dragonking.android.entities.bosses.vorak.VorakAssetLoader.load(WorkspaceFileBossPathResolver())
         val preservedBoss = com.dragonking.android.entities.bosses.vorak.VorakBossEntity(
-            config = com.dragonking.android.entities.bosses.vorak.VorakConfig(),
+            config = com.dragonking.android.entities.bosses.vorak.VorakConfigLoader.DEFAULT_CONFIG,
             bundle = vorakBundle,
             spawnX = 320f,
             spawnY = 144f,

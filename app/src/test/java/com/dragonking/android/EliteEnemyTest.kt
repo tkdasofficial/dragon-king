@@ -124,7 +124,8 @@ class EliteEnemyTest {
         assertTrue("Elite Enemy must feature prominent deep-red armor pixels ($redDominantCount)", redDominantCount > 200)
         assertTrue("Elite Enemy must feature prominent obsidian-black armor pixels ($darkBlackArmorCount)", darkBlackArmorCount > 400)
         assertTrue(EliteEnemyColors.DEEP_CRIMSON != 0 && EliteEnemyColors.OBSIDIAN_BLACK != 0)
-        assertTrue(LevelRegistry.all.isEmpty())
+        assertEquals(1, LevelRegistry.all.size)
+        assertEquals("level-1", LevelRegistry.defaultLevel.config.id)
     }
 
     @Test
@@ -165,11 +166,11 @@ class EliteEnemyTest {
         )
         val engine = GameEngine(customBossLevel)
         assertEquals(null, engine.vorakBoss)
-        val vorakBundle = com.dragonking.android.entities.bosses.vorak.VorakAssetLoader().load(
+        val vorakBundle = com.dragonking.android.entities.bosses.vorak.VorakAssetLoader.load(
             com.dragonking.android.entities.bosses.WorkspaceFileBossPathResolver()
         )
         val vorakEntity = com.dragonking.android.entities.bosses.vorak.VorakBossEntity(
-            config = com.dragonking.android.entities.bosses.vorak.VorakConfig(),
+            config = com.dragonking.android.entities.bosses.vorak.VorakConfigLoader.DEFAULT_CONFIG,
             bundle = vorakBundle,
             spawnX = 672f,
             spawnY = 160f,

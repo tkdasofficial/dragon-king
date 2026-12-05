@@ -733,7 +733,7 @@ class PixelRenderer {
         } else 0f
         val camX = engine.renderCameraX + shakeX + taaJitterX
         val camY = engine.renderCameraY
-        val biome = engine.currentLevel.config.biome
+        val biome = engine.currentLevel?.config?.biome ?: LevelBiome.EMERALD_FOOTHILLS
 
         drawWorldForegroundLayers(targetCanvas, engine, renderW, renderH, scaleX, scaleY, camX, camY, biome, settings)
 
@@ -804,7 +804,7 @@ class PixelRenderer {
         } else 0f
         val camX = engine.renderCameraX + shakeX + taaJitterX
         val camY = engine.renderCameraY
-        val biome = engine.currentLevel.config.biome
+        val biome = engine.currentLevel?.config?.biome ?: LevelBiome.EMERALD_FOOTHILLS
 
         // 1. Sky Gradient + Stars + Sun + Atmospheric Shafts & Bloom
         drawSkyAndSun25D(drawCanvas, renderW, renderH, scaleX, scaleY, camX, engine.animTime, biome, settings)
@@ -2077,7 +2077,7 @@ class PixelRenderer {
 
         val tileW = ts * scaleX
         val tileH = ts * scaleY
-        val levelId = engine.currentLevel.config.id
+        val levelId = engine.currentLevel?.config?.id ?: "sandbox-3d"
         val gridRev = engine.mapManager.combatManager.gridRevision
 
         var vk = 1469598103934665603L
@@ -4961,7 +4961,7 @@ class PixelRenderer {
         val camX = engine.cameraX.roundToInt() + shakeX
         val camY = engine.cameraY.roundToInt()
 
-        val biome = engine.currentLevel.config.biome
+        val biome = engine.currentLevel?.config?.biome ?: LevelBiome.EMERALD_FOOTHILLS
         drawSkyAndSun(camX, engine.animTime, biome)
         drawClouds(camX, engine.animTime)
         drawJaggedMountains(

@@ -290,4 +290,16 @@
     <string name="mode_levels_coming_soon_title">LEVELS COMING SOON!</string>
     <string name="mode_levels_coming_soon_body">All campaign stages are currently in development. Check back soon for new Dragon King realms, bosses, and challenges.</string>
     <string name="mode_levels_back_to_lobby">BACK TO LOBBY</string>
+
+    <!-- 3D Controls & Level 1 Emerald Foothills HUD -->
+    <string name="hud_run_desc">Toggle Run</string>
+    <string name="hud_run_label">RUN</string>
+    <string name="hud_camera_drag_desc">Camera Rotation Area</string>
+    <string name="hud_section_badge_format">%1$d/6 • %2$s</string>
+    <string name="hud_secret_found_banner">SECRET FOUND: %1$s</string>
+    <string name="hud_silver_gate_open">SILVER GATE OPEN</string>
+    <string name="hud_golden_gate_open">GOLDEN GATE OPEN</string>
+    <string name="hud_secrets_progress_format">SECRETS %1$d/%2$d</string>
+    <string name="hud_xp_earned_format">XP +%1$d</string>
+    <string name="boss_emerald_summit_guardian">SUMMIT GUARDIAN</string>
 </resources>

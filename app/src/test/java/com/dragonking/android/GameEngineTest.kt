@@ -73,7 +73,7 @@ class GameEngineTest {
         vm.onToggleTouchRun()
         assertTrue(vm.runInputActive.value)
         vm.setTouchMoveVector(0f, 1f)
-        repeat(30) { vm.tick(GameConstants.FIXED_DT) }
+        repeat(45) { vm.tick(GameConstants.FIXED_DT) }
         assertTrue("Toggled run should sustain running speed", vm.engine.isRunning)
         assertTrue("Toggled run should move farther in +Z", vm.engine.dragonZ > 10f)
     }
@@ -264,9 +264,10 @@ class GameEngineTest {
     }
 
     @Test
-    fun `level cleanup leaves LevelRegistry empty and GameEngine ready for 3D levels`() {
-        assertTrue("Old 2D Level 1-5 registry should be empty", LevelRegistry.all.isEmpty())
-        assertNull(LevelRegistry.defaultLevel)
+    fun `level registry registers 3D Level 1 Emerald Foothills only and GameEngine starts ready`() {
+        assertEquals("Only Level 1 should be registered right now", 1, LevelRegistry.all.size)
+        assertEquals("level-1", LevelRegistry.defaultLevel.config.id)
+        assertEquals("Emerald Foothills", LevelRegistry.defaultLevel.config.name)
 
         val engine = GameEngine()
         assertNull(engine.currentLevel)

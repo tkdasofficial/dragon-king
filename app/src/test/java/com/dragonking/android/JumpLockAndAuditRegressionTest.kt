@@ -25,7 +25,7 @@ class JumpLockAndAuditRegressionTest {
         assertTrue(vm.engine.onGround)
 
         // Apply hit knockback, settle back down on ground plane y = 0, and verify jump works immediately
-        vm.engine.playerController.applyHitKnockback(facingRight = true)
+        vm.engine.playerController.applyHitKnockback(fromX = -5f, fromZ = -5f)
         repeat(60) { vm.tick(GameConstants.FIXED_DT) }
         assertTrue("Should land cleanly after knockback", vm.engine.onGround)
 

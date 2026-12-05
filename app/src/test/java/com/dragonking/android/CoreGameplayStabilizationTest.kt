@@ -280,9 +280,9 @@ class CoreGameplayStabilizationTest {
     }
 
     @Test
-    fun `legacy level 1 through 5 2D maps are removed and 3D sandbox starts ready for future 3D levels`() {
-        assertTrue("Level 1-5 legacy 2D maps should be removed", LevelRegistry.all.isEmpty())
-        assertNull("Default legacy level should be null", LevelRegistry.defaultLevel)
+    fun `level 1 emerald foothills is registered and 3D sandbox starts ready for 3D adventure`() {
+        assertEquals("Only Level 1 should be registered right now", 1, LevelRegistry.all.size)
+        assertEquals("level-1", LevelRegistry.defaultLevel.config.id)
 
         val engine = GameEngine()
         assertNull(engine.currentLevel)

@@ -371,7 +371,25 @@ fun GameScreen(
                             }
                             true
                         }
-                        KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_Z -> {
+                        KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (!isRepeatDown || gameplayInputsBlocked) {
+                                gameViewModel.setKeyForward(pressed)
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (!isRepeatDown || gameplayInputsBlocked) {
+                                gameViewModel.setKeyBackward(pressed)
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> {
+                            if (!isRepeatDown || gameplayInputsBlocked) {
+                                gameViewModel.setKeyRun(pressed)
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_Z -> {
                             if (!isRepeatDown || gameplayInputsBlocked) {
                                 gameViewModel.inputController.setKeyJump(pressed)
                             }
@@ -851,19 +869,18 @@ private fun StageCanvasLayer(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. World / Lobby stage background rendered by PixelRenderer (no Red Dragon drawn here)
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("game_canvas")
-        ) {
-            // Deferred state read inside Canvas draw scope: skips Compose recomposition every frame!
-            @Suppress("UNUSED_VARIABLE")
-            val tick = frameTickState.longValue
-            val w = size.width.toInt().coerceAtLeast(1)
-            val h = size.height.toInt().coerceAtLeast(1)
-            drawIntoCanvas { canvas ->
-                if (isLobbyMode) {
+        if (isLobbyMode) {
+            // 1. Lobby stage backdrop rendered by PixelRenderer (no Red Dragon drawn here)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("game_canvas")
+            ) {
+                @Suppress("UNUSED_VARIABLE")
+                val tick = frameTickState.longValue
+                val w = size.width.toInt().coerceAtLeast(1)
+                val h = size.height.toInt().coerceAtLeast(1)
+                drawIntoCanvas { canvas ->
                     gameViewModel.renderer.renderLobbyStageOnly(
                         engine = gameViewModel.engine,
                         targetCanvas = canvas.nativeCanvas,
@@ -872,18 +889,11 @@ private fun StageCanvasLayer(
                         stageCenterXRatio = stageCenterXRatio,
                         cosmeticAuraId = cosmeticAuraId
                     )
-                } else {
-                    gameViewModel.renderer.renderWorldBackground(
-                        engine = gameViewModel.engine,
-                        targetCanvas = canvas.nativeCanvas,
-                        targetWidth = w,
-                        targetHeight = h
-                    )
                 }
             }
         }
 
-        // 2. Pure native Android OpenGL ES 2.0 3D Red Dragon character (independent of PixelRenderer)
+        // 2. Full OpenGL ES 2.0 3D World + Third-Person Camera + Enemies + Red Dragon
         RedDragonNative3DStageView(
             isLobbyMode = isLobbyMode,
             stageCenterXRatio = stageCenterXRatio,
@@ -895,30 +905,10 @@ private fun StageCanvasLayer(
             dynamicResolutionScale = gameViewModel.renderer.dynamicResolutionScale,
             frameTickState = frameTickState,
             dragonYawProvider = { gameViewModel.lobbyDragonYaw },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (!isLobbyMode) Modifier.testTag("game_canvas") else Modifier)
         )
-
-        // 3. Gameplay foreground overlays (front gate jambs, water basins, fire particles, weather)
-        if (!isLobbyMode) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("game_foreground_canvas")
-            ) {
-                @Suppress("UNUSED_VARIABLE")
-                val tick = frameTickState.longValue
-                val w = size.width.toInt().coerceAtLeast(1)
-                val h = size.height.toInt().coerceAtLeast(1)
-                drawIntoCanvas { canvas ->
-                    gameViewModel.renderer.renderWorldForeground(
-                        engine = gameViewModel.engine,
-                        targetCanvas = canvas.nativeCanvas,
-                        targetWidth = w,
-                        targetHeight = h
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -984,7 +974,112 @@ private fun PlayingHudAndBannerLayer(
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
-        if (hud.checkpointActivatedRecently && !hud.isDead && !hud.levelCleared) {
+        if (hud.sectionTitle.isNotBlank() && !hud.isDead && !hud.levelCleared) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0xBD182030),
+                        bottomColor = Color(0xBD0F1420),
+                        borderColor = UiBorderSubtle,
+                        borderWidth = 0.9.dp
+                    )
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .testTag("level_section_hud"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.hud_section_badge_format,
+                            hud.sectionIndex.coerceIn(1, 6),
+                            hud.sectionTitle.uppercase(Locale.US)
+                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.8.sp
+                        ),
+                        color = DragonGold
+                    )
+                    if (hud.totalSecrets > 0) {
+                        Text(
+                            text = stringResource(R.string.hud_secrets_progress_format, hud.secretsFound, hud.totalSecrets),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 9.sp
+                            ),
+                            color = UiEmeraldLight
+                        )
+                    }
+                    if (hud.xpEarned > 0) {
+                        Text(
+                            text = stringResource(R.string.hud_xp_earned_format, hud.xpEarned),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HudBodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 9.sp
+                            ),
+                            color = Color(0xFF8BE9FD)
+                        )
+                    }
+                }
+                if (hud.objectiveHint.isNotBlank()) {
+                    Text(
+                        text = hud.objectiveHint,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HudBodyFontFamily,
+                            fontSize = 9.sp
+                        ),
+                        color = UiTextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        if (hud.recentSecretTitle.isNotBlank() && !hud.isDead && !hud.levelCleared) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 52.dp)
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = Color(0xE01B2D24),
+                        bottomColor = Color(0xE00D1813),
+                        borderColor = DragonGold,
+                        borderWidth = 1.dp
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .testTag("secret_found_badge"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(DragonGold)
+                )
+                Text(
+                    text = stringResource(R.string.hud_secret_found_banner, hud.recentSecretTitle.uppercase(Locale.US)),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.0.sp
+                    ),
+                    color = DragonGold
+                )
+            }
+        } else if (hud.checkpointActivatedRecently && !hud.isDead && !hud.levelCleared) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1339,17 +1434,22 @@ private fun PlayingTouchControlsLayer(
             .map { it.abilitySlots }
             .distinctUntilChanged()
     }.collectAsState(initial = gameViewModel.hudState.value.abilitySlots)
+    val isRunActive by gameViewModel.runInputActive.collectAsState()
     val onLeft = remember(gameViewModel) { gameViewModel.inputController::setTouchLeft }
     val onRight = remember(gameViewModel) { gameViewModel.inputController::setTouchRight }
     val onJump = remember(gameViewModel) { gameViewModel.inputController::setTouchJump }
     val onFire = remember(gameViewModel) { gameViewModel.inputController::setTouchFire }
     val onAbility = remember(gameViewModel) { gameViewModel.inputController::setTouchAbility }
+    val onMoveVec = remember(gameViewModel) { gameViewModel::setTouchMoveVector }
+    val onRunHeld = remember(gameViewModel) { gameViewModel::onTouchRunHeldChanged }
+    val onRunToggle = remember(gameViewModel) { gameViewModel::onToggleTouchRun }
+    val onCamRotate = remember(gameViewModel) { gameViewModel::onCameraRotate }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         GameTouchControls(
             onLeftChanged = onLeft,
@@ -1360,7 +1460,12 @@ private fun PlayingTouchControlsLayer(
             enabled = !isPaused && !runEnded && !blockedByModal,
             abilitySlots = abilitySlots,
             onAbilityChanged = onAbility,
-            modifier = Modifier.align(Alignment.BottomCenter)
+            onMoveVectorChanged = onMoveVec,
+            isRunActive = isRunActive,
+            onRunHeldChanged = onRunHeld,
+            onRunToggle = onRunToggle,
+            onCameraRotate = onCamRotate,
+            modifier = Modifier.fillMaxSize()
         )
     }
 }

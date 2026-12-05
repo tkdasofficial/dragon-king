@@ -12,6 +12,9 @@ sealed interface GameplayEvent {
     data class HiddenPassageOpened(val row: Int, val col: Int) : GameplayEvent
     data class BrazierLit(val row: Int, val col: Int) : GameplayEvent
     data class SwitchActivated(val switchId: Int, val gateId: Int) : GameplayEvent
+    data class SilverGateOpened(val gateId: Int, val title: String) : GameplayEvent
+    data class GoldenGateOpened(val gateId: Int, val title: String) : GameplayEvent
+    data class SecretFound(val secretId: Int, val title: String, val bonusCoins: Int, val bonusXp: Int) : GameplayEvent
     data class PlatformCollapsed(val platformId: Int) : GameplayEvent
     data class EliteDefeated(val enemyId: Int) : GameplayEvent
     data class BossAwakened(val bossId: String, val title: String) : GameplayEvent
@@ -23,7 +26,7 @@ sealed interface GameplayEvent {
     data class WindGustStarted(val zoneId: Int, val isStorm: Boolean) : GameplayEvent
     data class SplashEntered(val zoneId: Int) : GameplayEvent
     data class EnvironmentalRumble(val strength: Float) : GameplayEvent
-    data class CheckpointActivated(val col: Int, val spawnX: Float, val spawnY: Float) : GameplayEvent
+    data class CheckpointActivated(val col: Int, val spawnX: Float, val spawnY: Float, val checkpointNumber: Int = col) : GameplayEvent
     data class PlayerJumped(val jumpNumber: Int) : GameplayEvent
     data object PlayerLanded : GameplayEvent
     data object PlayerFired : GameplayEvent

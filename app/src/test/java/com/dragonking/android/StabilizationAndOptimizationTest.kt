@@ -124,7 +124,8 @@ class StabilizationAndOptimizationTest {
         assertEquals("90 FPS single jump matches 60 FPS", s60, s90, 0.6f)
         assertEquals("30 FPS double jump matches 60 FPS", d60, d30, 0.9f)
         assertEquals("90 FPS double jump matches 60 FPS", d60, d90, 0.9f)
-        assertTrue("Legacy Level 1-5 2D maps should stay cleared", LevelRegistry.all.isEmpty())
+        assertEquals(1, LevelRegistry.all.size)
+        assertEquals("level-1", LevelRegistry.defaultLevel.config.id)
     }
 
     @Test

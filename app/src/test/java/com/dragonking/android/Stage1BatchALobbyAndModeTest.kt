@@ -79,10 +79,11 @@ class Stage1BatchALobbyAndModeTest {
         composeRule.onAllNodesWithTag("lobby_friends_button").assertCountEquals(0)
         composeRule.onAllNodesWithTag("lobby_world_requests_button").assertCountEquals(0)
 
-        // Level Selection opens Campaign Level Selection directly even when cleaned level list is empty
+        // Level Selection opens Campaign Level Selection showing Emerald Foothills (Level 1)
         composeRule.onNodeWithTag("lobby_level_select_button").performClick()
         assertEquals(GameScreenMode.CAMPAIGN_LEVEL_SELECT, vm.screenMode.value)
         composeRule.onNodeWithTag("mode_selection_page").assertIsDisplayed()
-        assertTrue(LevelRegistry.all.isEmpty())
+        assertEquals(1, LevelRegistry.all.size)
+        assertEquals("Emerald Foothills", LevelRegistry.defaultLevel.config.name)
     }
 }

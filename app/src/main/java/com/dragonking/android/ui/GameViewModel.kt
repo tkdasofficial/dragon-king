@@ -222,6 +222,9 @@ class GameViewModel(
     private val _isPaused = MutableStateFlow(false)
     val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
 
+    private val _runInputActive = MutableStateFlow(false)
+    val runInputActive: StateFlow<Boolean> = _runInputActive.asStateFlow()
+
     private val _soundEnabled = MutableStateFlow(true)
     val soundEnabled: StateFlow<Boolean> = _soundEnabled.asStateFlow()
 
@@ -520,6 +523,43 @@ class GameViewModel(
         get() = inputController.keyFire
         set(value) = inputController.setKeyFire(value)
 
+    fun setTouchMoveVector(x: Float, y: Float) {
+        inputController.setTouchMoveVector(x, y)
+    }
+
+    fun onTouchRunHeldChanged(held: Boolean) {
+        inputController.setTouchRunHeld(held)
+        syncRunInputActive()
+    }
+
+    fun onToggleTouchRun() {
+        inputController.toggleTouchRun()
+        syncRunInputActive()
+        triggerUiFeedback()
+    }
+
+    fun onCameraRotate(deltaYawRad: Float, deltaPitchRad: Float) {
+        inputController.addCameraRotationDelta(deltaYawRad, deltaPitchRad)
+    }
+
+    fun setKeyForward(pressed: Boolean) {
+        inputController.setKeyForward(pressed)
+    }
+
+    fun setKeyBackward(pressed: Boolean) {
+        inputController.setKeyBackward(pressed)
+    }
+
+    fun setKeyRun(pressed: Boolean) {
+        inputController.setKeyRun(pressed)
+        syncRunInputActive()
+    }
+
+    private fun syncRunInputActive() {
+        _runInputActive.value =
+            inputController.touchRunHeld || inputController.touchRunToggled || inputController.keyRun
+    }
+
     @Volatile var lobbyDragonYaw: Float = com.dragonking.android.entities.dragons.reddragon.RedDragonGlRenderer.HERO_YAW
         private set
     private var lobbyYawVelocity: Float = 0f
@@ -615,6 +655,22 @@ class GameViewModel(
                 }
                 is GameplayEvent.SwitchActivated -> {
                     soundPlayer.play(SoundCue.ENVIRONMENT)
+                    haptics.trigger(VibrationEventId.REWARD_COLLECTED, vib)
+                }
+                is GameplayEvent.SilverGateOpened -> {
+                    soundPlayer.play(SoundCue.VICTORY)
+                    haptics.trigger(VibrationEventId.REWARD_COLLECTED, vib)
+                }
+                is GameplayEvent.GoldenGateOpened -> {
+                    soundPlayer.play(SoundCue.VICTORY)
+                    haptics.trigger(VibrationEventId.REWARD_COLLECTED, vib)
+                }
+                is GameplayEvent.SecretFound -> {
+                    coinsDelta += ev.bonusCoins
+                    if (ev.bonusXp > 0) {
+                        grantLocalAccountXp(ev.bonusXp)
+                    }
+                    soundPlayer.play(SoundCue.COIN)
                     haptics.trigger(VibrationEventId.REWARD_COLLECTED, vib)
                 }
                 is GameplayEvent.PlatformCollapsed -> {
@@ -1106,6 +1162,7 @@ class GameViewModel(
     private fun applyRuntimeSettings(s: GameSettings, persist: Boolean) {
         _soundEnabled.value = s.sound.masterEnabled
         engine.graphicsQuality = s.graphics.quality
+        engine.setViewDistance(s.controls.viewDistance)
         renderer.viewDistance = s.controls.viewDistance
         renderer.graphicsSettings = s.graphics
         refreshCompatibilityEvaluation()
@@ -1635,7 +1692,7 @@ class GameViewModel(
         if (useLevelLoadingScreen) {
             beginLevelLoading(chosen.config.id)
         } else {
-            if (engine.currentLevel.config.id != chosen.config.id) {
+            if (engine.currentLevel?.config?.id != chosen.config.id) {
                 engine.loadLevel(chosen)
             } else {
                 engine.resetLevel()
@@ -1770,7 +1827,7 @@ class GameViewModel(
     }
 
     fun playNextLevel() {
-        val next = LevelRegistry.nextLevelAfter(engine.currentLevel.config.id)
+        val next = engine.currentLevel?.let { LevelRegistry.nextLevelAfter(it.config.id) }
         if (next != null) {
             userModifiedStarsOrLevels = true
             _unlockedLevelIds.value = _unlockedLevelIds.value + next.config.id
@@ -1797,6 +1854,7 @@ class GameViewModel(
 
     private fun clearHeldInputs() {
         inputController.clearAll()
+        _runInputActive.value = false
     }
 
     // --- Offline XP Curve, Store, SecureRandom Luck Royale, Dragon Pass, Achievements ---

@@ -324,4 +324,50 @@ class RedDragon3DMigrationTest {
         assertFalse(portrait.isRecycled)
         portrait.recycle()
     }
+
+    @Test
+    fun `gameplay dragon root Y places standing feet and claws flush on terrain surface`() {
+        val dragonScale = 0.24f
+        val bones = RedDragonBoneHierarchy()
+        val model = RedDragonModel()
+        repeat(10) {
+            model.step(0.016f, walking = false, mouthOpen = false, attacking = false)
+        }
+        val pose = RedDragonPoseSnapshot().apply { copyFrom(model) }
+
+        for (groundY in listOf(0f, 8f, 24.5f)) {
+            val rootMat = FloatArray(16)
+            RedDragonBoneHierarchy.setIdentity(rootMat)
+            RedDragonBoneHierarchy.translate(
+                rootMat,
+                0f,
+                RedDragon3DMesh.computeRootWorldY(groundY, dragonScale),
+                0f
+            )
+            RedDragonBoneHierarchy.rotateY(rootMat, 0.7f)
+            RedDragonBoneHierarchy.scale(rootMat, dragonScale, dragonScale, dragonScale)
+            bones.evaluate(pose, rootMat)
+
+            var lowestFootWorldY = Float.POSITIVE_INFINITY
+            for (legMat in listOf(bones.matLegL, bones.matLegR)) {
+                for (box in RedDragonRigData.legBoxes) {
+                    val boxMat = FloatArray(16)
+                    legMat.copyInto(boxMat)
+                    RedDragonBoneHierarchy.translate(boxMat, box.px, box.py, box.pz)
+                    RedDragonBoneHierarchy.scale(boxMat, box.sx, box.sy, box.sz)
+                    // Transform local -Y center bottom (0, -0.5, 0) -> column-major M * [0, -0.5, 0, 1]
+                    val bottomY = boxMat[1] * 0f + boxMat[5] * (-0.5f) + boxMat[9] * 0f + boxMat[13]
+                    if (bottomY < lowestFootWorldY) {
+                        lowestFootWorldY = bottomY
+                    }
+                }
+            }
+            assertEquals(
+                "Dragon standing claws/feet must touch groundY=$groundY",
+                groundY,
+                lowestFootWorldY,
+                1e-3f
+            )
+        }
+    }
 }
