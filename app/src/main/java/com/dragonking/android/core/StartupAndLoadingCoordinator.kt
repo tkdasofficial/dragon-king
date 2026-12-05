@@ -103,7 +103,7 @@ class StartupAndLoadingCoordinator(
     suspend fun initializeStartupCore(): CoreStartupResult = withContext(workerDispatcher) {
         val loadedSettings = settingsRepository.loadInitial()
         val loadedBundle = playerDataRepository.loadInitialBundle()
-        check(LevelRegistry.all.isNotEmpty()) { "No playable levels registered." }
+        check(LevelRegistry.defaultLevel.rows.isNotEmpty()) { "Default stage grid missing." }
         check(DragonRegistry.RED_DRAGON.id.isNotBlank()) { "Primary dragon definition missing." }
         check(BossRegistry.VORAK.id == "VORAK" && BossRegistry.VORAK.displayName == "VORAK") {
             "VORAK boss registration missing."

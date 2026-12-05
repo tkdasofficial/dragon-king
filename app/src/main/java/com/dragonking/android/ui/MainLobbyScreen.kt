@@ -971,7 +971,11 @@ private fun LobbyActionStack(
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
-                    text = "LEVEL $selectedLevelNumber",
+                    text = if (selectedLevelNumber > 0) {
+                        "LEVEL $selectedLevelNumber"
+                    } else {
+                        stringResource(R.string.lobby_levels_label)
+                    },
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.Bold,
@@ -986,7 +990,11 @@ private fun LobbyActionStack(
                     modifier = Modifier.testTag("lobby_selected_level_text")
                 )
                 Text(
-                    text = stageName.uppercase(),
+                    text = if (selectedLevelNumber > 0) {
+                        stageName.uppercase()
+                    } else {
+                        stringResource(R.string.lobby_levels_coming_soon)
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HudBodyFontFamily,
                         fontWeight = FontWeight.SemiBold,

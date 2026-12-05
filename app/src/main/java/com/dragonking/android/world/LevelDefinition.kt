@@ -33,11 +33,6 @@ import com.dragonking.android.entities.enemies.basicenemy.EnemyConfig
 import com.dragonking.android.entities.enemies.basicenemy.EnemySpawnConfig
 import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemy
 import com.dragonking.android.entities.enemies.eliteenemy.EliteEnemySpawnConfig
-import com.dragonking.android.world.level1.Level1
-import com.dragonking.android.world.level2.Level2
-import com.dragonking.android.world.level3.Level3
-import com.dragonking.android.world.level4.Level4
-import com.dragonking.android.world.level5.Level5
 
 /**
  * Shared configuration & contract for data-driven levels organized under `world/level-<n>/`.
@@ -922,21 +917,44 @@ open class BlueprintGameLevel(
 }
 
 object LevelRegistry {
-    val LEVEL_1: GameLevel = Level1
-    val LEVEL_2: GameLevel = Level2
-    val LEVEL_3: GameLevel = Level3
-    val LEVEL_4: GameLevel = Level4
-    val LEVEL_5: GameLevel = Level5
+    const val SANDBOX_LEVEL_NAME = "Coming Soon"
 
-    val all: List<GameLevel> = listOf(
-        LEVEL_1,
-        LEVEL_2,
-        LEVEL_3,
-        LEVEL_4,
-        LEVEL_5
+    val all: List<GameLevel> = emptyList()
+
+    val defaultLevel: GameLevel = BlueprintGameLevel(
+        LevelBlueprint(
+            config = LevelConfig(
+                id = "sandbox",
+                name = SANDBOX_LEVEL_NAME,
+                folderPath = "world/sandbox",
+                tileSize = GameConstants.TILE_SIZE,
+                rows = 12,
+                cols = 24,
+                spawnX = 32f,
+                spawnRow = 9,
+                floatingPlatformMinRow = 5,
+                floatingPlatformMaxRow = 7,
+                defaultDragonId = "red-dragon",
+                parTimeSeconds = 60,
+                biome = LevelBiome.EMERALD_FOOTHILLS
+            ),
+            rows = listOf(
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "GGGGGGGGGGGGGGGGGGGGGGGG",
+                "DDDDDDDDDDDDDDDDDDDDDDDD"
+            ),
+            enemySpawns = emptyList()
+        )
     )
-
-    val defaultLevel: GameLevel = LEVEL_1
 
     fun getById(id: String): GameLevel = all.firstOrNull { it.config.id == id } ?: defaultLevel
 

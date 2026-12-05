@@ -29,8 +29,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,7 +91,7 @@ fun ModeSelectionPage(
     }
 
     val selectedIndex = levels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
-    val selectedLevel = levels.getOrNull(selectedIndex) ?: levels.first()
+    val selectedLevel = levels.getOrNull(selectedIndex)
     val unlockedCount = levels.count { it.config.id in unlockedLevelIds }
 
     val subtleGlowPulse by rememberInfiniteTransition(label = "node_glow_pulse").animateFloat(
@@ -129,16 +131,24 @@ fun ModeSelectionPage(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp)
+                        .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    ZigzagHexLevelPath(
-                        levels = levels,
-                        unlockedLevelIds = unlockedLevelIds,
-                        selectedLevelId = selectedLevel.config.id,
-                        bestStarsByLevel = bestStarsByLevel,
-                        pulse = subtleGlowPulse,
-                        onSelectLevel = onSelectLevel
-                    )
+                    if (selectedLevel == null) {
+                        LevelsComingSoonShowcase(
+                            pulse = subtleGlowPulse,
+                            onClose = onClose
+                        )
+                    } else {
+                        ZigzagHexLevelPath(
+                            levels = levels,
+                            unlockedLevelIds = unlockedLevelIds,
+                            selectedLevelId = selectedLevel.config.id,
+                            bestStarsByLevel = bestStarsByLevel,
+                            pulse = subtleGlowPulse,
+                            onSelectLevel = onSelectLevel
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -223,17 +233,135 @@ private fun ModeSelectTopBar(
                 .testTag("mode_select_stage_count_badge")
         ) {
             Text(
-                text = stringResource(R.string.campaign_stages_unlocked_format, unlockedCount, totalCount),
+                text = if (totalCount > 0) {
+                    stringResource(R.string.campaign_stages_unlocked_format, unlockedCount, totalCount)
+                } else {
+                    stringResource(R.string.mode_levels_coming_soon_badge)
+                },
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = HudBodyFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 9.5.sp,
                     shadow = null
                 ),
-                color = UiTextPrimary,
+                color = if (totalCount > 0) UiTextPrimary else DragonGold,
                 maxLines = 1
             )
         }
+    }
+}
+
+@Composable
+private fun LevelsComingSoonShowcase(
+    pulse: Float,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth(0.84f)
+            .widthIn(max = 520.dp)
+            .verticalScroll(rememberScrollState())
+            .dragonGlassPanel(
+                cornerRadius = 0.dp,
+                topColor = Color(0xEB151D2E),
+                bottomColor = Color(0xEB0B0F18),
+                borderColor = DragonGold,
+                borderWidth = 1.2.dp
+            )
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .testTag("levels_coming_soon_card"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(52.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                val radius = size.minDimension * 0.44f
+                val glowR = radius * (1.25f + 0.14f * pulse)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x88FFE047),
+                            Color(0x28FFB300),
+                            Color(0x00FFB300)
+                        ),
+                        center = Offset(cx, cy),
+                        radius = glowR
+                    ),
+                    radius = glowR,
+                    center = Offset(cx, cy)
+                )
+                val hexPath = Path().apply {
+                    for (i in 0 until 6) {
+                        val angleRad = (60.0 * i) * (PI / 180.0)
+                        val px = cx + radius * cos(angleRad).toFloat()
+                        val py = cy + radius * sin(angleRad).toFloat()
+                        if (i == 0) moveTo(px, py) else lineTo(px, py)
+                    }
+                    close()
+                }
+                drawPath(
+                    path = hexPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0xFFFFD54F), Color(0xFFE08B08))
+                    )
+                )
+                drawPath(
+                    path = hexPath,
+                    color = Color(0xCC8A5000),
+                    style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round)
+                )
+            }
+            PixelHudIcon(
+                kind = PixelHudIconKind.MAP,
+                tint = McObsidian,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+
+        Text(
+            text = stringResource(R.string.mode_levels_coming_soon_title),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = HudBodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                letterSpacing = 1.2.sp,
+                shadow = null
+            ),
+            color = DragonGold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("levels_coming_soon_title")
+        )
+
+        Text(
+            text = stringResource(R.string.mode_levels_coming_soon_body),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontFamily = HudBodyFontFamily,
+                fontSize = 12.5.sp,
+                lineHeight = 17.5.sp,
+                shadow = null
+            ),
+            color = UiTextPrimary.copy(alpha = 0.88f),
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        DragonGoldActionButton(
+            label = stringResource(R.string.mode_levels_back_to_lobby),
+            fontSize = 12.5.sp,
+            letterSpacing = 0.9.sp,
+            cornerRadius = 0.dp,
+            onClick = onClose,
+            tag = "levels_coming_soon_back_button",
+            modifier = Modifier
+                .width(210.dp)
+                .height(48.dp)
+        )
     }
 }
 

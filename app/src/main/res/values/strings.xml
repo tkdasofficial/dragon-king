@@ -284,4 +284,10 @@
     <string name="campaign_level_select_title">LEVEL SELECTION</string>
     <string name="campaign_level_select_close">Close Level Selection</string>
     <string name="campaign_stages_unlocked_format">%1$d / %2$d STAGES</string>
+    <string name="lobby_levels_label">LEVELS</string>
+    <string name="lobby_levels_coming_soon">COMING SOON!</string>
+    <string name="mode_levels_coming_soon_badge">COMING SOON</string>
+    <string name="mode_levels_coming_soon_title">LEVELS COMING SOON!</string>
+    <string name="mode_levels_coming_soon_body">All campaign stages are currently in development. Check back soon for new Dragon King realms, bosses, and challenges.</string>
+    <string name="mode_levels_back_to_lobby">BACK TO LOBBY</string>
 </resources>

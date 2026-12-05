@@ -1627,6 +1627,10 @@ class GameViewModel(
     }
 
     fun startGame() {
+        if (LevelRegistry.all.isEmpty()) {
+            openCampaignLevelSelection()
+            return
+        }
         val chosen = LevelRegistry.getById(_selectedLevelId.value)
         if (useLevelLoadingScreen) {
             beginLevelLoading(chosen.config.id)

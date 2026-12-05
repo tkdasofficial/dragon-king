@@ -587,11 +587,11 @@ private fun HomeLobbyRoute(
 
     val allLevels = LevelRegistry.all
     val levelIndex = allLevels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
-    val selectedLevel = allLevels.getOrNull(levelIndex) ?: LevelRegistry.defaultLevel
-    val bestStars = bestStarsByLevel[selectedLevel.config.id] ?: 0
+    val selectedLevel = allLevels.getOrNull(levelIndex)
+    val bestStars = selectedLevel?.let { bestStarsByLevel[it.config.id] ?: 0 } ?: 0
     MainLobbyOverlay(
-        selectedLevelNumber = levelIndex + 1,
-        stageName = selectedLevel.config.name,
+        selectedLevelNumber = if (selectedLevel != null) levelIndex + 1 else 0,
+        stageName = selectedLevel?.config?.name ?: LevelRegistry.SANDBOX_LEVEL_NAME,
         bestStars = bestStars,
         soundEnabled = soundEnabled,
         playerName = guestAccount.username,

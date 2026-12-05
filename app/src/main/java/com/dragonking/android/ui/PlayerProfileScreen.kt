@@ -125,19 +125,21 @@ fun PlayerProfilePage(
         onClose()
     }
 
-    val totalLevels = levels.size.coerceAtLeast(1)
+    val totalLevels = levels.size
     val completedLevelsCount = levels.count { (bestStarsByLevel[it.config.id] ?: 0) > 0 }
     val selectedIndex = levels.indexOfFirst { it.config.id == selectedLevelId }.coerceAtLeast(0)
-    val selectedLevel = levels.getOrNull(selectedIndex) ?: levels.first()
-    val selectedLevelNumber = selectedIndex + 1
+    val selectedLevel = levels.getOrNull(selectedIndex)
+    val selectedLevelNumber = if (selectedLevel != null) selectedIndex + 1 else 0
+    val selectedLevelName = selectedLevel?.config?.name ?: stringResource(R.string.lobby_coming_soon_title)
 
     val highestUnlockedIndex = levels.indexOfLast { it.config.id in unlockedLevelIds }.coerceAtLeast(0)
     val highestUnlockedLevel = levels.getOrNull(highestUnlockedIndex) ?: selectedLevel
-    val highestUnlockedNumber = highestUnlockedIndex + 1
+    val highestUnlockedNumber = if (highestUnlockedLevel != null) highestUnlockedIndex + 1 else 0
+    val highestUnlockedName = highestUnlockedLevel?.config?.name ?: stringResource(R.string.lobby_coming_soon_title)
 
     val earnedStars = levels.sumOf { (bestStarsByLevel[it.config.id] ?: 0).coerceIn(0, 3) }
     val maxStars = totalLevels * 3
-    val completionPercent = ((completedLevelsCount * 100f) / totalLevels.toFloat()).toInt().coerceIn(0, 100)
+    val completionPercent = if (totalLevels <= 0) 0 else ((completedLevelsCount * 100f) / totalLevels.toFloat()).toInt().coerceIn(0, 100)
 
     Box(
         modifier = modifier
@@ -265,7 +267,7 @@ fun PlayerProfilePage(
                                 completedLevels = completedLevelsCount,
                                 totalLevels = totalLevels,
                                 selectedLevelNumber = selectedLevelNumber,
-                                selectedLevelName = selectedLevel.config.name,
+                                selectedLevelName = selectedLevelName,
                                 completionPercent = completionPercent
                             )
                             ProfileSection.GAME_PROGRESS -> ProfileProgressContent(
@@ -274,7 +276,7 @@ fun PlayerProfilePage(
                                 bestStarsByLevel = bestStarsByLevel,
                                 selectedLevelNumber = selectedLevelNumber,
                                 highestUnlockedNumber = highestUnlockedNumber,
-                                highestUnlockedName = highestUnlockedLevel.config.name,
+                                highestUnlockedName = highestUnlockedName,
                                 completedLevels = completedLevelsCount,
                                 totalLevels = totalLevels,
                                 earnedStars = earnedStars,
@@ -527,7 +529,7 @@ private fun ProfileOverviewContent(
                             icon = PixelHudIconKind.STAR_FULL,
                             iconTint = DragonGold,
                             label = stringResource(R.string.profile_stat_levels_completed),
-                            value = "$completedLevels / $totalLevels",
+                            value = if (totalLevels > 0) "$completedLevels / $totalLevels" else stringResource(R.string.mode_levels_coming_soon_badge),
                             modifier = Modifier.weight(1f),
                             tag = "overview_stat_levels_completed"
                         )
@@ -883,7 +885,7 @@ private fun GameProgressSummaryCard(
     totalLevels: Int,
     completionPercent: Int
 ) {
-    val progressRatio = (completedLevels.toFloat() / totalLevels.toFloat()).coerceIn(0f, 1f)
+    val progressRatio = if (totalLevels <= 0) 0f else (completedLevels.toFloat() / totalLevels.toFloat()).coerceIn(0f, 1f)
 
     Column(
         modifier = Modifier
@@ -905,7 +907,11 @@ private fun GameProgressSummaryCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "LEVEL $selectedLevelNumber • ${selectedLevelName.uppercase()}",
+                text = if (selectedLevelNumber > 0) {
+                    "LEVEL $selectedLevelNumber • ${selectedLevelName.uppercase()}"
+                } else {
+                    "LEVELS • ${stringResource(R.string.lobby_levels_coming_soon)}"
+                },
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontFamily = HudBodyFontFamily,
                     fontWeight = FontWeight.Bold,
@@ -920,7 +926,11 @@ private fun GameProgressSummaryCard(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "$completedLevels / $totalLevels CLEARED ($completionPercent%)",
+                text = if (totalLevels > 0) {
+                    "$completedLevels / $totalLevels CLEARED ($completionPercent%)"
+                } else {
+                    stringResource(R.string.mode_levels_coming_soon_badge)
+                },
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontFamily = HudBodyFontFamily,
                     fontWeight = FontWeight.Bold,
@@ -1008,7 +1018,7 @@ private fun ProfileProgressContent(
                 )
             }
             ProfileProgressBar(
-                progress = (completedLevels.toFloat() / totalLevels.toFloat()).coerceIn(0f, 1f),
+                progress = if (totalLevels <= 0) 0f else (completedLevels.toFloat() / totalLevels.toFloat()).coerceIn(0f, 1f),
                 fillColor = UiGoldLight,
                 fillShadeColor = UiGoldDeep,
                 modifier = Modifier
@@ -1025,7 +1035,7 @@ private fun ProfileProgressContent(
                 icon = PixelHudIconKind.MAP,
                 iconTint = DragonGold,
                 label = stringResource(R.string.profile_stat_current_level),
-                value = "LV $selectedLevelNumber",
+                value = if (selectedLevelNumber > 0) "LV $selectedLevelNumber" else stringResource(R.string.mode_levels_coming_soon_badge),
                 modifier = Modifier.weight(1f),
                 tag = "progress_current_level"
             )
@@ -1033,13 +1043,45 @@ private fun ProfileProgressContent(
                 icon = PixelHudIconKind.PLAY,
                 iconTint = McXpGreen,
                 label = stringResource(R.string.profile_progress_highest_unlocked),
-                value = "LV $highestUnlockedNumber • ${highestUnlockedName.uppercase()}",
+                value = if (highestUnlockedNumber > 0) {
+                    "LV $highestUnlockedNumber • ${highestUnlockedName.uppercase()}"
+                } else {
+                    stringResource(R.string.mode_levels_coming_soon_badge)
+                },
                 modifier = Modifier.weight(1f),
                 tag = "progress_highest_unlocked"
             )
         }
 
         SectionLabel(text = stringResource(R.string.profile_progress_stage_roster))
+
+        if (levels.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .dragonGlassPanel(
+                        cornerRadius = 0.dp,
+                        topColor = UiGlassCard,
+                        bottomColor = Color(0xA8111723),
+                        borderColor = UiBorderGoldSoft,
+                        borderWidth = 0.9.dp
+                    )
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.mode_levels_coming_soon_title),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = HudBodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.8.sp,
+                        shadow = null
+                    ),
+                    color = DragonGold
+                )
+            }
+        }
 
         levels.forEachIndexed { idx, level ->
             val levelNum = idx + 1
